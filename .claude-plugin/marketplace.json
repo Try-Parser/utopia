@@ -1,0 +1,9 @@
+{
+  "name": "shared-ai-department",
+  "owner": {"name": "AI Department"},
+  "plugins": [{
+    "name": "ai-department",
+    "source": "./plugins/ai-department",
+    "description": "Shared AI development, design, research and evaluation workflows"
+  }]
+}
