@@ -1,5 +1,5 @@
 {
-  "name": "shared-ai-department",
+  "name": "ai-department",
   "interface": {"displayName": "AI Department"},
   "plugins": [{
     "name": "ai-department",

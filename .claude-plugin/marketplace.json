@@ -1,5 +1,5 @@
 {
-  "name": "shared-ai-department",
+  "name": "ai-department",
   "owner": {"name": "AI Department"},
   "plugins": [{
     "name": "ai-department",
