@@ -1,4 +1,11 @@
-"""Validate canonical assets and shared-source hygiene; never scan account stores."""
+"""Validate canonical assets and shared-source hygiene; never scan account stores.
+
+Organization terms: set UTOPIA_FORBIDDEN_TERMS_FILE to a local file (outside the repository) with one
+case-insensitive regular expression per line ('#' starts a comment). Any match in a tracked or untracked
+source file fails validation; findings name the file and line only, never the term. The list stays local so
+the public repository never contains the words it guards against.
+"""
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -20,6 +27,29 @@ PATTERNS = {
     "internal-host": re.compile(r"(?:https?://)?[A-Za-z0-9.-]+\.(?:internal|local)\b"),
     "session-export": re.compile(r'"(?:session_id|sessionId)"\s*:'),
 }
+FORBIDDEN_TERMS_ENVIRONMENT = "UTOPIA_FORBIDDEN_TERMS_FILE"
+# Every text source is scanned for organization terms, including scripts and pages the generic checks skip.
+TERM_SUFFIXES = {".md", ".py", ".json", ".jsonl", ".yml", ".yaml", ".toml", ".txt", ".mjs", ".cjs", ".js",
+                 ".html", ".css", ".ps1", ".sh", ".svg", ".cfg", ".ini"}
+
+
+def forbidden_terms(environment=os.environ):
+    """Compiled local organization terms, or None when no list is configured; an unusable list raises ValueError."""
+    location = environment.get(FORBIDDEN_TERMS_ENVIRONMENT, "").strip()
+    if not location:
+        return None
+    try:
+        lines = Path(location).expanduser().read_text(encoding="utf-8").splitlines()
+        terms = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+        if not terms:
+            raise ValueError("empty")
+        return re.compile("|".join("(?:" + term + ")" for term in terms), re.I)
+    except (OSError, UnicodeError, re.error, ValueError):
+        raise ValueError("Forbidden organization term list is unreadable or invalid") from None
+
+
+def term_findings(text, terms):
+    return [number for number, line in enumerate(text.splitlines(), 1) if terms.search(line)]
 
 
 def findings(text):
@@ -51,8 +81,12 @@ def metadata(path):
     return result
 
 
-def validate(root=ROOT):
+def validate(root=ROOT, environment=os.environ):
     problems = []
+    try:
+        terms = forbidden_terms(environment)
+    except ValueError as error:
+        return [str(error)]
     skills = root / "skills"
     agents = root / "agents"
     if {p.name for p in skills.iterdir() if p.is_dir()} != EXPECTED_SKILLS:
@@ -82,6 +116,12 @@ def validate(root=ROOT):
         if path.is_symlink():
             problems.append(name + ": source symlink not supported")
             continue
+        if terms is not None and path.suffix.lower() in TERM_SUFFIXES:
+            try:
+                for number in term_findings(path.read_text(encoding="utf-8"), terms):
+                    problems.append(f"{name}:{number}: organization-term")
+            except (UnicodeError, OSError):
+                problems.append(name + ": unreadable source")
         if path.suffix not in {".md", ".py", ".json", ".jsonl", ".yml", ".yaml", ".toml", ".txt"}:
             continue
         try:
@@ -110,7 +150,8 @@ def main():
     for problem in problems:
         print(problem, file=sys.stderr)
     if not problems:
-        print("Canonical assets, references, Python syntax and source-hygiene checks passed.")
+        scope = (" and local organization-term" if os.environ.get(FORBIDDEN_TERMS_ENVIRONMENT, "").strip() else "")
+        print("Canonical assets, references, Python syntax and source-hygiene" + scope + " checks passed.")
     return bool(problems)
 
 
