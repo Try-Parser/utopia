@@ -47,6 +47,7 @@ def install(home, port):
         kept.append({"hooks": [{"type": "command", "command": command, "commandWindows": command, "timeout": 2}]})
         hooks[event] = kept
     destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(Path(__file__).with_name("agent_world_activity.py"), destination.with_name("agent_world_activity.py"))
     shutil.copyfile(source, destination)
     write_json(destination.with_suffix(".json"), {"port": port})
     write_json(config_path, config)

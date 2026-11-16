@@ -3,7 +3,7 @@ window.ComputerScreens=(()=>{
   'use strict';
   const M=window.ComputerModel,$=id=>document.getElementById(id),dialog=$('computer-dialog');
   const monitors=new Map(),previews=new Map();let role='builder',station=0,mode='office',source={jobs:[]},sessions={entries:[]},simulation={active:[],events:[],stage:'',title:''};
-  let returnTo=null,tab='code',selectedPath=null,patchGeneration=0,transcriptGeneration=0,patchBusy=false,lastPatch=0,patchKey='',projectFloor='all',displayedPreview=null,allSource={sessions:{entries:[]},live:{jobs:[]}};
+  let returnTo=null,tab='code',selectedPath=null,patchGeneration=0,transcriptGeneration=0,transcriptPending=null,patchBusy=false,lastPatch=0,patchKey='',projectFloor='all',displayedPreview=null,allSource={sessions:{entries:[]},live:{jobs:[]}};
   const make=(tag,cls,text)=>{const n=document.createElement(tag);n.className=cls||'';if(text!==undefined)n.textContent=text;return n;};
   const key=()=>`${role}:${station}`;
   const desks=()=>mode==='office'&&window.OfficeWorldView.getWorkstations().length?window.OfficeWorldView.getSceneLayout().stations:window.OfficeWorld.workstations;
@@ -52,26 +52,39 @@ window.ComputerScreens=(()=>{
     $('preview-empty').hidden=Boolean(preview);$('preview-display').hidden=!preview;$('preview-reload').disabled=!preview;
     $('preview-open').hidden=!preview;if(preview)$('preview-open').href=preview;
   }
-  function showTab(value) {tab=value;$('computer-code').hidden=tab!=='code';$('computer-preview-tab').hidden=tab!=='preview';$('computer-code-button').setAttribute('aria-pressed',String(tab==='code'));$('computer-preview-button').setAttribute('aria-pressed',String(tab==='preview'));locatePreview();}
-  function selectComputer(value,index) {role=value;station=index;syncMonitors();$('computer-role').value=role;$('computer-station').value=String(station);displayedPreview=previewState();$('preview-url').value=displayedPreview.url;$('preview-error').textContent='';selectedPath=null;patchKey='';patchGeneration++;}
+  function showTab(value) {if(tab!==value)invalidateTranscript();tab=value;$('computer-code').hidden=tab!=='code';$('computer-preview-tab').hidden=tab!=='preview';$('computer-code-button').setAttribute('aria-pressed',String(tab==='code'));$('computer-preview-button').setAttribute('aria-pressed',String(tab==='preview'));locatePreview();}
+  function selectComputer(value,index) {invalidateTranscript();role=value;station=index;syncMonitors();$('computer-role').value=role;$('computer-station').value=String(station);displayedPreview=previewState();$('preview-url').value=displayedPreview.url;$('preview-error').textContent='';selectedPath=null;patchKey='';patchGeneration++;}
   function open(value,which,button,index=0) {selectComputer(value,index);returnTo=button||$('computers-toggle');if(!dialog.open)dialog.showModal();showTab(which||'code');render();$('computer-close').focus();}
+  function invalidateTranscript(){transcriptGeneration++;transcriptPending=null;}
+  function transcriptKey(data){
+    const entry=sessions.entries.find(e=>e.id===data.sessionId);
+    return JSON.stringify([projectFloor,role,station,data.sessionId,entry?.transcriptRevision||entry?.updatedAt||null,entry?.transcriptLive??null]);
+  }
+  function readSessionOutput(data,result){
+    const key=transcriptKey(data);
+    if(transcriptPending?.key===key)return;
+    const pending={key,generation:++transcriptGeneration};transcriptPending=pending;
+    const finish=value=>{
+      if(transcriptPending!==pending)return;
+      transcriptPending=null;
+      if(pending.generation!==transcriptGeneration||!dialog.open||tab!=='code'||projection().sessionId!==data.sessionId||transcriptKey(projection())!==key)return;
+      result.textContent=value.available?(value.entries.map(e=>`[${new Date(e.at).toLocaleTimeString()}] ${e.speaker}\n${e.text}`).join('\n\n')||'No text has been recorded for this session yet.'):value.reason;
+    };
+    window.LocalSessions.transcript(data.sessionId).then(finish,()=>finish({available:false,reason:'Session output reader unavailable.'}));
+  }
   function render() {
     if(!dialog.open)return;
     const data=projection(),info=window.AgentWorld.ROLES.find(r=>r.id===role);
-    $('computer-title').textContent=`${info?.role||'Shared workspace'} / Computer ${station+1}`;$('computer-source').textContent=data.source;$('computer-state').textContent=data.status;$('computer-task').textContent=data.title;$('computer-activity').textContent=data.activity;
+    $('computer-title').textContent=`${info?.role||'Office'} / Computer ${station+1}`;$('computer-source').textContent=data.source;$('computer-state').textContent=data.status;$('computer-task').textContent=data.title;$('computer-activity').textContent=data.activity;
     const events=$('computer-events'),scroll=events.scrollTop,nearBottom=events.scrollHeight-events.clientHeight-scroll<30;
     events.replaceChildren();for(const e of (data.events||[]).slice(-30)){const li=make('li');li.append(make('time','',e.at?new Date(e.at).toLocaleTimeString():String(e.time)),make('span','',e.text));events.append(li);}
     if(!events.children.length)events.append(make('li','empty','No task events are available for this computer.'));
     events.scrollTop=nearBottom?events.scrollHeight:scroll;
     const result=$('computer-result'),displayResult=data.result||'Agent output will appear here when reported.';
-    if(!data.sessionId){transcriptGeneration++;result.dataset.sessionId='';if(result.textContent!==displayResult)result.textContent=displayResult;}
+    if(!data.sessionId){invalidateTranscript();result.dataset.sessionId='';if(result.textContent!==displayResult)result.textContent=displayResult;}
     if(data.sessionId){
       if(result.dataset.sessionId!==data.sessionId){result.dataset.sessionId=data.sessionId;result.textContent='Reading local session output…';}
-      const generation=++transcriptGeneration;
-      window.LocalSessions.transcript(data.sessionId).then(value=>{
-        if(generation!==transcriptGeneration||!dialog.open||tab!=='code'||projection().sessionId!==data.sessionId)return;
-        result.textContent=value.available?(value.entries.map(e=>`[${new Date(e.at).toLocaleTimeString()}] ${e.speaker}\n${e.text}`).join('\n\n')||'No text has been recorded for this session yet.'):value.reason;
-      });
+      readSessionOutput(data,result);
     }
     const focus=document.activeElement?.dataset?.changePath,files=$('computer-files');files.replaceChildren();
     for(const change of data.changes||[]){const button=make('button','change-file',`${change.kind} / ${change.path}`);button.type='button';button.dataset.changePath=change.path;button.setAttribute('aria-pressed',String(change.path===selectedPath));button.addEventListener('click',()=>{selectedPath=change.path;patchKey='';render();loadPatch();});files.append(button);}
@@ -100,7 +113,7 @@ window.ComputerScreens=(()=>{
     for(const [id,button]of monitors)if(!keys.has(id)){button.remove();monitors.delete(id);}
     for(const seat of current){
       let button=monitors.get(seat.key);
-      if(!button){const info=window.AgentWorld.ROLES.find(r=>r.id===seat.role);button=make('button','desk-screen');button.type='button';button.dataset.computer=seat.role;button.dataset.station=String(seat.index);button.setAttribute('aria-label',`Open ${info?.role||'Shared workspace'} computer ${seat.index+1} code and activity`);button.append(make('span','monitor-state','IDLE'));button.addEventListener('click',()=>open(seat.role,'code',button,seat.index));$('computer-screens').append(button);monitors.set(seat.key,button);}
+      if(!button){const info=window.AgentWorld.ROLES.find(r=>r.id===seat.role);button=make('button','desk-screen');button.type='button';button.dataset.computer=seat.role;button.dataset.station=String(seat.index);button.setAttribute('aria-label',`Open ${info?.role||'Office'} computer ${seat.index+1} code and activity`);button.append(make('span','monitor-state','IDLE'));button.addEventListener('click',()=>open(seat.role,'code',button,seat.index));$('computer-screens').append(button);monitors.set(seat.key,button);}
       button.style.left=`${seat.screen.x/(floor().width/100)}%`;button.style.top=`${seat.screen.y/(floor().height/100)}%`;
     }
     const choices=current.filter(s=>s.role===role);if(!choices.some(s=>s.index===station)){station=0;selectedPath=null;patchKey='';patchGeneration++;displayedPreview=previewState();$('preview-url').value=displayedPreview.url;$('preview-error').textContent='';}
@@ -109,7 +122,7 @@ window.ComputerScreens=(()=>{
   syncMonitors();
   $('computers-toggle').addEventListener('click',()=>open(role,'code',$('computers-toggle'),station));
   $('computer-close').addEventListener('click',()=>dialog.close());
-  dialog.addEventListener('close',()=>{patchGeneration++;locatePreview();if(returnTo?.isConnected)returnTo.focus({preventScroll:true});});
+  dialog.addEventListener('close',()=>{patchGeneration++;invalidateTranscript();locatePreview();if(returnTo?.isConnected)returnTo.focus({preventScroll:true});});
   $('computer-role').addEventListener('change',event=>{selectComputer(event.target.value,station);render();});
   $('computer-station').addEventListener('change',event=>{selectComputer(role,Number(event.target.value));render();});
   $('computer-code-button').addEventListener('click',()=>{showTab('code');render();});$('computer-preview-button').addEventListener('click',()=>showTab('preview'));
@@ -118,10 +131,12 @@ window.ComputerScreens=(()=>{
   new ResizeObserver(locatePreview).observe($('world'));
   setInterval(()=>{if(dialog.open&&!document.hidden){render();loadPatch();}},4000);
   function sync(nextMode,live,inventory,state,floorKey='all',global={live,sessions:inventory}){
-    if(projectFloor!==floorKey){projectFloor=floorKey;patchGeneration++;transcriptGeneration++;selectedPath=null;patchKey='';if(dialog.open)dialog.close();$('preview-error').textContent='';}
-    if(mode!==nextMode){patchGeneration++;selectedPath=null;patchKey='';}
+    if(projectFloor!==floorKey){projectFloor=floorKey;patchGeneration++;invalidateTranscript();selectedPath=null;patchKey='';if(dialog.open)dialog.close();$('preview-error').textContent='';}
+    if(mode!==nextMode){patchGeneration++;invalidateTranscript();selectedPath=null;patchKey='';}
     mode=nextMode;source=live;sessions=inventory;allSource=global;
     const owners=new Set(window.OfficeWorld.project(global.sessions,global.live).actors.map(a=>a.id));
+    // Native result computers retain their owners after employees finish work.
+    for(const job of global.live.jobs)owners.add(`job-${job.id}`);
     for(const [id,preview]of previews)if(preview.owner&&(!owners.has(preview.owner)||preview.project!==window.OfficeWorld.actorProject(preview.owner,global.sessions,global.live).key))discardPreview(id,preview);
     const mission=state.missions.find(m=>m.status==='active');simulation={title:mission?.title||'',active:mission?window.AgentWorld.stage(mission).roles:[],stage:mission?window.AgentWorld.stage(mission).label:'',events:state.events.slice(0,10).reverse()};
     syncMonitors();

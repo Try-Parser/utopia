@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "policy": "A verified interruption remains negative lifecycle evidence under idle adapters. Generic idle after observed work can still finish a turn; generic runtime Turn activity is not an interruption.",
+  "cases": [
+    {"name":"aborted turn then Stop idle", "record":"turn_aborted", "hook":"idle", "expectedStatus":"adapter-idle", "expectedLabel":"Turn interrupted", "expectedAlerts":0},
+    {"name":"aborted turn then SessionStart idle", "record":"turn_aborted", "hook":"idle", "expectedStatus":"adapter-idle", "expectedLabel":"Turn interrupted", "expectedAlerts":0},
+    {"name":"ordinary Interrupt waits", "record":"turn_aborted", "hook":"waiting", "expectedStatus":"adapter-waiting", "expectedLabel":null, "expectedAlerts":0},
+    {"name":"successful turn then Stop idle", "record":"task_complete", "hook":"idle", "expectedStatus":"adapter-idle", "expectedLabel":"Turn finished", "expectedAlerts":1},
+    {"name":"generic Stop after observed work", "record":null, "hook":"idle", "expectedStatus":"adapter-idle", "expectedLabel":null, "expectedAlerts":1},
+    {"name":"explicit interruption without hook", "record":"turn_aborted", "hook":null, "expectedStatus":"event-waiting", "expectedLabel":"Turn interrupted", "expectedAlerts":0},
+    {"name":"explicit completion without hook", "record":"task_complete", "hook":null, "expectedStatus":"event-waiting", "expectedLabel":"Turn finished", "expectedAlerts":1}
+  ]
+}

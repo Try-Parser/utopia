@@ -30,6 +30,9 @@ window.Office3D=(()=>{
   const geometries={box:new T.BoxGeometry(1,1,1),rounded:roundedGeometry(),wedge:wedgeGeometry(),sphere:new T.SphereGeometry(1,12,8),chibiHair:chibiHairGeometry(),jacket:new T.CylinderGeometry(1,.82,1,12),ring:new T.TorusGeometry(1,.13,6,20),cylinder:new T.CylinderGeometry(1,1,1,12),plane:new T.PlaneGeometry(1,1)};
   for(let profile=0;profile<3;profile++){geometries[`head${profile}`]=chibiHeadGeometry(profile);geometries[`face${profile}`]=chibiFaceGeometry(profile);}
   const materials=new Map(),workers=new Map(),monitors=new Map(),walls=[],roomWalls=[],glazings=[],boards=[],rugs=[],hallways=[],wayfinding=[],floorFinishes=[],receptionCounters=[],cafeSurfaces=[],roomLightColors=new Map();
+  geometries.cone=new T.CylinderGeometry(0,1,1,12);
+  let halloween=true,holidayRoot=null;
+  const holidayAnchors=[];
   let roomLightingState=[],roomLightKey='';
   let physicalKey='',layout=null,projection=null,active=false,dirty=true,lastRender=0,renderedFrames=0,lastSize='',lastViewport='',contextLost=false,referenceInterior=null,referenceCast=null;
   const referenceKitErrors=[];
@@ -115,7 +118,7 @@ window.Office3D=(()=>{
   }
   function applyGraphicsTree(group){group.traverse(applyGraphicsObject);}
   function applyWorkerGraphics(worker){
-    applyGraphicsTree(worker.body);const illustrated=graphicsStyle==='illustrated'||graphicsStyle==='pixel';
+    applyGraphicsTree(worker.body);applyGraphicsTree(worker.costume.group);const illustrated=graphicsStyle==='illustrated'||graphicsStyle==='pixel';
     if(!illustrated||castAssets.get(worker.appearance.profile).state!=='ready'){worker.body.visible=true;if(worker.illustration)worker.illustration.visible=false;worker.visualKind='native';worker.direction=worker.frame=null;}
   }
   function setGraphicsStyle(id){
@@ -127,7 +130,7 @@ window.Office3D=(()=>{
     canvas.style.imageRendering=graphicsStyle==='pixel'?'pixelated':'';lastSize='';renderer.shadowMap.needsUpdate=true;dirty=true;return graphicsStyle;
   }
   function disposeGraphicsMaterial(original){const variants=graphicsMaterials.get(original);if(variants){for(const value of variants.values())value.dispose();graphicsMaterials.delete(original);}}
-  function disposeGraphics(){if(graphicsDisposed)return;graphicsDisposed=true;renderArt?.dispose();resourceMaterialImage.onload=resourceMaterialImage.onerror=null;resourceMaterialImage.removeAttribute('src');for(const original of graphicsMaterials.keys())disposeGraphicsMaterial(original);for(const geometry of graphicsGeometries.values())geometry.dispose();graphicsGeometries.clear();for(const texture of polishedTextures.values())texture.dispose();polishedTextures.clear();referenceInterior?.dispose();referenceCast?.dispose();for(const key of ['contact-shadow','wall-ao']){const value=materials.get(key);value?.map?.dispose();value?.dispose();materials.delete(key);}}
+  function disposeGraphics(){if(graphicsDisposed)return;graphicsDisposed=true;renderArt?.dispose();resourceMaterialImage.onload=resourceMaterialImage.onerror=null;resourceMaterialImage.removeAttribute('src');for(const original of graphicsMaterials.keys())disposeGraphicsMaterial(original);for(const geometry of graphicsGeometries.values())geometry.dispose();graphicsGeometries.clear();for(const texture of polishedTextures.values())texture.dispose();polishedTextures.clear();referenceInterior?.dispose();referenceCast?.dispose();for(const [key,value]of materials)if(key.startsWith('halloween-')){value.map?.dispose();value.dispose();materials.delete(key);}for(const key of ['contact-shadow','wall-ao']){const value=materials.get(key);value?.map?.dispose();value?.dispose();materials.delete(key);}}
   const colors=['#91b49a','#b0a1c5','#93b4c3','#c8ae85','#91b7ad','#c2a0a2'];
   function material(color){if(!materials.has(color))materials.set(color,new T.MeshStandardMaterial({color,roughness:.78,metalness:.06}));return materials.get(color);}
   const irisColors=['#368eb1','#a7793f','#5b9a71','#8e78b6'];
@@ -215,6 +218,7 @@ window.Office3D=(()=>{
       const azimuth=Math.atan2(dx,dz);
       plane.rotation.set(0,azimuth-worker.root.rotation.y,0);
       plane.position.set(0,0,seated?6:0);
+      plane.geometry.computeBoundingBox();worker.costume.group.position.set(0,plane.geometry.boundingBox.max.y-3,plane.position.z);worker.costume.group.rotation.y=plane.rotation.y;
       const view=`${azimuth}:${worker.root.rotation.y}:${seated}`;
       if(worker.illustrationView!==view||worker.visualKind!=='illustrated'){worker.illustrationView=view;dirty=true;}
       worker.visualKind='illustrated';worker.direction=direction;worker.body.visible=false;plane.visible=true;
@@ -271,6 +275,117 @@ window.Office3D=(()=>{
   }
   function rug(color,x,z,width,depth,base=1){const edge=box('#c6bea8',x,z,width,depth,1,base);edge.castShadow=false;const fabric=box(color,x,z,width-5,depth-5,.6,base+1);fabric.material=surface('fabric',color);fabric.castShadow=false;}
   function mesh(kind,color,x,y,z,sx,sy,sz,parent=architecture){const m=new T.Mesh(geometries[kind],material(color));m.position.set(x,y,z);m.scale.set(sx,sy,sz);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m;}
+  function holidayMaterial(kind){
+    const key=`halloween-${kind}`;if(materials.has(key))return materials.get(key);
+    const image=document.createElement('canvas');image.width=kind==='web'?256:512;image.height=256;const c=image.getContext('2d');c.scale(2,2);c.lineWidth=1.5;
+    if(kind==='web'){
+      c.strokeStyle='#f6e8d4';c.translate(8,8);
+      for(let ray=0;ray<=6;ray++){const a=ray*Math.PI/12;c.beginPath();c.moveTo(0,0);c.lineTo(Math.cos(a)*108,Math.sin(a)*108);c.stroke();}
+      for(const radius of [28,52,78,105]){c.beginPath();for(let ray=0;ray<=6;ray++){const a=ray*Math.PI/12;if(ray)c.lineTo(Math.cos(a)*radius,Math.sin(a)*radius);else c.moveTo(radius,0);}c.stroke();}
+    }else if(kind==='bat'){
+      c.fillStyle='#39243f';c.strokeStyle='#b080a4';c.translate(128,64);c.scale(3.3,3.3);c.lineWidth=.6;c.beginPath();c.moveTo(0,0);c.quadraticCurveTo(-10,-18,-27,-12);for(const p of [[-20,2],[-14,-3],[-7,6],[-3,2],[0,7],[3,2],[7,6],[14,-3],[20,2],[27,-12]])c.lineTo(...p);c.quadraticCurveTo(10,-18,0,0);c.fill();c.stroke();
+    }else if(kind==='ghost'){
+      c.fillStyle='#eee6ff';c.strokeStyle='#b99bcf';c.lineWidth=2;c.beginPath();c.moveTo(88,112);c.lineTo(88,48);c.bezierCurveTo(88,0,168,0,168,48);c.lineTo(168,112);for(const p of [[148,100],[128,116],[108,100],[88,112]])c.lineTo(...p);c.fill();c.stroke();c.fillStyle='#352440';for(const x of [113,143]){c.beginPath();c.ellipse(x,48,7,11,0,0,Math.PI*2);c.fill();}c.beginPath();c.ellipse(128,77,9,13,0,0,Math.PI*2);c.fill();
+    }else if(kind==='banner'){
+      c.fillStyle='#4b3057';c.strokeStyle='#e7ae61';c.lineWidth=3;c.fillRect(4,8,248,112);c.strokeRect(4,8,248,112);c.textAlign='center';c.fillStyle='#f7d394';c.font='16px sans-serif';c.fillText('UTOPIA AFTER DARK',128,42);c.fillStyle='#fff1cc';c.font='bold 23px sans-serif';c.fillText('HAPPY HALLOWEEN',128,82);c.fillStyle='#e7ae61';c.font='14px sans-serif';c.fillText('*  ENTER IF YOU DARE  *',128,105);
+    }else{
+      c.fillStyle='#ffdc7b';for(const x of [89,157]){c.beginPath();c.moveTo(x,25);c.lineTo(x+25,60);c.lineTo(x-20,58);c.fill();}c.beginPath();c.moveTo(78,82);c.lineTo(176,82);c.lineTo(157,108);c.lineTo(96,108);c.fill();
+    }
+    const texture=new T.CanvasTexture(image);texture.colorSpace=T.SRGBColorSpace;
+    const value=new T.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false,toneMapped:false});materials.set(key,value);return value;
+  }
+  function buildHalloween(g){
+    holidayAnchors.length=0;holidayRoot=new T.Group();holidayRoot.userData.dynamic=true;holidayRoot.visible=halloween;architecture.add(holidayRoot);
+    function wall(kind,room,along,height,width,depth,side='north'){
+      const horizontal=side==='north'||side==='south',x=horizontal?along:side==='west'?room.x+9:room.x+room.width-9;
+      const z=horizontal?(side==='north'?room.y+9:room.y+room.height-9):along;
+      const group=new T.Group();group.position.set(x,height,z);group.rotation.y={north:0,south:Math.PI,west:Math.PI/2,east:-Math.PI/2}[side];group.userData.dynamic=true;group.userData.side=side;group.userData.requiredHeight=height+depth/2;
+      if(width&&depth){const face=new T.Mesh(geometries.plane,holidayMaterial(kind));face.scale.set(width,depth,1);group.add(face);}holidayRoot.add(group);boards.push(group);
+      holidayAnchors.push({kind,roomId:room.roomId||room.role||room.name,side,group});return group;
+    }
+    function pumpkin(x,z,size=1){
+      const group=new T.Group();group.userData.holidayFloor=true;group.position.set(x,3,z);group.scale.setScalar(size);holidayRoot.add(group);
+      mesh('sphere','#c95a29',0,14,0,19,15,17,group);
+      for(const dx of [-8,0,8])mesh('sphere','#ed8e36',dx,14,2,9,15,16,group);
+      mesh('cylinder','#61734d',0,32,0,2.5,9,2.5,group);
+      for(const angle of [0,Math.PI/2,Math.PI,Math.PI*1.5]){
+        const face=new T.Mesh(geometries.plane,holidayMaterial('pumpkin'));face.position.set(Math.sin(angle)*18.5,15,Math.cos(angle)*18.5);face.rotation.y=angle;face.scale.set(30,24,1);group.add(face);
+      }
+      holidayAnchors.push({kind:'pumpkin',side:'floor',group});
+    }
+    const height=g.ceilingHeight||85;
+    for(const room of g.rooms.filter(room=>!room.annex)){
+      pumpkin(room.x+55,room.y+125,1.4);pumpkin(room.x+55,room.y+195,.95);
+      for(const side of ['north','south','west','east']){
+        const horizontal=side==='north'||side==='south',start=horizontal?room.x:room.y,span=horizontal?room.width:room.height;
+        // Keep the north wall's room plaque/art and side-wall windows clear.
+        if(!horizontal){
+          wall('web',room,start+35,height-30,48,48,side);
+          wall('ghost',room,start+span*.26,height*.8,150,64,side);
+          wall('bat',room,start+span*.86,height*.82,110,62,side);
+        }else if(side==='south'){
+          wall('web',room,start+30,height-30,48,48,side);
+          wall('bat',room,start+span*.28,height*.8,90,50,side);
+          wall('bat',room,start+span*.8,height*.8,110,62,side);
+          wall('ghost',room,start+120,height*.55,150,64,side);
+        }else{
+          wall('web',room,start+span-30,height-30,48,48,side);
+          wall('bat',room,start+span*.25,height*.55,90,50,side);
+          wall('ghost',room,start+span*.5,height*.55,150,64,side);
+        }
+      }
+    }
+    for(const room of [g.cafe,g.conference].filter(Boolean)){
+      for(const side of room===g.conference?['north','south','west','east']:[]){
+        const horizontal=side==='north'||side==='south',span=horizontal?room.width:room.height,start=horizontal?room.x:room.y;
+        const lightSpan=side==='north'?span*.4:span;
+        const group=wall('lights',room,start+span*(side==='north'?.78:.5),height*.93,0,0,side);
+        if(room===g.cafe)group.position.z+=20; // in front of its actual feature-wall face
+        for(let i=0;i<9;i++){
+          const x=-lightSpan/2+22+(lightSpan-44)*i/8,y=-Math.sin(Math.PI*i/8)*12;
+          mesh('sphere',i%2?'#c1a1e6':'#ffd083',x,y-4,2,3.5,5,3.5,group);
+          if(i){const px=-lightSpan/2+22+(lightSpan-44)*(i-1)/8,py=-Math.sin(Math.PI*(i-1)/8)*12,delta=new T.Vector3(x-px,y-py,0),cord=mesh('cylinder','#49314d',(x+px)/2,(y+py)/2,0,.75,delta.length(),.75,group);cord.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),delta.normalize());}
+        }
+        if(room===g.conference&&side!=='north')wall('banner',room,horizontal?room.x+span/2:room.y+115,height*.48,horizontal?420:190,128,side);
+      }
+    }
+    if(g.cafe){const banner=wall('banner',g.cafe,g.cafe.x+g.cafe.width/2,height*.64,420,96);banner.position.z+=20;pumpkin(g.cafe.x+40,g.cafe.y+250,1.5);pumpkin(g.cafe.x+40,g.cafe.y+320,1.05);}
+    // Welcome clusters sit beside reception, clear of the central walking aisle.
+    if(g.entrance)for(const x of [g.entrance.x+55,g.entrance.x+g.entrance.width-55]){
+      pumpkin(x,g.entrance.y+g.entrance.height-55,2.1);pumpkin(x,g.entrance.y+g.entrance.height-125,1.25);
+    }
+    // Floor props share one toggle and can instance together. Wall artwork stays
+    // separate so every cutaway keeps its own visibility and mounting plane.
+    batchHoliday(holidayRoot,m=>m.parent.userData.holidayFloor);
+    for(const {kind,group}of holidayAnchors)if(kind==='lights')batchHoliday(group,()=>true);
+  }
+  function batchHoliday(group,include){
+    group.updateWorldMatrix(true,true);const inverse=group.matrixWorld.clone().invert(),batches=new Map();
+    group.traverse(m=>{if(!m.isMesh||!m.material.isMeshStandardMaterial||!include(m))return;const key=m.geometry.uuid+':'+m.material.uuid;if(!batches.has(key))batches.set(key,[]);batches.get(key).push(m);});
+    for(const meshes of batches.values()){
+      if(meshes.length<3)continue;
+      const batch=new T.InstancedMesh(meshes[0].geometry,meshes[0].material,meshes.length);batch.castShadow=meshes[0].castShadow;batch.receiveShadow=true;
+      for(const [index,m]of meshes.entries()){batch.setMatrixAt(index,inverse.clone().multiply(m.matrixWorld));m.removeFromParent();}
+      batch.instanceMatrix.needsUpdate=true;group.add(batch);
+    }
+  }
+  function makeCostume(root,id){
+    const kind=window.OfficeWorld.halloweenCostume(id),group=new T.Group();root.add(group);group.visible=halloween;
+    if(kind==='witch'){
+      mesh('cylinder','#39283e',0,1,0,20,2,17,group);const cone=mesh('cone','#50345c',0,15,0,13,28,12,group);cone.rotation.z=-.15;
+      mesh('cylinder','#d7954b',0,5,0,12,4,11,group);mesh('box','#e9c774',0,5,11,5,4,1,group);
+    }else if(kind==='pumpkin'){
+      mesh('sphere','#e98732',0,5,0,16,10,14,group);mesh('cylinder','#61734d',0,18,0,2.5,7,2.5,group);
+      const face=new T.Mesh(geometries.plane,holidayMaterial('pumpkin'));face.position.set(0,6,14);face.scale.set(25,17,1);group.add(face);
+    }else{
+      for(const side of [-1,1]){const ear=mesh('cone','#563051',side*10,3,0,5,13,4,group);ear.rotation.z=-side*.3;}
+      mesh('sphere','#4a294b',0,0,0,16,5,12,group);
+    }
+    // Cape is behind the body/illustration, with no change to the real identity.
+    const cape=mesh('cone',kind==='pumpkin'?'#536d42':kind==='witch'?'#493055':'#702c48',0,-29,-9,18,33,6,group);cape.rotation.z=Math.PI;
+    return {group,kind};
+  }
+  function setHalloween(value){halloween=!!value;if(holidayRoot)holidayRoot.visible=halloween;for(const worker of workers.values())worker.costume.group.visible=halloween;renderer.shadowMap.needsUpdate=true;dirty=true;}
   const box=(color,x,z,width,depth,height,base=0,parent=architecture)=>{const m=mesh('box',color,x,base+height/2,z,width,height,depth,parent);if(height<=2)m.castShadow=false;return m;};
   const softBox=(color,x,z,width,depth,height,base=0,parent=architecture)=>{const m=mesh('rounded',color,x,base+height/2,z,width,height,depth,parent);if(height<=2)m.castShadow=false;return m;};
   // Thin authored seams make the illustrated furniture read as a drawing.
@@ -435,7 +550,7 @@ window.Office3D=(()=>{
     box('#b8a285',0,0,width+15,12,4,-37,group);
   }
   function windowPanel(side,start,g){const group=new T.Group(),horizontal=side==='north'||side==='south',scale=(g.ceilingHeight||136)/136;group.userData.dynamic=true;group.position.set(horizontal?start:(side==='west'?35:g.width-35),(g.ceilingHeight||136)*.48,horizontal?(side==='north'?35:g.height-35):start);group.scale.y=scale;if(!horizontal)group.rotation.y=Math.PI/2;architecture.add(group);windowAssembly(group);return group;}
-  const entranceColors={planner:'#608879',designer:'#9783ad',builder:'#608ca0',reviewer:'#ae8d61',security:'#638d89',qa:'#80966b',shared:'#7b9191',devops:'#6d829b',conference:'#ba9761'};
+  const entranceColors={planner:'#608879',designer:'#9783ad',builder:'#608ca0',reviewer:'#ae8d61',security:'#638d89',qa:'#80966b',devops:'#6d829b',conference:'#ba9761'};
   function floorSign(label,x,y,width,depth,kind,roomId,rotation=0){
     const face=new T.Mesh(geometries.plane,plaqueMaterial(label));face.rotation.set(-Math.PI/2,0,rotation);face.position.set(x,2.8,y);face.scale.set(width,depth,1);face.castShadow=false;face.userData.dynamic=true;architecture.add(face);wayfinding.push({kind,roomId,label,mesh:face});
   }
@@ -461,7 +576,7 @@ window.Office3D=(()=>{
     box('#8e785e',g.width/2,g.height/2,g.width-50,g.height-50,18,-18);box('#b8a082',g.width/2,g.height/2,g.width-50,g.height-50,4,-4);
     const wood=woodTexture(),floor=box('#d8c6a8',g.width/2,g.height/2,g.width-50,g.height-50,2,-1);floor.material=new T.MeshStandardMaterial({map:wood,roughness:.9});floor.material.userData.graphicsSurface={kind:'plank',color:'#d8c6a8'};floor.userData.texture=wood;
     // The furnished room bands mirror the reference instead of radial pods.
-    const finishes={planner:['plank','#e7c48d'],designer:['plank','#ead3a9'],builder:['plank','#d5bf98'],reviewer:['plank','#e6c692'],security:['plank','#d5c5a4'],qa:['plank','#e0cda9'],shared:['plank','#d9c8aa']};
+    const finishes={planner:['plank','#e7c48d'],designer:['plank','#ead3a9'],builder:['plank','#d5bf98'],reviewer:['plank','#e6c692'],security:['plank','#d5c5a4'],qa:['plank','#e0cda9']};
     const floorRoom=(room,kind,color)=>{
       if(!room)return;
       const width=room.width-2,depth=room.height-2,m=box(color,room.x+room.width/2,room.y+room.height/2,width,depth,.8,1.1),span=kind==='hall-tile'?240:600;
@@ -527,7 +642,7 @@ window.Office3D=(()=>{
     for(const wall of [...walls,...roomWalls]){wall.mesh.userData.dynamic=true;wall.mesh.castShadow=true;}
     for(const board of boards){board.userData.dynamic=true;board.traverse(m=>{m.castShadow=false;});}
     for(const wall of walls)for(const window of wall.windows)window.traverse(m=>{m.castShadow=false;});
-    batchFurniture();applyGraphicsTree(architecture);const radius=Math.max(g.width,g.height)*.7;Object.assign(sun.shadow.camera,{left:-radius,right:radius,top:radius,bottom:-radius,near:1,far:Math.max(5000,radius*4)});sun.target.position.set(g.width/2,0,g.height/2);sun.position.set(g.width/2-450,1600,g.height/2+300);sun.shadow.camera.updateProjectionMatrix();renderer.shadowMap.needsUpdate=true;dirty=true;
+    buildHalloween(g);batchFurniture();applyGraphicsTree(architecture);const radius=Math.max(g.width,g.height)*.7;Object.assign(sun.shadow.camera,{left:-radius,right:radius,top:radius,bottom:-radius,near:1,far:Math.max(5000,radius*4)});sun.target.position.set(g.width/2,0,g.height/2);sun.position.set(g.width/2-450,1600,g.height/2+300);sun.shadow.camera.updateProjectionMatrix();renderer.shadowMap.needsUpdate=true;dirty=true;
   }
   function updateMonitor(key,data){const m=monitors.get(key);if(!m)return;const lines=[data.title||'',data.activity||'',...(data.changes||[]).slice(0,3).map(c=>c.path||''),...(data.events||[]).slice(-2).map(e=>e.text||''),data.result||''].filter(Boolean).map(s=>String(s).slice(0,95)).slice(0,6),signature=JSON.stringify([data.status,lines]);if(signature===m.lastText)return;m.lastText=signature;
     const ctx=m.display.getContext('2d'),blue=ctx.createLinearGradient(0,0,0,288);blue.addColorStop(0,'#5cc6ec');blue.addColorStop(1,'#207fba');ctx.fillStyle=blue;ctx.fillRect(0,0,512,288);ctx.fillStyle='#c4eff6';ctx.fillRect(10,10,492,35);ctx.fillStyle='#e6f8f4';for(let i=0;i<3;i++){ctx.beginPath();ctx.arc(21+i*12,27,3,0,Math.PI*2);ctx.fill();}ctx.fillStyle='#20556f';ctx.font='bold 16px monospace';ctx.fillText(`${m.role.toUpperCase()} / ${m.index+1}`,65,32);ctx.fillStyle='#124f75cc';ctx.fillRect(12,53,488,222);ctx.strokeStyle='#a0dfed';ctx.lineWidth=2;ctx.strokeRect(12,53,488,222);ctx.font='bold 16px monospace';ctx.fillStyle='#bff4df';ctx.fillText(String(data.status||'Idle').toUpperCase().slice(0,32),24,78);ctx.fillStyle='#f4fcf9';ctx.font='17px monospace';for(const [i,line]of lines.entries())ctx.fillText(line.slice(0,44),24,109+i*26);m.texture.needsUpdate=true;dirty=true;
@@ -611,19 +726,19 @@ window.Office3D=(()=>{
   function makeWorker(actor){const root=new T.Group(),body=new T.Group();root.add(body);people.add(root);contactShadow(root);
     // Independent salted traits keep a person's species, face and clothing
     // stable as their real session moves between jobs and departments.
-    const id=String(actor.data.id),profile=identityHash(id,'cast')%cast.length,edition=identityHash(id,'edition')%5,trait=identityHash(id,'face')%5,design={...cast[profile],...(referenceCast?.palette?.(profile)||{})},robot=design.kind==='robot',skinTones=Array.isArray(design.skinTones)&&design.skinTones.length===4?design.skinTones:['#dfb08d','#b67f5c','#edc6a0','#8c5e45'],skin=skinTones[identityHash(id,'skin')%4];
+    const id=String(actor.data.appearanceKey||actor.data.id),profile=identityHash(id,'cast')%cast.length,edition=identityHash(id,'edition')%5,trait=identityHash(id,'face')%5,design={...cast[profile],...(referenceCast?.palette?.(profile)||{})},robot=design.kind==='robot',skinTones=Array.isArray(design.skinTones)&&design.skinTones.length===4?design.skinTones:['#dfb08d','#b67f5c','#edc6a0','#8c5e45'],skin=skinTones[identityHash(id,'skin')%4];
     const pelvis=mesh('sphere',design.dark,0,22,0,7.5,4.5,5,body),{torso,roleAccents,sleeveColor}=characterClothes(body,profile,edition);
     mesh('cylinder',robot?design.trim:skin,0,39,0,3,5,3,body);const hair=robot?robotHead(body,profile,edition,trait):humanHead(body,profile,edition,skin,trait);
     const limbs=[];for(const side of [-1,1]){const arm=new T.Group();arm.position.set(side*9.5,38,0);body.add(arm);const sleeve=mesh(robot?'rounded':'sphere',sleeveColor,0,-4,0,robot?5.8:profile===1?3.8:3.2,robot?8:5,robot?6:3.5,arm);mesh('cylinder',design.trim,0,-8,0,3,1.5,3,arm);const forearm=new T.Group();forearm.position.y=-9;arm.add(forearm);mesh(robot?'rounded':'sphere',robot?design.main:skin,0,-3,0,robot?4.6:2.4,robot?6.5:3.8,robot?4.8:2.5,forearm);mesh('sphere',robot?design.trim:skin,0,-8,0,2.8,3,2.6,forearm);if(robot)mesh('sphere',design.dark,0,0,0,2.8,2.8,2.8,forearm);const leg=new T.Group();leg.position.set(side*4.4,21,0);body.add(leg);mesh('sphere',design.dark,0,-5,0,profile===2?3.7:3.2,5.6,3.6,leg);const knee=new T.Group();knee.position.y=-10;leg.add(knee);mesh(robot?'rounded':'sphere',robot?design.main:design.dark,0,-4.8,0,robot?5.6:3,robot?9:5.3,robot?6:3.4,knee);softBox(design.trim,0,2,profile===2?8.2:7.5,10,1.8,-10.6,knee);softBox(design.dark,0,1,profile===2?8:7,9,3.2,-9.2,knee);softBox(robot?design.trim:'#eadcc1',0,3,4,4,.6,-6,knee);limbs.push({arm,forearm,leg,knee,side});}
     const selection=new T.Mesh(new T.TorusGeometry(18,1.3,5,32),new T.MeshBasicMaterial({color:'#e4bb78'}));selection.rotation.x=Math.PI/2;selection.position.y=1;root.add(selection);root.scale.setScalar(layout.staffScale||1);
-    root.traverse(m=>{m.castShadow=false;});const value={root,body,pelvis,torso,hair,limbs,roleAccents,selection,appearance:{profile:design.name,kind:design.kind,edition,face:trait},visualKind:'native',frame:null,direction:null,motion:false,workingPose:false,animationPhase:identityHash(id,'illustration-phase')%4600,gait:[.95,1.1,.85,.75,.9,1.05][profile],last:{x:actor.position.x,y:actor.position.y},pose:'standing'};workers.set(actor.data.id,value);applyWorkerGraphics(value);dirty=true;return value;
+    const costume=makeCostume(root,id);root.traverse(m=>{m.castShadow=false;});const value={costume,root,body,pelvis,torso,hair,limbs,roleAccents,selection,appearance:{profile:design.name,kind:design.kind,edition,face:trait},visualKind:'native',frame:null,direction:null,motion:false,workingPose:false,animationPhase:identityHash(id,'illustration-phase')%4600,gait:[.95,1.1,.85,.75,.9,1.05][profile],last:{x:actor.position.x,y:actor.position.y},pose:'standing'};workers.set(actor.data.id,value);applyWorkerGraphics(value);dirty=true;return value;
   }
   function syncActors(actors,selected,now,motion){if(!active||!layout||contextLost)return;const ids=new Set();let animating=false;
     for(const a of actors.values()){ids.add(a.data.id);const worker=workers.get(a.data.id)||makeWorker(a),dx=a.position.x-worker.last.x,dz=a.position.y-worker.last.y,moving=Math.hypot(dx,dz)>.01,seated=a.element.classList.contains('at-desk')||a.element.classList.contains('at-conference-seat')||a.element.classList.contains('at-cafe-seat');
       if(moving){worker.root.rotation.y=Math.atan2(dx,dz);dirty=true;}else if(seated){const target=a.data.cafeSeat?.target||(a.data.conferenceSeat?(a.data.conferenceSeat.target||layout.conference.target):a.data.station.desk);worker.root.rotation.y=Math.atan2(target.x-a.position.x,target.y-a.position.y);}
       worker.root.position.set(a.position.x,0,a.position.y);worker.root.scale.setScalar(layout.staffScale||1);worker.last={...a.position};worker.pose=seated?'seated':moving?'walking':'standing';worker.selection.visible=a.data.id===selected;
       worker.body.position.y=seated?-9:0;
-      worker.body.position.z=seated?6:0;
+      worker.body.position.z=seated?6:0;worker.costume.group.position.set(0,62+worker.body.position.y,worker.body.position.z);worker.costume.group.rotation.y=0;
       const color=colors[window.OfficeWorld.roles.indexOf(a.data.role)]||'#7995a3';if(worker.roleColor!==color){worker.roleColor=color;for(const accent of worker.roleAccents){const original=graphicsOriginals.get(accent);original.material=material(color);accent.material=graphicsMaterial(original.material);}}
       const workingPose=a.data.working&&['coding','command','tool','reviewing','testing','designing','auditing'].includes(a.data.action);
       worker.motion=!!motion;worker.workingPose=!!workingPose;
@@ -685,7 +800,7 @@ window.Office3D=(()=>{
     architecture.traverse(object=>{if(!object.isMesh)return;const original=graphicsOriginals.get(object);if(faceted.has(object.geometry))geometryVariantMeshes++;if(original&&object.userData.graphicsRounded&&object.geometry===geometries.rounded&&original.geometry!==object.geometry)softFurnitureMeshes++;if(original?.material.userData.graphicsSurface){if(object.material.map)texturedSurfaceMeshes++;else matteSurfaceMeshes++;}});
     return {renderArt:renderArt?renderArt.diagnostics():{supported:false,active:false,reason:renderArtError||'helper-unavailable'},atlas:'assets/office-surfaces-v2.png',surfaceState,employees:graphicsStyle==='low-poly'?'faceted':graphicsStyle==='polished'?'volumetric':'illustrated',finish:graphicsStyle==='low-poly'?'matte':graphicsStyle==='polished'?'soft':graphicsStyle==='pixel'?'pixel':'painted',pixelated:graphicsStyle==='pixel',buffer:{width:canvas.width,height:canvas.height,pixelRatio:renderer.getPixelRatio()},renderViewport:{...renderViewport},materialVariants:[...graphicsMaterials.values()].reduce((n,v)=>n+v.size,0),polishedSurfaceMaps:polishedTextures.size,resourceMaterials:{atlas:'assets/reference-resources-v1/materials.png',state:resourceMaterialState,loaded:resourceMaterialState==='ready',maps:polishedTextures.size,kinds:[...polishedTextures.keys()]},geometryVariants:graphicsGeometries.size,geometryVariantMeshes,softFurnitureMeshes,texturedSurfaceMeshes,matteSurfaceMeshes,lighting:{hemisphere:hemisphere.intensity,sun:sun.intensity,fill:fill.intensity},interior:{floors:floorFinishes.map(({id,kind,mesh})=>({id,kind,textured:!!mesh.material.map,color:mesh.material.color.getHexString()})),reception:receptionCounters.map(({bounds})=>({bounds:[...bounds]})),frontage:glazings.filter(g=>g.facade).map(g=>({bounds:[...g.bounds]})),sconces:boards.filter(b=>b.userData.sconce).length},spriteFilters:Object.fromEntries([...castAssets].filter(([,a])=>a.texture).map(([id,a])=>[id,{mag:a.texture.magFilter,min:a.texture.minFilter}]))};
   }
-  function workerDiagnostics(id,w){let nativeMeshCount=0,facetedMeshCount=0;const faceted=new Set(graphicsGeometries.values());w.body.traverse(object=>{if(object.isMesh){nativeMeshCount++;if(w.body.visible&&faceted.has(object.geometry))facetedMeshCount++;}});return {id,pose:w.pose,x:w.root.position.x,y:w.root.position.z,height:w.body.position.y,appearance:{...w.appearance},visualKind:w.visualKind,geometryStyle:w.body.visible?(graphicsStyle==='low-poly'?'faceted':'sculpted'):'illustrated',bodyVisible:w.body.visible,illustrationVisible:!!w.illustration?.visible,nativeMeshCount,facetedMeshCount,frame:w.frame,direction:w.direction,motion:w.motion,workingPose:w.workingPose};}
+  function workerDiagnostics(id,w){let nativeMeshCount=0,facetedMeshCount=0;const faceted=new Set(graphicsGeometries.values());w.body.traverse(object=>{if(object.isMesh){nativeMeshCount++;if(w.body.visible&&faceted.has(object.geometry))facetedMeshCount++;}});return {id,pose:w.pose,x:w.root.position.x,y:w.root.position.z,height:w.body.position.y,appearance:{...w.appearance},costume:{kind:w.costume.kind,visible:w.costume.group.visible,x:w.costume.group.position.x,y:w.costume.group.position.y,z:w.costume.group.position.z,parented:w.costume.group.parent===w.root},visualKind:w.visualKind,geometryStyle:w.body.visible?(graphicsStyle==='low-poly'?'faceted':'sculpted'):'illustrated',bodyVisible:w.body.visible,illustrationVisible:!!w.illustration?.visible,nativeMeshCount,facetedMeshCount,frame:w.frame,direction:w.direction,motion:w.motion,workingPose:w.workingPose};}
   // Static instancing copies these composed matrices before detaching source
   // meshes; measuring their actual surfaces also checks inherited world scale.
   function cafeteriaDiagnostics(){return {seats:layout?.cafeSeats?.length||0,tables:cafeSurfaces.map(surface=>{
@@ -704,9 +819,9 @@ window.Office3D=(()=>{
   }
   function diagnostics(){
     const assets=[...castAssets.values()],ready=assets.filter(a=>a.state==='ready').length,loading=assets.some(a=>a.state==='loading'),sceneRender=renderArt?.diagnostics().sceneRender||renderer.info.render;
-    return {available:true,active,backend:active?'webgl':'svg',contextLost,surfaces:surfaceState,graphicsStyle,graphicsTraits:{employees:graphicsStyle==='polished'||graphicsStyle==='low-poly'?'volumetric':'illustrated',finish:graphicsStyle==='low-poly'?'faceted':graphicsStyle==='polished'?'soft':graphicsStyle==='pixel'?'pixel':'painted'},graphics:graphicsDiagnostics(),castAssets:{state:loading?'loading':ready===cast.length?'illustrated':ready?'mixed':'fallback',manifest:castManifestState,textureCount:assets.filter(a=>a.texture).length,profiles:Object.fromEntries([...castAssets].map(([id,a])=>[id,{state:a.state,frameCount:a.frames?.size||0}]))},triangles:sceneRender.triangles,drawCalls:sceneRender.calls,renderedFrames,wallCount:roomWalls.length,circulation:{wayfinding:wayfinding.map(({kind,roomId,label,mesh})=>({kind,roomId,label,x:mesh.position.x,y:mesh.position.z,width:mesh.scale.x,depth:mesh.scale.y})),hallways:hallways.map(({id,mesh})=>({id,x:mesh.position.x,y:mesh.position.z,width:mesh.scale.x,height:mesh.scale.z})),doors:boards.filter(b=>b.userData.doorRoomId).map(b=>({roomId:b.userData.doorRoomId,side:b.userData.side,x:b.position.x,y:b.position.z})),walls:roomWalls.filter(w=>w.roomId).map(w=>({roomId:w.roomId,side:w.side,height:w.mesh.scale.y}))},roomLighting:roomLightingState.map(state=>({...state,floorColor:floorFinishes.find(f=>f.roomId===state.id)?.mesh.material.color.getHexString()||null,lampColor:boards.find(b=>b.userData.roomId===state.id&&b.userData.sconce)?.userData.lightFace.material.color.getHexString()||null})),cafeteria:cafeteriaDiagnostics(),perimeter:walls.map(w=>({side:w.side,height:w.mesh.scale.y})),rugs:[...rugs],stations:[...monitors.keys()],actors:[...workers].map(([id,w])=>workerDiagnostics(id,w)),camera:{type:camera.type,fov:camera.fov,x:camera.position.x,y:camera.position.y,z:camera.position.z},memory:{...renderer.info.memory}};
+    return {available:true,active,halloween:{enabled:halloween,anchors:holidayAnchors.map(({kind,roomId,side,group})=>({kind,roomId,side,x:group.position.x,y:group.position.z,height:group.position.y,visible:halloween&&group.visible,rotation:group.rotation.y}))},backend:active?'webgl':'svg',contextLost,surfaces:surfaceState,graphicsStyle,graphicsTraits:{employees:graphicsStyle==='polished'||graphicsStyle==='low-poly'?'volumetric':'illustrated',finish:graphicsStyle==='low-poly'?'faceted':graphicsStyle==='polished'?'soft':graphicsStyle==='pixel'?'pixel':'painted'},graphics:graphicsDiagnostics(),castAssets:{state:loading?'loading':ready===cast.length?'illustrated':ready?'mixed':'fallback',manifest:castManifestState,textureCount:assets.filter(a=>a.texture).length,profiles:Object.fromEntries([...castAssets].map(([id,a])=>[id,{state:a.state,frameCount:a.frames?.size||0}]))},triangles:sceneRender.triangles,drawCalls:sceneRender.calls,renderedFrames,wallCount:roomWalls.length,circulation:{wayfinding:wayfinding.map(({kind,roomId,label,mesh})=>({kind,roomId,label,x:mesh.position.x,y:mesh.position.z,width:mesh.scale.x,depth:mesh.scale.y})),hallways:hallways.map(({id,mesh})=>({id,x:mesh.position.x,y:mesh.position.z,width:mesh.scale.x,height:mesh.scale.z})),doors:boards.filter(b=>b.userData.doorRoomId).map(b=>({roomId:b.userData.doorRoomId,side:b.userData.side,x:b.position.x,y:b.position.z})),walls:roomWalls.filter(w=>w.roomId).map(w=>({roomId:w.roomId,side:w.side,height:w.mesh.scale.y}))},roomLighting:roomLightingState.map(state=>({...state,floorColor:floorFinishes.find(f=>f.roomId===state.id)?.mesh.material.color.getHexString()||null,lampColor:boards.find(b=>b.userData.roomId===state.id&&b.userData.sconce)?.userData.lightFace.material.color.getHexString()||null})),cafeteria:cafeteriaDiagnostics(),perimeter:walls.map(w=>({side:w.side,height:w.mesh.scale.y})),rugs:[...rugs],stations:[...monitors.keys()],actors:[...workers].map(([id,w])=>workerDiagnostics(id,w)),camera:{type:camera.type,fov:camera.fov,x:camera.position.x,y:camera.position.y,z:camera.position.z},memory:{...renderer.info.memory}};
   }
   function getPortrait(id){const design=cast[identityHash(String(id),'cast')%cast.length],asset=castAssets.get(design.name),frame=asset?.frames?.get('front-right:idle');return asset?.state==='ready'&&frame?{profile:design.name,kind:design.kind,image:asset.texture.image,rect:[...frame.rect]}:null;}
   function referenceKitDiagnostics(){return {version:1,interior:referenceInterior?.diagnostics()||null,cast:referenceCast?.diagnostics()||null,errors:[...referenceKitErrors]};}
-  return {available:true,configure,setRoomOccupancy,setActive,syncActors,updateMonitor,render,diagnostics,referenceKitDiagnostics,getPortrait,setGraphicsStyle,getGraphicsStyle:()=>graphicsStyle};
+  return {available:true,configure,setHalloween,setRoomOccupancy,setActive,syncActors,updateMonitor,render,diagnostics,referenceKitDiagnostics,getPortrait,setGraphicsStyle,getGraphicsStyle:()=>graphicsStyle};
 })();

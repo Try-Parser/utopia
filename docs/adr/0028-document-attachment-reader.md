@@ -1,0 +1,13 @@
+# Read document attachments as bounded text
+
+Status: Accepted direction from the user's selection of all offered attachment categories (images, documents and code). Recorded 2026-10-21.
+
+Extend [0027](0027-chat-attachments.md) with PDF, DOCX, XLSX and PPTX through the same local mission payload, access controls and retry identity. Document contents and extracted text remain transient; public/saved metadata does not contain either. This adds document reading without a persistent file store or new model tools.
+
+Run extraction in a separate interpreter with isolated imports, a minimal environment, wall-clock/CPU/memory/output bounds. Standard-library archive/XML parsing reads Office text in memory without launching Office, evaluating formulas, running macros or following external relationships. Selected member paths are fixed/validated, never extracted to disk. Bound expanded sizes and reject DTD/entity declarations, embedded programs and macro projects. PDF parsing uses an optional patched reader (pypdf 6.21.1 pinned with a wheel hash), never imported by the server. A dedicated optional environment can be selected through server-owned configuration; core runtime stays standard library. PDF capability is advertised only when ready.
+
+The serialized queue worker extracts text before any AI subprocess starts. Corrupt, encrypted, scanned/image-only or oversized documents yield a clear failed reply. Read errors neither expose raw parser diagnostics nor claim successful understanding. Formula strings and cached spreadsheet values are explicitly labelled; images/charts/layout are not part of text extraction. A cancelled run may finish its current bounded read before cleanup but does not contact the model.
+
+Alternatives: calling desktop Office or LibreOffice introduces larger execution and installation boundaries; passing arbitrary file paths to native providers creates inconsistent capability and tool access; an unrestricted in-process parser exposes the server to document resource exhaustion. These were not adopted. OCR, legacy binary Office, archives and media transcription remain separate integrations rather than being silently treated as readable text. Revisit when those formats are requested.
+
+The tests use generated documents, actual local extraction and offline native-provider fixtures. They do not establish real AI answer quality, spreadsheet recalculation, full layout fidelity or OCR accuracy. Core Docker tests run without PDF packages; the required PDF/browser lanes install the pinned wheel inside their isolated Docker environment and execute without network access.

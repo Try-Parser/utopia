@@ -1,0 +1,114 @@
+{
+  "version": 2,
+  "limits": {
+    "files": 4,
+    "totalBytes": 2097152,
+    "imageBytes": 1048576,
+    "textBytes": 65536,
+    "bodyBytes": 3145728
+  },
+  "vectors": [
+    {
+      "name": "notes.txt",
+      "type": "text/plain",
+      "data": "aGVsbG8=",
+      "accepted": true
+    },
+    {
+      "name": "app.py",
+      "type": "text/plain",
+      "data": "cHJpbnQoMSkK",
+      "accepted": true
+    },
+    {
+      "name": "../notes.txt",
+      "type": "text/plain",
+      "data": "aGVsbG8=",
+      "accepted": false
+    },
+    {
+      "name": "C:notes.txt",
+      "type": "text/plain",
+      "data": "aGVsbG8=",
+      "accepted": false
+    },
+    {
+      "name": "drawing.svg",
+      "type": "image/svg+xml",
+      "data": "aGVsbG8=",
+      "accepted": false
+    },
+    {
+      "name": "document.pdf",
+      "type": "text/plain",
+      "data": "aGVsbG8=",
+      "accepted": false
+    },
+    {
+      "name": "binary.txt",
+      "type": "text/plain",
+      "data": "AA==",
+      "accepted": false
+    },
+    {
+      "name": "notes.txt",
+      "type": "text/plain",
+      "data": "@@@",
+      "accepted": false
+    },
+    {
+      "name": "notes.txt",
+      "type": "text/plain",
+      "data": "aGVsbG8=\n",
+      "accepted": false
+    },
+    {
+      "name": "fake.png",
+      "type": "image/png",
+      "data": "aGVsbG8=",
+      "accepted": false
+    },
+    {
+      "name": "notes.txt",
+      "type": "text/plain",
+      "data": "",
+      "accepted": false
+    },
+    {
+      "name": "sample.jpg",
+      "type": "image/jpeg",
+      "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAB//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AKYAEPD/2Q==",
+      "accepted": true
+    },
+    {
+      "name": "sample.docx",
+      "type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "data": "UEsDBBQAAAAIAH1wVV19j8M5SgAAAE0AAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILVaoyM3JK7ZVyigpKbDS1y9OzkjNTSzWyy9IzQPKpOUX5SaWALlF6foFicnZiemp+kYGBmb6yfl5Jal5JbolIDOU9O0AUEsDBBQAAAAIAH1wVV3CQry0igAAAKkAAAARAAAAd29yZC9kb2N1bWVudC54bWyzKbdKyU8uzU3NK1GoyM3JK7Yqt1XKKCkpsNLXL07OSM1NLNbLL0jNA8ql5RflJpYAuUXp+uX5RSkFRfnJqcXFmXnpuTn6RgYGZvq5iZl5SnY25VZJ+SmVILoARBSBiBK7gCDPMMcQ13gXf+dQX1e/kHhfxyBv1yAbfZAkiCwCkwVgEmKAPsJxdgBQSwECFAAUAAAACAB9cFVdfY/DOUoAAABNAAAAEwAAAAAAAAAAAAAAgAEAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAQIUABQAAAAIAH1wVV3CQry0igAAAKkAAAARAAAAAAAAAAAAAACAAXsAAAB3b3JkL2RvY3VtZW50LnhtbFBLBQYAAAAAAgACAIAAAAA0AQAAAAA=",
+      "accepted": true
+    },
+    {
+      "name": "sample.xlsx",
+      "type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "data": "UEsDBBQAAAAIAH1wVV19j8M5SgAAAE0AAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILVaoyM3JK7ZVyigpKbDS1y9OzkjNTSzWyy9IzQPKpOUX5SaWALlF6foFicnZiemp+kYGBmb6yfl5Jal5JbolIDOU9O0AUEsDBBQAAAAIAH1wVV2fJgMYkgAAAOQAAAAPAAAAeGwvd29ya2Jvb2sueG1sjY8xDoMwDEWvEvkANXTogICh6tJjpMSQCBJHdlB7/CIoeyf7/y+/L7dvlvnFPJtPXJJ24EvJDaIOnqLVC2dKWzKyRFs2KRNqFrJOPVGJC16r6obRhgQHoZF/GDyOYaAHD2ukVA6I0GJL4KQ+ZIW+3Rv0N02ykTq4r26iAmb3nq6DGow0YVvk6WrAvsXzDM/P+i9QSwMEFAAAAAgAfXBVXRLFBTt1AAAAnAAAABoAAAB4bC9fcmVscy93b3JrYm9vay54bWwucmVsc1XOSwrDMAwE0KsYHSBKuuii2N5nW3oBkah2SPzBEqTHr+kqXQ3DwGPskw/SrWSJWxXzSUcWB1G1PhBliZxIhlI59+VdWiLttQWstOwUGG/jeMd2NcDbq2nm1UGb1wnMi1pgdXCWtktkVsFfTEPHAb3FvzP+C1BLAwQUAAAACAB9cFVdgS2OQ3AAAAB0AAAAFAAAAHhsL3NoYXJlZFN0cmluZ3MueG1ssykuLlGoyM3JK7ZVyigpKbDS1y9OzkjNTSzWyy9IzQPKpOUX5SaWALlF6frFBUWpiSnFGampJbk5+kYGBmb6uYmZeUp2NsWZdjYldgFBnmGOIa7xLv7Oob6ufiHxvo5B3q5BNvoldjb6ICX6QOvsAFBLAwQUAAAACAB9cFVddBWPZYcAAAC9AAAAGAAAAHhsL3dvcmtzaGVldHMvc2hlZXQxLnhtbE2OzQoDIQyEX0W8FhrdQw8lBlr2RcRqLV1/UNnt41eXsvQSMvMlw+CWyrt6axv7hCVWxX1r+QpQjbdB13PKNnbiUgm6dVmeUHOx+rE/hQUmIS4Q9Ctywt2bddOEJW2sKC67a8Zyk5w1xWvXKwmElRDMj93HlSN5kghu8Ong0HP6/AuGozF9AVBLAQIUABQAAAAIAH1wVV19j8M5SgAAAE0AAAATAAAAAAAAAAAAAACAAQAAAABbQ29udGVudF9UeXBlc10ueG1sUEsBAhQAFAAAAAgAfXBVXZ8mAxiSAAAA5AAAAA8AAAAAAAAAAAAAAIABewAAAHhsL3dvcmtib29rLnhtbFBLAQIUABQAAAAIAH1wVV0SxQU7dQAAAJwAAAAaAAAAAAAAAAAAAACAAToBAAB4bC9fcmVscy93b3JrYm9vay54bWwucmVsc1BLAQIUABQAAAAIAH1wVV2BLY5DcAAAAHQAAAAUAAAAAAAAAAAAAACAAecBAAB4bC9zaGFyZWRTdHJpbmdzLnhtbFBLAQIUABQAAAAIAH1wVV10FY9lhwAAAL0AAAAYAAAAAAAAAAAAAACAAYkCAAB4bC93b3Jrc2hlZXRzL3NoZWV0MS54bWxQSwUGAAAAAAUABQBOAQAARgMAAAAA",
+      "accepted": true
+    },
+    {
+      "name": "sample.pdf",
+      "type": "application/pdf",
+      "data": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCAyMDAgMjAwXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVudHMgNSAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhID4+CmVuZG9iago1IDAgb2JqCjw8IC9MZW5ndGggNTQgPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiAzMCAxMDAgVGQgKFBSSVZBVEVfRE9DVU1FTlRfTUFSS0VSKSBUaiBFVAplbmRzdHJlYW0KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwMzExIDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNDE1CiUlRU9GCg==",
+      "accepted": true
+    },
+    {
+      "name": "sample.pptx",
+      "type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "data": "UEsDBBQAAAAIAMBwVV19j8M5SgAAAE0AAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLMJqSxILVaoyM3JK7ZVyigpKbDS1y9OzkjNTSzWyy9IzQPKpOUX5SaWALlF6foFicnZiemp+kYGBmb6yfl5Jal5JbolIDOU9O0AUEsDBBQAAAAIAMBwVV3PjIhCigAAAMwAAAAVAAAAcHB0L3NsaWRlcy9zbGlkZTEueG1ssymwKs5JUajIzckrtiqwVcooKSmw0tcvTs5IzU0s1ssvSM0DyqXlF+UmlgC5Ren6BUWpxal5JYklmfl5uTn6RgYGZvq5iZl5SlBDEokxJKUosTwzLx1Fv51NolUBiCgCESV2AUGeYY4hrvEu/s6hvq5+IfG+jkHerkE2+iBJEFkEJoFa9MGesAMAUEsDBBQAAAAIAMBwVV0EzbubjAAAAOwAAAAUAAAAcHB0L3ByZXNlbnRhdGlvbi54bWyNz0kKwzAMBdCrGB+gSgPNwiRZdRPoJUxsNwYPQlKhx687UNJdd1/o64FGNEiefRErsRZ1z6mwwUlvImgAeN18tnyo6EvbhUrZShvpCvu7nKDvugGyjUV/EPoHqSHE1Z/resvNeiPk0wvlLSLreUTDyS3uwvLNKrpJ96dBKzLPSIs7aphH2Hfh97f5AVBLAwQUAAAACADAcFVdmXmM7XIAAACYAAAAHwAAAHBwdC9fcmVscy9wcmVzZW50YXRpb24ueG1sLnJlbHNVzjsKwzAQBNCriD2A106RIkjq3YZcYLE2koh+aFX4+BGpnGoYBh6jn5xoxFokxCbqzKmIgTBGeyDKETiTLLVxmcu79kxj1u6x0fEhz3hb1zv2qwFWX021OwN9dxuoF3XPw4Ck6FjwF9syYUCr8e+I/QJQSwECFAAUAAAACADAcFVdfY/DOUoAAABNAAAAEwAAAAAAAAAAAAAAgAEAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAQIUABQAAAAIAMBwVV3PjIhCigAAAMwAAAAVAAAAAAAAAAAAAACAAXsAAABwcHQvc2xpZGVzL3NsaWRlMS54bWxQSwECFAAUAAAACADAcFVdBM27m4wAAADsAAAAFAAAAAAAAAAAAAAAgAE4AQAAcHB0L3ByZXNlbnRhdGlvbi54bWxQSwECFAAUAAAACADAcFVdmXmM7XIAAACYAAAAHwAAAAAAAAAAAAAAgAH2AQAAcHB0L19yZWxzL3ByZXNlbnRhdGlvbi54bWwucmVsc1BLBQYAAAAABAAEABMBAAClAgAAAAA=",
+      "accepted": true
+    }
+  ],
+  "documentTypes": {
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "pdf": "application/pdf"
+  }
+}

@@ -22,7 +22,7 @@ const referenceContract=JSON.parse(fs.readFileSync(path.join(__dirname,'referenc
     assert.equal(await page.evaluate(()=>window.Office3D.diagnostics().active),true,'camera regression executes real WebGL');
     await page.waitForFunction(()=>window.Office3D.diagnostics().triangles>100);
     for(let step=0;step<12;step++){
-      const walls=await page.evaluate(()=>{const d=window.Office3D.diagnostics(),v=window.OfficeWorldView.getSceneLayout(),g=window.OfficeWorldView.getLayout(),corners=[[25,25],[g.width-25,25],[g.width-25,g.height-25],[25,g.height-25]].map(p=>v.project(...p));return {room:d.wallCount,expected:g.walls.length+(g.props||[]).filter(p=>p.kind==='feature-wall').length,outer:d.perimeter.map(w=>w.side),fits:corners.every(p=>p.x>=0&&p.y>=0&&p.x<=v.width&&p.y<=v.height),viewport:v.width===innerWidth&&v.height===innerHeight};});
+      const walls=await page.evaluate(()=>{const d=window.Office3D.diagnostics(),v=window.OfficeWorldView.getSceneLayout(),g=window.OfficeWorldView.getLayout(),corners=[[25,25],[g.width-25,25],[g.width-25,g.height-25],[25,g.height-25]].map(p=>v.project(...p));return {room:d.wallCount,expected:g.walls.length+(g.props||[]).filter(p=>p.kind==='feature-wall').length,outer:d.perimeter.map(w=>w.side),fits:corners.every(p=>p.x>=0&&p.y>=0&&p.x<=v.width&&p.y<=v.height),viewport:v.width===document.querySelector('.world-scroll').clientWidth&&v.height===document.querySelector('.world-scroll').clientHeight};});
       assert.equal(walls.room,walls.expected,`room walls survive rotation ${step*30}°`);
       assert.deepEqual(walls.outer.sort(),['east','north','south','west'],`perimeter survives rotation ${step*30}°`);
       assert.equal(walls.fits,true,`physical floor fits at ${step*30}°`);assert.equal(walls.viewport,true,'3D dimensions match the viewport');
@@ -62,26 +62,32 @@ const referenceContract=JSON.parse(fs.readFileSync(path.join(__dirname,'referenc
     assert.equal(await phone.evaluate(()=>window.Office3D.diagnostics().active),true,'touch exercises WebGL');
     await phone.evaluate(()=>document.querySelector('canvas.office-3d').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());await phone.waitForFunction(()=>document.getElementById('world').dataset.renderer==='svg');assert.equal(await phone.locator('[data-outer-wall]').count(),4,'lost graphics context switches to the usable office fallback');
     const fallback=await browser.newPage();fallback.on('pageerror',error=>errors.push(error.message));await fallback.addInitScript(()=>{const original=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,...args){return type==='webgl2'?null:original.call(this,type,...args);};});await fallback.goto('http://127.0.0.1:8787');await fallback.waitForFunction(()=>window.OfficeWorldView?.getSceneLayout()?.stations?.length>=9);assert.equal(await fallback.evaluate(()=>window.Office3D.available),false);assert.equal(await fallback.locator('[data-outer-wall]').count(),4);
-    async function sharedMonitorAlignment(label){
+    async function builderMonitorAlignment(label){
       await fallback.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-      const actual=await fallback.evaluate(label=>{const physical=document.querySelector('[data-workstation="shared:0"] .monitor-interior'),control=document.querySelector('[data-computer="shared"][data-station="0"]'),bounds=e=>{if(!e)return null;const r=e.getBoundingClientRect();return{left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,x:r.left+r.width/2,y:r.top+r.height/2};};return{label,angle:document.getElementById('camera-angle').textContent,physical:bounds(physical),control:bounds(control),controlVisible:!!control&&!control.hidden&&getComputedStyle(control).visibility==='visible'};},label);
-      console.log('SVG_SHARED_MONITOR_ALIGNMENT',JSON.stringify(actual));assert.ok(actual.physical?.width>0&&actual.physical?.height>0&&actual.control?.width>0&&actual.control?.height>0&&actual.controlVisible,'actual SVG reception monitor and interactive control are both visible');assert.ok(Math.abs(actual.physical.x-actual.control.x)<=.75&&Math.abs(actual.physical.y-actual.control.y)<=.75,'actual reception SVG monitor and computer control centers align within0.75CSSpx');
+      const actual=await fallback.evaluate(label=>{const physical=document.querySelector('[data-workstation="builder:0"] .monitor-interior'),control=document.querySelector('[data-computer="builder"][data-station="0"]'),bounds=e=>{if(!e)return null;const r=e.getBoundingClientRect();return{left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,x:r.left+r.width/2,y:r.top+r.height/2};};return{label,angle:document.getElementById('camera-angle').textContent,physical:bounds(physical),control:bounds(control),controlVisible:!!control&&!control.hidden&&getComputedStyle(control).visibility==='visible'};},label);
+      console.log('SVG_BUILDER_MONITOR_ALIGNMENT',JSON.stringify(actual));assert.ok(actual.physical?.width>0&&actual.physical?.height>0&&actual.control?.width>0&&actual.control?.height>0&&actual.controlVisible,'actual SVG Builder monitor and interactive control are both visible');assert.ok(Math.abs(actual.physical.x-actual.control.x)<=.75&&Math.abs(actual.physical.y-actual.control.y)<=.75,'actual Builder SVG monitor and computer control centers align within0.75CSSpx');
     }
-    await fallback.getByLabel('Office view',{exact:true}).selectOption('reference');await sharedMonitorAlignment('reference');
-    await fallback.getByRole('button',{name:'Rotate office right 30 degrees'}).click();await sharedMonitorAlignment('reference-rotated');
+    await fallback.getByLabel('Office view',{exact:true}).selectOption('reference');await builderMonitorAlignment('reference');
+    await fallback.getByRole('button',{name:'Rotate office right 30 degrees'}).click();await builderMonitorAlignment('reference-rotated');
     await fallback.getByRole('button',{name:'Open Builder computer 1 code and activity',exact:true}).click();assert.equal(await fallback.locator('#computer-dialog').evaluate(d=>d.open),true);await fallback.close();
     // A fresh stored top-down visit must keep its movement loop alive before
     // any 3D scene has been configured, then switch to a seated 3D employee.
     const fresh=await browser.newPage({viewport:{width:390,height:844},reducedMotion:'no-preference'});
     fresh.on('pageerror',error=>errors.push(error.message));
     await fresh.addInitScript(()=>{localStorage.setItem('agent-world.office-view.v1','top-down');localStorage.setItem('agent-world.office-angle.v1','90');});
-    await fresh.goto('http://127.0.0.1:8787');await fresh.waitForFunction(()=>window.OfficeWorldView?.getState().length>0);
-    const arrival=await fresh.evaluate(()=>window.OfficeWorldView.getState()[0]);
-    await fresh.waitForFunction(first=>{const a=window.OfficeWorldView.getState().find(a=>a.id===first.id);return a&&Math.hypot(a.x-first.x,a.y-first.y)>100;},arrival,{timeout:10000});
-    await fresh.waitForSelector(`[data-office="${arrival.id}"].at-desk:not(.office-walking)`,{timeout:20000});
-    await fresh.getByLabel('Office view',{exact:true}).selectOption('isometric');
-    await fresh.waitForFunction(id=>window.Office3D.diagnostics().active&&window.Office3D.diagnostics().actors.some(a=>a.id===id&&a.pose==='seated'),arrival.id);
-    await fresh.close();
+    const motionRecord={provider:'Camera Motion Fixture',sessionId:'fresh-topdown-coding',state:'working',role:'builder',action:'coding',taskId:'camera-motion',taskLabel:'Actual coding fixture arriving after the initial inventory',workspace:'/work/camera-motion',pid:null};
+    const reportMotion=async()=>{const origin='http://127.0.0.1:8787',response=await page.request.get(origin+'/api/sessions');assert.ok(response.ok());const sent=await page.request.post(origin+'/api/sessions/heartbeat',{headers:{Origin:origin,'X-Agent-World-Token':(await response.json()).token},data:motionRecord});assert.ok(sent.ok(),'authenticated typed coding fixture');return(await sent.json()).id;};
+    let motionRenewal,motionTimer;
+    try{
+      await fresh.goto('http://127.0.0.1:8787');await fresh.waitForFunction(()=>Boolean(LocalSessions.get().scannedAt)&&window.OfficeWorldView?.getLayout()?.stations?.length>=9);await fresh.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const motionId='session-'+await reportMotion();motionTimer=setInterval(()=>{if(!motionRenewal)motionRenewal=reportMotion().catch(error=>errors.push(error.message)).finally(()=>{motionRenewal=null;});},8000);
+      await fresh.waitForFunction(id=>window.OfficeWorldView?.getState().some(a=>a.id===id&&a.working&&a.action==='coding'&&a.station?.startsWith('builder:')),motionId);
+      const arrival=await fresh.evaluate(id=>window.OfficeWorldView.getState().find(a=>a.id===id),motionId);
+      await fresh.waitForFunction(first=>{const a=window.OfficeWorldView.getState().find(a=>a.id===first.id);return a&&Math.hypot(a.x-first.x,a.y-first.y)>100;},arrival,{timeout:10000});
+      await fresh.waitForSelector(`[data-office="${motionId}"].at-desk:not(.office-walking)`,{timeout:20000});
+      await fresh.getByLabel('Office view',{exact:true}).selectOption('isometric');
+      await fresh.waitForFunction(id=>window.Office3D.diagnostics().active&&window.Office3D.diagnostics().actors.some(a=>a.id===id&&a.pose==='seated'),motionId);
+    }finally{clearInterval(motionTimer);if(motionRenewal)await motionRenewal;await fresh.close();}
     // A shareable reference launch is an in-memory presentation override,
     // even when the recipient previously saved a different view and style.
     const launchContext=await browser.newContext({viewport:{width:1440,height:1050},reducedMotion:'reduce'}),launchPage=await launchContext.newPage();

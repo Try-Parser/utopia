@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "limits": {"roots": 32, "scanEntries": 512, "hints": 12, "directoryLevels": 2},
+  "names": [
+    {"name": "acmecorp", "message": "Can you access my AcmeCorp project on my desktop?", "matches": true},
+    {"name": "acmecorp", "message": "Read the Acme Corp project", "matches": true},
+    {"name": "team-projects", "message": "Explain team projects", "matches": true},
+    {"name": "app", "message": "What is happening?", "matches": false},
+    {"name": "acmecorp", "message": "Explain a different repository", "matches": false}
+  ],
+  "access": [
+    {"mode": "read-only", "additionalReadRoots": true, "editTools": false},
+    {"mode": "workspace-write", "additionalReadRoots": false, "editTools": true}
+  ]
+}

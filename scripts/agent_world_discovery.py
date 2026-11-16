@@ -19,6 +19,7 @@ import time
 _providers_spec = importlib.util.spec_from_file_location("_agent_world_providers", Path(__file__).with_name("agent_world_providers.py"))
 providers = importlib.util.module_from_spec(_providers_spec)
 _providers_spec.loader.exec_module(providers)
+activity_rules = providers.activity
 
 PROVIDERS = {
     "Codex": {"names": {"codex", "codex-cli"}, "packages": ("/@openai/codex/", "/openai.chatgpt-")},
@@ -27,7 +28,7 @@ PROVIDERS = {
     "OpenCode": {"names": {"opencode"}, "packages": ("/opencode-ai/",)},
     "Aider": {"names": {"aider"}, "packages": ("/aider-chat/",)},
     "Ollama": {"names": {"ollama"}, "packages": ()},
-    "LM Studio": {"names": {"lm studio", "lm-studio", "lmstudio", "lms"}, "packages": ()},
+    "LM Studio": {"names": {"lm studio", "lm-studio", "lmstudio", "eng"}, "packages": ()},
     "Cursor": {"names": {"cursor"}, "packages": ()},
     "Windsurf": {"names": {"windsurf"}, "packages": ()},
     "GitHub Copilot": {"names": {"copilot"}, "packages": ("/@github/copilot/",)},
@@ -295,23 +296,6 @@ def session_transcript(record, root, now=None):
                 "updatedAt": timestamp(info.st_mtime), "entries": entries}
     except (OSError, ValueError, TypeError, RecursionError):
         return {"available": False, "reason": "The local transcript cannot be read."}
-TOOL_ACTIVITY = {
-    "Edit": ("builder", "coding", "Editing files"), "Write": ("builder", "coding", "Editing files"),
-    "MultiEdit": ("builder", "coding", "Editing files"), "NotebookEdit": ("builder", "coding", "Editing files"),
-    "apply_patch": ("builder", "coding", "Editing files"),
-    "Bash": ("builder", "command", "Using terminal"), "exec_command": ("builder", "command", "Using terminal"),
-    "write_stdin": ("builder", "command", "Using terminal"),
-    "Read": ("builder", "research", "Reading project files"), "Grep": ("builder", "research", "Reading project files"),
-    "Glob": ("builder", "research", "Reading project files"),
-    "TodoWrite": ("planner", "planning", "Planning work"), "update_plan": ("planner", "planning", "Planning work"),
-    "EnterPlanMode": ("planner", "planning", "Planning work"), "ExitPlanMode": ("planner", "planning", "Planning work"),
-    "Agent": ("planner", "coordination", "Coordinating agents"), "Task": ("planner", "coordination", "Coordinating agents"),
-    "collaboration.wait_agent": ("planner", "coordination", "Waiting for agents"),
-    "collaboration.send_message": ("planner", "coordination", "Coordinating agents"),
-    "collaboration.followup_task": ("planner", "coordination", "Coordinating agents"),
-    "collaboration.spawn_agent": ("planner", "coordination", "Coordinating agents"),
-    "WebSearch": ("planner", "research", "Researching"), "WebFetch": ("planner", "research", "Researching"),
-}
 HUMAN_INPUT_TOOLS = {"AskUserQuestion", "request_user_input", "request_user_input_async"}
 QUESTION_TEXT = 8000
 ANSWER_TEXT = 4000
@@ -482,7 +466,7 @@ def final_question(blocks):
 
 
 def tool_activity(record, root, now, previous_activity=None):
-    """Project event types/names only. Never retain tool input/output or messages."""
+    """Classify bounded current operations locally; export fixed metadata only."""
     if record["provider"] not in ("Codex", "Claude Code"):
         return None
     path = record["path"]
@@ -509,6 +493,8 @@ def tool_activity(record, root, now, previous_activity=None):
             return None
         question_pending = bool(previous_activity and previous_activity.get("awaitingHuman"))
         role = previous_activity.get("role") if question_pending else None
+        current_intent = None
+        terminal_calls, terminal_roles = {}, {}
         action = label = None
         question_mode = previous_activity.get("awaitingHumanMode") if question_pending else None
         question_call = previous_activity.get("_questionCall") if question_pending else None
@@ -555,6 +541,7 @@ def tool_activity(record, root, now, previous_activity=None):
                         busy, started = False, True
                         if not answer_return:
                             role = None
+                        current_intent = None
                         action = label = None
                         add_event(at, "New turn")
                     continue
@@ -569,7 +556,10 @@ def tool_activity(record, root, now, previous_activity=None):
                     else:
                         add_event(at, "Turn finished")
                     continue
-                names = [c.get("name") for c in content if isinstance(c, dict) and c.get("type") == "tool_use"] if isinstance(content, list) else []
+                calls = [(c.get("name"), c.get("input")) for c in content if isinstance(c, dict) and c.get("type") == "tool_use"] if isinstance(content, list) else []
+                names = [name for name, _ in calls]
+                if isinstance(content, list) and any(isinstance(c, dict) and c.get("type") == "text" for c in content):
+                    current_intent = activity_rules.assistant_intent(content)
                 if any(name in HUMAN_INPUT_TOOLS for name in names):
                     question_pending, busy = True, False
                     question_mode = "claude"
@@ -581,8 +571,9 @@ def tool_activity(record, root, now, previous_activity=None):
                 busy = True
                 event_at = at
                 if not names:
-                    role = action = label = None
-                    add_event(at, "Assistant responding")
+                    projected = activity_rules.classify("assistant_work", intent=current_intent)
+                    role, action, label = projected["role"], projected["action"], projected["label"]
+                    add_event(at, label or "Assistant responding")
             else:
                 payload = row.get("payload")
                 if not isinstance(payload, dict):
@@ -590,6 +581,7 @@ def tool_activity(record, root, now, previous_activity=None):
                 if row.get("type") == "event_msg" and payload.get("type") == "task_started":
                     plain_question_candidate = False
                     started, busy = True, True
+                    current_intent = None
                     if not question_pending and not answer_return:
                         role = None
                     action = label = None
@@ -606,7 +598,7 @@ def tool_activity(record, root, now, previous_activity=None):
                         question_pending, question_mode = True, "text"
                         add_event(at, "Awaiting your answer")
                     else:
-                        add_event(at, "Turn finished")
+                        add_event(at, "Turn interrupted" if payload.get("type") == "turn_aborted" else "Turn finished")
                     plain_question_candidate = False
                     continue
                 if (row.get("type") == "event_msg" and payload.get("type") == "user_message"
@@ -616,12 +608,20 @@ def tool_activity(record, root, now, previous_activity=None):
                     question_mode = question_call = None
                     plain_question_candidate = False
                     started, busy = True, False
+                    current_intent = None
                     if not answer_return:
                         role = None
                     action = label = None
                     event_at = at
                     add_event(at, "New turn")
                     continue
+                if row.get("type") == "response_item" and payload.get("type") in ("function_call_output", "custom_tool_call_output"):
+                    call = payload.get("call_id")
+                    if isinstance(call, str):
+                        command_role = terminal_calls.pop(call, None)
+                        handle = activity_rules.terminal_session(payload.get("output"))
+                        if command_role and handle is not None and len(terminal_roles) < 32:
+                            terminal_roles[handle] = command_role
                 if row.get("type") == "response_item" and payload.get("type") in ("function_call_output", "custom_tool_call_output") and question_pending:
                     # Synchronous input returns its answer as a tool result. Async
                     # requests acknowledge immediately and remain pending.
@@ -634,14 +634,21 @@ def tool_activity(record, root, now, previous_activity=None):
                     continue
                 if row.get("type") == "response_item" and payload.get("type") == "message" and payload.get("role") == "assistant":
                     plain_question_candidate = final_question(payload.get("content"))
+                    current_intent = activity_rules.assistant_intent(payload.get("content"))
+                    if current_intent and started:
+                        projected = activity_rules.classify("assistant_work", intent=current_intent)
+                        role, action, label = projected["role"], projected["action"], projected["label"]
+                        event_at, busy = at, True
+                        add_event(at, label)
                     continue
                 if row.get("type") != "response_item" or payload.get("type") not in ("function_call", "custom_tool_call"):
                     continue
                 plain_question_candidate = False
                 namespace = payload.get("namespace")
                 raw_name = payload.get("name")
-                names = [namespace + "." + raw_name if isinstance(raw_name, str) and raw_name not in TOOL_ACTIVITY
+                names = [namespace + "." + raw_name if isinstance(raw_name, str)
                          and namespace in ("functions", "collaboration") else raw_name]
+                calls = [(names[0], payload.get("arguments", payload.get("input")))]
                 if raw_name in HUMAN_INPUT_TOOLS:
                     question_pending, busy = True, False
                     question_mode = "async" if raw_name == "request_user_input_async" else "sync"
@@ -653,18 +660,18 @@ def tool_activity(record, root, now, previous_activity=None):
                 if not started:
                     continue
                 busy = True
-            for name in names:
+            for name, inputs in calls:
                 if not isinstance(name, str):
                     continue
-                name = name.removeprefix("functions.")
-                if name in TOOL_ACTIVITY:
-                    role, action, label = TOOL_ACTIVITY[name]
-                    event_at = at
-                    add_event(at, label)
-                else:
-                    role = action = label = None  # Unknown current tools never reuse a coding claim.
-                    event_at = at
-                    add_event(at, "Using tool")
+                handle = activity_rules.polled_session(name, inputs)
+                running_role = terminal_roles.get(handle) if handle is not None else None
+                projected = activity_rules.classify(name, inputs, intent=activity_rules.ROLE_LABELS[running_role] if running_role else current_intent,
+                                                     declared_role=record.get("specialistRole"))
+                role, action, label = projected["role"], projected["action"], projected["label"]
+                if record["provider"] == "Codex" and role and isinstance(payload.get("call_id"), str) and len(payload["call_id"]) <= 200 and len(terminal_calls) < 32 and name in ("exec_command", "functions.exec_command", "functions.exec", "exec"):
+                    terminal_calls[payload["call_id"]] = role
+                event_at = at
+                add_event(at, label or "Using tool")
         if question_pending and event_at:
             return {"status": "event-waiting", "role": role, "action": None, "awaitingHuman": True,
                     "awaitingHumanMode": question_mode,
@@ -672,10 +679,11 @@ def tool_activity(record, root, now, previous_activity=None):
                     "taskLabel": None, "taskRef": None, "updatedAt": event_at.isoformat(),
                     "recentEvents": recent_events,
                     "evidence": "Local human-input request observed; awaiting a reply"}
-        if role and event_at:
+        lifecycle_wait = bool(recent_events and recent_events[-1]["label"] in ("Turn finished", "Turn interrupted") and not busy)
+        if event_at and (role or lifecycle_wait):
             return {"status": "event-working" if busy else "event-waiting", "role": role,
                     "action": action if busy else None, "taskLabel": label,
-                    "taskRef": opaque("activity", record["provider"] + ":" + record["key"]),
+                    "taskRef": opaque("activity", record["provider"] + ":" + record["key"]) if role else None,
                     "updatedAt": event_at.isoformat(),
                     "recentEvents": recent_events,
                     "evidence": "Local tool events; department follows activity, not an assigned specialist role"}
@@ -789,6 +797,7 @@ def session_records(provider, root):
     for modified, path in sorted(candidates, key=lambda pair: pair[0], reverse=True)[:RECORD_LIMIT]:
         try:
             identity, workspace = None, providers.workspace_identity(None)
+            specialist_role = None
             flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
             descriptor = os.open(path, flags)
             with os.fdopen(descriptor, "rb") as stream:
@@ -810,6 +819,9 @@ def session_records(provider, root):
                             continue
                         candidate = payload.get("id") or payload.get("session_id")
                         workspace = providers.workspace_identity(payload.get("cwd"))
+                        explicit_role = payload.get("agent_role")
+                        if isinstance(explicit_role, str) and explicit_role in ROLES:
+                            specialist_role = explicit_role
                     elif provider == "Claude Code":
                         candidate = row.get("sessionId")
                         if workspace["workspaceId"] is None:
@@ -836,6 +848,8 @@ def session_records(provider, root):
                 records.append({"key": identity, "provider": provider, **workspace,
                                 "modified": modified, "path": path,
                                 "session": identity, "child": child})
+                if specialist_role:
+                    records[-1]["specialistRole"] = specialist_role
                 if child:
                     records[-1]["key"] = identity + ":" + path.stem.lower()
         except (OSError, ValueError, TypeError, RecursionError):
@@ -1040,7 +1054,8 @@ class Discovery:
             self.heartbeats[key] = {"provider": provider, "state": data["state"], **providers.workspace_identity(data["workspace"]),
                                     "pid": data["pid"], "seen": now, "updatedAt": timestamp(), "role": data.get("role"), "taskRef": task_ref,
                                     "taskLabel": data.get("taskLabel"), "action": data.get("action"), "targetRef": target_ref, "targetKind": target_kind,
-                                    "awaitingHuman": data.get("awaitingHuman", False)}
+                                    "awaitingHuman": data.get("awaitingHuman", False),
+                                     "workflow": bool(data.get("handoffTo") or data.get("awaitingHuman"))}
             if event_key and event_key not in self.handoffs:
                 self.handoffs[event_key] = {"event": event, "seen": now, "at": timestamp()}
                 if len(self.handoffs) > 80:
@@ -1093,11 +1108,10 @@ class Discovery:
                             "pid": process["pid"], "parentPid": process.get("parent") if type(process.get("parent")) is int else None,
                             "updatedAt": timestamp(now), "evidence": "Session ID matched a live process" if identity else "OS process exists; its internal session count and task activity are unknown"}
         base = deepcopy(entries)
-        partial = self._apply_activity(entries, records, now, warnings, cache=False) or partial
         return {"entries": list(entries.values()), "partial": partial, "warnings": warnings, "coverage": coverage,
                 "scannedAt": timestamp(now), "_records": records, "_base_entries": base}
 
-    def _apply_activity(self, entries, records, now, warnings, cache=True):
+    def _apply_activity(self, entries, records, now, warnings, cache=True, runtime_roles=None):
         fresh = []
         for record in records:
             if record["provider"] == "Claude Code" and not record.get("child") and record["path"].stem.lower() != record["key"]:
@@ -1123,6 +1137,12 @@ class Discovery:
                 continue
             examined.add(key)
             entry = entries[key]
+            # The same bounded runtime read supplies original specialist identity
+            # before generic tool classification. Actual typed operations still win.
+            declared_role = (runtime_roles or {}).get(key) if record["provider"] == "Codex" else None
+            declared_role = declared_role if declared_role in ROLES else record.get("specialistRole")
+            record = {**record, "specialistRole": declared_role}
+            fingerprint = (*fingerprint, declared_role)
             # Transcript changes may not advance the classified task timestamp.
             # Share only file identity here; text stays in the selected endpoint.
             entry["transcriptRevision"] = f"{fingerprint[0]}:{fingerprint[1]}:{fingerprint[2]}"
@@ -1149,11 +1169,15 @@ class Discovery:
             if (activity and record["provider"] == "Claude Code" and not matched and activity["status"] == "event-working"
                     and now - datetime.fromisoformat(activity["updatedAt"]).timestamp() > 30):
                 activity = None
-            if activity and (matched or activity["status"] == "event-working" or activity.get("awaitingHuman")):
+            lifecycle_wait = bool(activity and activity["status"] == "event-waiting" and activity.get("recentEvents")
+                                  and activity["recentEvents"][-1]["label"] in ("Turn finished", "Turn interrupted")
+                                  and 0 <= now - datetime.fromisoformat(activity["recentEvents"][-1]["at"]).timestamp() <= ACTIVITY_TTL)
+            if activity and (matched or activity["status"] == "event-working" or activity.get("awaitingHuman") or lifecycle_wait):
                 entry.update({key: value for key, value in activity.items() if key != "_questionCall"})
                 if record.get("specialistRole"):
-                    entry["role"] = record["specialistRole"]
-                    entry["evidence"] = "Claude specialist role observed in parent Agent event; action follows local tool events"
+                    entry["reportedRole"] = record["specialistRole"]
+                    entry["evidence"] = ("Claude specialist role observed in parent Agent event; department follows actual current activity"
+                                         if record["provider"] == "Claude Code" else entry["evidence"] + "; provider specialist metadata observed")
                 if not matched:
                     entry["evidence"] += "; process linkage unknown"
         if cache:
@@ -1293,12 +1317,12 @@ class Discovery:
             if self.cache is None or not streaming and time.monotonic() - self.scanned >= self.interval:
                 self._install(self._scan())
             result = deepcopy(self.cache)
-            if streaming:
-                result["entries"] = list(deepcopy(self._base_entries).values())
-                live_entries = {e["id"]: e for e in result["entries"]}
-                result["partial"] = self._apply_activity(live_entries, self._records, time.time(), result["warnings"]) or result["partial"]
-            entries = {entry["id"]: entry for entry in result["entries"]}
-            for runtime in self._codex_runtime(time.time()):
+            runtime_entries = self._codex_runtime(time.time())
+            runtime_roles = {entry["id"]: entry.get("role") for entry in runtime_entries}
+            entries = deepcopy(self._base_entries)
+            result["partial"] = self._apply_activity(entries, self._records, time.time(), result["warnings"],
+                                                     runtime_roles=runtime_roles) or result["partial"]
+            for runtime in runtime_entries:
                 previous = entries.get(runtime["id"], {})
                 if previous and previous.get("workspaceId") is None and runtime["workspaceId"] is not None:
                     previous.update({key: runtime[key] for key in ("workspace", "workspaceId")})
@@ -1316,7 +1340,7 @@ class Discovery:
                 if age > 30 and old.get("status", "").startswith("event-"):
                     continue
                 state = "stale" if age > 30 else beat["state"]
-                entries[key] = {"id": key, "provider": beat["provider"], "label": old.get("label", beat["provider"] + " session " + key[:8]),
+                adapter = {"id": key, "provider": beat["provider"], "label": old.get("label", beat["provider"] + " session " + key[:8]),
                                 "kind": "session", "status": "adapter-" + state, "workspace": beat["workspace"], "workspaceId": beat["workspaceId"], "pid": beat["pid"],
                                 "role": beat["role"] if age <= 30 else None, "taskRef": beat["taskRef"] if age <= 30 else None,
                                 "awaitingHuman": beat.get("awaitingHuman", False) if age <= 30 else False,
@@ -1324,6 +1348,33 @@ class Discovery:
                                 "targetRef": beat.get("targetRef") if age <= 30 else None,
                                 "targetKind": beat.get("targetKind") if age <= 30 else None,
                                 "parentPid": old.get("parentPid"), "updatedAt": beat["updatedAt"], "evidence": "Adapter-reported state" if age <= 30 else "Heartbeat expired; current activity unknown"}
+                # A generic installed hook reports presence/lifecycle, not the
+                # more specific command or human-input state in the same local
+                # transcript. Explicit end and explicit workflow stay authoritative.
+                metadata = {field: old[field] for field in ("transcriptRevision", "transcriptLive", "parentId", "reportedRole") if field in old}
+                adapter.update(metadata)
+                if adapter["workspaceId"] is None and old.get("workspaceId") is not None:
+                    adapter.update({field: old[field] for field in ("workspace", "workspaceId")})
+                observed = old.get("status") in ("event-working", "event-waiting")
+                try:
+                    observed_at = datetime.fromisoformat(old["updatedAt"]).timestamp() if observed else 0
+                    beat_at = datetime.fromisoformat(beat["updatedAt"]).timestamp()
+                    fresh_observed = observed and 0 <= time.time() - observed_at <= ACTIVITY_TTL
+                except (KeyError, ValueError, TypeError):
+                    fresh_observed, observed_at, beat_at = False, 0, 0
+                generic = beat.get("action") not in activity_rules.ROLE_ACTION.values() and not beat.get("workflow")
+                latest_event = old.get("recentEvents", [])[-1:] or [{}]
+                if state == "idle" and generic and fresh_observed and latest_event[0].get("label") in ("Turn finished", "Turn interrupted") and beat["provider"] in ("Codex", "Claude Code"):
+                    # Preserve timestamped fixed lifecycle evidence even when a
+                    # fast turn starts and ends between two office observations.
+                    adapter["recentEvents"] = deepcopy(old.get("recentEvents", []))
+                protect_question = old.get("awaitingHuman") is True
+                protect_operation = old.get("action") in activity_rules.ROLE_ACTION.values() and old.get("status") == "event-working" and (state in ("working", "waiting") or observed_at > beat_at)
+                if beat["provider"] in ("Codex", "Claude Code") and state != "ended" and age <= 30 and fresh_observed and generic and (protect_question or protect_operation):
+                    for field in ("status", "role", "action", "taskLabel", "taskRef", "updatedAt", "recentEvents", "evidence", "awaitingHuman", "awaitingHumanMode"):
+                        if field in old:
+                            adapter[field] = deepcopy(old[field])
+                entries[key] = adapter
             working_children = {}
             for entry in entries.values():
                 parent = entry.get("parentId")

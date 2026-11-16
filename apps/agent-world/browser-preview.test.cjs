@@ -1,13 +1,14 @@
+const {minimizeChat}=require('./browser-task-helpers.cjs');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict'),{spawn}=require('node:child_process'),{chromium}=require(process.env.PLAYWRIGHT_MODULE);
 (async()=>{const dir=fs.mkdtempSync(path.join(os.tmpdir(),'preview341-')),server=spawn('python3',['tests/fixtures/agent_world_server.py',dir],{stdio:'pipe'});let browser,timer,busy;const errors=[],origin='http://127.0.0.1:8787',output=process.env.EVIDENCE_DIR||'/run-evidence/screenshots/preview341';fs.mkdirSync(output,{recursive:true});
 try{
  await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);});
  browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1440,height:1050},reducedMotion:'reduce'}),page=await context.newPage();page.on('pageerror',e=>errors.push(e.stack));
- await page.addInitScript(()=>localStorage.setItem('agent-world.office-angle.v1','0'));await page.goto(origin);await page.waitForFunction(()=>window.Office3D?.diagnostics().active);
- const records=[];for(const role of ['builder','qa'])for(let i=0;i<(role==='builder'?4:3);i++)records.push({provider:'Preview341 Fixture',sessionId:role+'-'+i,state:'working',role,action:'coding',taskId:'preview341-'+role+'-'+i,taskLabel:'Synthetic preview diagnostic',workspace:'/work/demo',pid:null});
+ await page.addInitScript(()=>localStorage.setItem('agent-world.office-angle.v1','0'));await page.goto(origin);await minimizeChat(page);await page.waitForFunction(()=>window.Office3D?.diagnostics().active);
+ const records=[];for(const role of ['builder','qa'])for(let i=0;i<(role==='builder'?4:3);i++)records.push({provider:'Preview341 Fixture',sessionId:role+'-'+i,state:'working',role,action:role==='qa'?'testing':'coding',taskId:'preview341-'+role+'-'+i,taskLabel:'Synthetic preview diagnostic',workspace:'/work/demo',pid:null});
  const renew=async()=>{const {token}=await(await context.request.get(origin+'/api/sessions')).json();for(const record of records){const response=await context.request.post(origin+'/api/sessions/heartbeat',{headers:{Origin:origin,'X-Agent-World-Token':token},data:record});assert.ok(response.ok());}};
  await renew();timer=setInterval(()=>{if(!busy)busy=renew().catch(e=>errors.push(e.message)).finally(()=>busy=null);},8000);
- await page.waitForFunction(()=>window.OfficeWorldView.getWorkstations().find(s=>s.key==='builder:2')?.occupant?.working);
+ await page.waitForFunction(()=>['builder','qa'].every(role=>OfficeWorldView.getWorkstations().filter(s=>s.role===role&&s.occupant?.provider==='Preview341 Fixture'&&s.occupant.working&&s.occupant.action===(role==='qa'?'testing':'coding')).length===(role==='builder'?4:3)));
  await page.getByRole('button',{name:'Open Builder computer 3 code and activity',exact:true}).click();await page.getByRole('button',{name:'App preview',exact:true}).click();await page.getByLabel('Local app address').fill('http://127.0.0.1:8788/?expanded=3');await page.getByRole('button',{name:'Connect preview',exact:true}).click();await page.frameLocator('#preview-display iframe').locator('#preview-title').waitFor();await page.keyboard.press('Escape');await page.waitForSelector('[data-preview-station="builder:2"] iframe',{state:'attached'});
  const owner=await page.evaluate(()=>OfficeWorldView.getWorkstations().find(s=>s.key==='builder:2').occupant.id);
  async function measure(label){return page.evaluate(({label,owner})=>{

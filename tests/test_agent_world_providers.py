@@ -176,7 +176,7 @@ class DiscoveryTests(unittest.TestCase):
         events = adapter.events({"type": "assistant", "message": {"content": [
             {"type": "thinking", "thinking": "PRIVATE_REASONING"},
             {"type": "tool_use", "id": "one", "name": "Edit", "input": {"file_path": "safe.js", "old_string": "PRIVATE_SOURCE"}}]}})
-        self.assertEqual(events, [{"kind": "activity", "text": "Editing workspace files", "action": "coding"}])
+        self.assertEqual(events, [{"kind": "activity", "text": "Editing files", "action": "coding"}])
         self.assertEqual(adapter.events({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "one", "is_error": True, "content": "PRIVATE_ERROR"}]}}),
                          [{"kind": "activity", "text": "Tool failed", "action": "tool"}])
         forbidden = providers.EventAdapter("claude", "read-only").events({"type": "assistant", "message": {"content": [
@@ -185,7 +185,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(adapter.events({"type": "result", "subtype": "error_max_turns", "is_error": True, "result": "PRIVATE_ERROR"}), [{"kind": "failed"}])
         for result in (None, "", " "):
             self.assertEqual(adapter.events({"type": "result", "subtype": "success", "result": result}), [{"kind": "failed"}])
-        self.assertEqual(adapter.events({"type": "result", "subtype": "success", "result": "Answer", "permission_denials": [{"tool": "Edit"}]}), [{"kind": "failed"}])
+        self.assertEqual(adapter.events({"type": "result", "subtype": "success", "result": "Answer", "permission_denials": [{"tool": "Edit"}]}), [{"kind": "failed", "reason": "permission"}])
 
 
 class ProviderQueueTests(unittest.TestCase):

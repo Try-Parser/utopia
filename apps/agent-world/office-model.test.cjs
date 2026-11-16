@@ -1,6 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const O=require('./office-model.js'),M=require('./game-model.js');
-const projectedScreenHeight=(station,geometry)=>station.reception?require('./office-layout.contract.json').sharedReception.svgScreenHeight:45*(geometry.stationScale||1);
+const projectedScreenHeight=(station,geometry)=>45*(geometry.stationScale||1);
 const base={id:'a'.repeat(32),provider:'Codex',label:'local',status:'running',evidence:'OS only'};
 
 test('scaled movement and handoff budgets complete actual routes across expanded office bands',()=>{
@@ -20,12 +20,12 @@ test('scaled movement and handoff budgets complete actual routes across expanded
 });
 test('reference office preserves versioned golden room vectors and targets',()=>{
   const fs=require('node:fs'),crypto=require('node:crypto'),bytes=fs.readFileSync(require('node:path').join(__dirname,'office-layout.contract.json'));
-  assert.equal(crypto.createHash('sha256').update(bytes.toString('utf8').replace(/^\uFEFF/,'').replace(/\r\n/g,'\n')).digest('hex'),'bcc33f7a9581f426099dc85a7a06166183a3f7edc6bd57eb6404188b8475f340');
+  assert.equal(crypto.createHash('sha256').update(bytes.toString('utf8').replace(/^\uFEFF/,'').replace(/\r\n/g,'\n')).digest('hex'),'f53bcd3921810af65763fb2a4a7db2ab25ba37b557245bb94b8b465755aa7cbc');
   const golden=JSON.parse(bytes),g=O.layout(),pick=(actual,expected)=>Object.fromEntries(Object.keys(expected).map(key=>[key,actual[key]]));
   assert.deepEqual({width:g.width,height:g.height},golden.world);
   assert.deepEqual(g.baselineComputers,golden.baselineComputers);
   for(const key of ['stationScale','staffScale','ceilingHeight','podPitch'])assert.equal(g[key],golden[key]);
-  assert.equal(g.stations.length,17);
+  assert.equal(g.stations.length,16);
   for(const [role,count]of Object.entries(golden.baselineComputers))assert.equal(g.stations.filter(s=>s.role===role).length,count);
   assert.deepEqual(g.rooms.map((room,i)=>pick(room,golden.rooms[i])),golden.rooms);
   for(const key of ['devops','conference','cafe','breakout','entrance'])assert.deepEqual(pick(g[key],golden[key]),golden[key]);
@@ -36,8 +36,8 @@ test('reference office preserves versioned golden room vectors and targets',()=>
   const cafe=golden.cafeFurniture,tables=g.props.filter(p=>p.kind==='cafe-table'),chairs=g.props.filter(p=>p.kind==='cafe-chair');assert.equal(tables.length,3);assert.equal(chairs.length,12);
   for(const [i,[x,y]]of cafe.tableCenters.entries()){assert.deepEqual(tables[i].bounds,[x-cafe.tableRadius,y-cafe.tableRadius,x+cafe.tableRadius,y+cafe.tableRadius]);for(const [j,[dx,dy]]of cafe.chairOffsets.entries()){const chair=chairs[i*4+j];assert.deepEqual(chair.bounds,[x+dx-cafe.chairHalfExtent,y+dy-cafe.chairHalfExtent,x+dx+cafe.chairHalfExtent,y+dy+cafe.chairHalfExtent]);assert.equal(chair.rotation,Math.atan2(-dx,-dy));}}
   for(const prop of [...tables,...chairs])assert.ok(prop.bounds[0]>=g.cafe.x&&prop.bounds[1]>=g.cafe.y&&prop.bounds[2]<=g.cafe.x+g.cafe.width&&prop.bounds[3]<=g.cafe.y+g.cafe.height,'cafe furniture stays within its room');
-  const expanded=O.layout([...O.roles,'shared'].flatMap(role=>Array.from({length:5},(_,i)=>({id:`${role}-${i}`,role:role==='shared'?null:role,working:true}))));
-  for(const room of expanded.rooms)for(const station of expanded.stations.filter(s=>s.role===room.role)){if(room.role==='shared'){const vector=station.index===0?golden.sharedReception.desk:golden.sharedHotdesks[station.index-1],shift=station.index===0?expanded.height-golden.world.height:expanded.topExtra+expanded.middleExtra;assert.deepEqual(station.desk,{x:vector[0],y:vector[1]+shift});}else{const vector=golden.stationSlots[station.index%golden.regularPodCapacity];assert.equal(station.desk.x,room.x+room.width/2+vector.centerOffset*golden.stationScale);assert.equal(station.desk.y,room.y+vector.regularY+Math.floor(station.index/golden.regularPodCapacity)*golden.podPitch);}}
+  const expanded=O.layout(O.roles.flatMap(role=>Array.from({length:5},(_,i)=>({id:`${role}-${i}`,role,working:true}))));
+  for(const room of expanded.rooms)for(const station of expanded.stations.filter(s=>s.role===room.role)){const vector=golden.stationSlots[station.index%golden.regularPodCapacity];assert.equal(station.desk.x,room.x+room.width/2+vector.centerOffset*golden.stationScale);assert.equal(station.desk.y,room.y+vector.regularY+Math.floor(station.index/golden.regularPodCapacity)*golden.podPitch);}
   const waiting=O.layout(Array.from({length:19},(_,i)=>({id:`waiting-${i}`,awaitingHuman:true})));
   for(const seat of waiting.conferenceSeats.slice(8)){const n=seat.index-8,vector=golden.conferenceOverflow;assert.equal(seat.point.x,vector.firstX+n%vector.columns*vector.columnPitch);assert.equal(seat.point.y,waiting.conference.y+vector.firstYOffset+Math.floor(n/vector.columns)*vector.rowPitch);assert.equal(seat.approach.y-seat.point.y,vector.approachOffset);assert.equal(seat.target.y-seat.point.y,vector.targetOffset);}
 });
@@ -63,7 +63,7 @@ test('reference proportions enlarge desk collisions, chairs and monitor projecti
   }finally{M.configure(null);}
 });
 test('staggered full pods keep scaled seated footprints inside rooms without overlapping tables or chairs',()=>{
-  const actors=[...O.roles,'shared'].flatMap(role=>Array.from({length:11},(_,index)=>({id:`fit-${role}-${index}`,role:role==='shared'?null:role,working:true})));
+  const actors=O.roles.flatMap(role=>Array.from({length:11},(_,index)=>({id:`fit-${role}-${index}`,role,working:true})));
   actors.push(...Array.from({length:29},(_,index)=>({id:`fit-question-${index}`,role:'builder',awaitingHuman:true})));
   const g=O.layout(actors),radius=16*g.staffScale,inside=(bounds,room)=>bounds[0]>=room.x&&bounds[1]>=room.y&&bounds[2]<=room.x+room.width&&bounds[3]<=room.y+room.height;
   const intersects=(a,b)=>a[0]<b[2]-1e-9&&a[2]>b[0]+1e-9&&a[1]<b[3]-1e-9&&a[3]>b[1]+1e-9;
@@ -92,7 +92,7 @@ test('expanded reference bands retain computers, identities and routes without i
   const actors=O.roles.flatMap(role=>Array.from({length:11},(_,index)=>({id:`${role}-${index}`,role,working:true,state:'adapter-working'})));
   actors.push(...Array.from({length:16},(_,index)=>({id:`shared-${index}`,role:null,working:true,state:'adapter-working'})));
   const seats=O.assignWorkstations(actors,[]),g=O.layout(actors,seats),retained=O.layout([],seats,g.conferenceSeats);
-  assert.equal(g.topExtra,1000);assert.equal(g.middleExtra,3000);assert.equal(g.rightExtra,3000);assert.equal(g.sharedExtra,1500);assert.equal(g.height,7400);
+  assert.equal(g.topExtra,3000);assert.equal(g.middleExtra,3000);assert.equal(g.rightExtra,3000);assert.equal(g.height,7900);assert.equal(g.stations.some(s=>s.role==='shared'),false);
   assert.equal(new Set(seats.filter(s=>s.occupant).map(s=>s.occupant.id)).size,actors.length);
   assert.deepEqual(retained.stations,seats.map(({occupant,...seat})=>seat));
   M.configure(g);
@@ -127,20 +127,13 @@ test('parallel workers own distinct stable computers; departments grow and role 
   const finished=O.assignWorkstations([],[old,{id:'new',role:'builder',status:'completed',title:'New'}],running);
   assert.equal(finished.find(s=>s.key==='builder:0').occupant.id,'job-new');assert.equal(finished.find(s=>s.key==='builder:1').occupant.id,'job-old');
 });
-test('automatically observed threads keep shared computers and expand capacity',()=>{
-  const note='Codex local runtime activity observed; current task state unavailable';
-  const actors=Array.from({length:32},(_,i)=>({id:`session-auto-${i}`,provider:'Codex',role:null,working:false,state:'event-waiting',note}));
-  let seats=O.assignWorkstations(actors,[]);
-  assert.equal(seats.filter(s=>s.occupant).length,32);
-  assert.equal(seats.find(s=>s.occupant?.id===actors[0].id).key,'shared:31');
-  seats=O.assignWorkstations([...actors].reverse(),[],seats);
-  assert.equal(seats.find(s=>s.occupant?.id===actors[0].id).key,'shared:31');
-  const geometry=O.layout(actors,seats),scene=O.sceneActors(actors,seats,()=>true,geometry);
-  assert.equal(geometry.conferenceSeats.length,32);
-  assert.deepEqual(O.destination(scene[0],0,geometry),scene[0].conferenceSeat.point);
-  assert.match(O.presentation(scene[0]).destination,/Conference room/);
+test('unknown observed threads wait in expanded conference without inventing desks or work',()=>{
+ const actors=Array.from({length:32},(_,i)=>({id:`session-auto-${i}`,provider:'Codex',role:null,working:false,state:'event-waiting'})),seats=O.assignWorkstations(actors,[]),g=O.layout(actors,seats),scene=O.sceneActors(actors,seats,()=>true,g);
+ assert.equal(seats.filter(s=>s.occupant).length,0);assert.equal(g.conferenceSeats.length,32);assert.equal(new Set(scene.map(a=>a.conferenceSeat.key)).size,32);assert.ok(scene.every(a=>!a.station&&!a.working&&!a.taskLabel));assert.deepEqual(O.destination(scene[0],0,g),scene[0].conferenceSeat.point);
+ const reordered=O.sceneActors([...actors].reverse(),seats,()=>true,g,scene);for(const a of reordered)assert.equal(a.conferenceSeat.key,scene.find(old=>old.id===a.id).conferenceSeat.key);
 });
-test('every parallel arrival and idle waypoint stays clear of shared computers',()=>{
+
+test('every parallel engineering arrival and idle waypoint stays clear of department computers',()=>{
   const actors=Array.from({length:32},(_,index)=>({id:`session-${index}`,role:null,working:true,state:'running'}));
   const seats=O.assignWorkstations(actors,[]),geometry=O.layout(actors,seats);
   M.configure(geometry);
@@ -155,27 +148,16 @@ test('every parallel arrival and idle waypoint stays clear of shared computers',
     }
   }finally{M.configure(null);}
 });
-test('a roleless worker moves to shared space without occupying a specialist desk',()=>{
-  const prior={id:'session-prior',role:'planner',working:true,state:'adapter-working'};
-  const priorSeats=O.assignWorkstations([prior],[]);
-  const shared={...prior,role:null,working:false,state:'running'};
-  const planners=Array.from({length:25},(_,index)=>({id:`session-planner-${index}`,role:'planner',working:true,state:'adapter-working'}));
-  const actors=[shared,...planners],seats=O.assignWorkstations(actors,[],priorSeats);
-  assert.equal(seats.find(s=>s.occupant?.id===shared.id).key,'shared:0');
-  assert.equal(seats.filter(s=>s.role==='planner').length,25);
-  assert.equal(planners.filter(actor=>seats.some(s=>s.occupant?.id===actor.id&&s.role==='planner')).length,25);
+test('a worker without current activity releases its specialist desk and waits in conference',()=>{
+ const prior={id:'session-prior',role:'planner',working:true,state:'adapter-working'},before=O.assignWorkstations([prior],[]),unknown={...prior,role:null,working:false,state:'running'},planners=Array.from({length:25},(_,i)=>({id:`planner-${i}`,role:'planner',working:true})),actors=[unknown,...planners],seats=O.assignWorkstations(actors,[],before),g=O.layout(actors,seats),a=O.sceneActors(actors,seats,()=>true,g)[0];
+ assert.equal(seats.some(s=>s.occupant?.id===unknown.id),false);assert.equal(seats.filter(s=>s.role==='planner').length,25);assert.ok(a.conferenceSeat);assert.equal(a.station,null);assert.deepEqual(O.destination(a,0,g),a.conferenceSeat.point);
 });
-test('a newly identified agent leaves its shared desk for its own department',()=>{
-  const unknown={id:'session-promoted',provider:'Codex',role:null,working:false,state:'event-waiting',note:'Codex local runtime activity observed; current task state unavailable'};
-  const before=O.assignWorkstations([unknown],[]);
-  assert.equal(before.find(s=>s.occupant?.id===unknown.id).role,'shared');
-  const known={...unknown,role:'qa'},after=O.assignWorkstations([known],[],before);
-  assert.equal(after.find(s=>s.occupant?.id===known.id).role,'qa');
-  const geometry=O.layout([known],after),scene=O.sceneActors([known],after,()=>true,geometry);
-  assert.deepEqual(O.destination(scene[0],0,geometry),scene[0].conferenceSeat.point);
-  const active={...known,state:'event-working',working:true},resumed=O.sceneActors([active],after,()=>true,geometry,scene);
-  assert.equal(resumed[0].conferenceSeat,null);assert.deepEqual(O.destination(resumed[0],0,geometry),resumed[0].station.point);
+test('a newly active roleless agent leaves conference for its reported activity department',()=>{
+ const unknown={id:'session-promoted',provider:'Codex',role:null,working:false,state:'event-waiting'},before=O.assignWorkstations([unknown],[]),g=O.layout([unknown],before),waiting=O.sceneActors([unknown],before,()=>true,g);
+ assert.equal(waiting[0].station,null);assert.ok(waiting[0].conferenceSeat);
+ const active={...unknown,working:true,state:'event-working',action:'testing'},after=O.assignWorkstations([active],[],before),geometry=O.layout([active],after),resumed=O.sceneActors([active],after,()=>true,geometry,waiting)[0];assert.equal(resumed.role,'qa');assert.equal(resumed.reportedRole,null);assert.equal(resumed.conferenceSeat,null);assert.equal(resumed.station.role,'qa');assert.deepEqual(O.destination(resumed,0,geometry),resumed.station.point);
 });
+
 test('recent Codex thread metadata can seat a specialist without claiming tool work',()=>{
   const entry={...base,provider:'Codex',kind:'session',status:'event-waiting',role:'qa',action:null,
     evidence:'Codex local thread metadata recently updated; current task state unavailable',
@@ -271,9 +253,9 @@ test('a reported activity event supplies a bubble when transcript text is unavai
   assert.equal(O.activityBubble({...actor,working:true},now).speaker,'Latest reported activity');
 });
 test('five workers use connected four-place benches and retain clear approaches in every live department',()=>{
-  const workers=[...O.roles,'shared'].flatMap(role=>Array.from({length:5},(_,i)=>({id:`${role}-${i}`,role:role==='shared'?null:role,working:true,state:'adapter-working'}))),g=O.layout(workers);M.configure(g);
-  try{assert.equal(g.stations.length,35);for(const role of [...O.roles,'shared']){const seats=g.stations.filter(s=>s.role===role);assert.equal(seats.length,5);const room=g.rooms.find(r=>r.role===role);const entry=role==='shared'?g.lobby(0):g.doorways.find(d=>d.roomId===role).inside;assert.ok(M.free(entry.x,entry.y),'authoritative department doorway stays clear');for(const seat of seats)assert.ok(M.path(entry,seat.point).length,`${seat.key} reachable from its own doorway`);
-    if(role==='shared'){assert.equal(seats[0].desk.x,room.x+room.width/2);assert.equal(seats[0].reception,true);assert.ok(seats.slice(1).every(s=>!s.reception));assert.deepEqual(seats.slice(1).map(s=>[s.desk.x,s.desk.y]),require('./office-layout.contract.json').sharedHotdesks.map(([x,y])=>[x,y+g.topExtra+g.middleExtra]));}else{assert.equal(seats[0].desk.x,room.x+room.width/2-28*g.stationScale);assert.equal(seats[0].desk.y,seats[1].desk.y);assert.equal(seats[2].desk.y,seats[3].desk.y);assert.equal(seats[2].desk.y-seats[0].desk.y,40*g.stationScale);assert.equal(seats[4].desk.y-seats[0].desk.y,g.podPitch);}
+  const workers=O.roles.flatMap(role=>Array.from({length:5},(_,i)=>({id:`${role}-${i}`,role,working:true,state:'adapter-working'}))),g=O.layout(workers);M.configure(g);
+  try{assert.equal(g.stations.length,30);for(const role of O.roles){const seats=g.stations.filter(s=>s.role===role);assert.equal(seats.length,5);const room=g.rooms.find(r=>r.role===role);const entry=g.doorways.find(d=>d.roomId===role).inside;assert.ok(M.free(entry.x,entry.y),'authoritative department doorway stays clear');for(const seat of seats)assert.ok(M.path(entry,seat.point).length,`${seat.key} reachable from its own doorway`);
+    assert.equal(seats[0].desk.x,room.x+room.width/2-28*g.stationScale);assert.equal(seats[0].desk.y,seats[1].desk.y);assert.equal(seats[2].desk.y,seats[3].desk.y);assert.equal(seats[2].desk.y-seats[0].desk.y,40*g.stationScale);assert.equal(seats[4].desk.y-seats[0].desk.y,g.podPitch);
     for(const seat of seats){assert.ok(M.free(seat.point.x,seat.point.y));assert.ok(M.free(seat.approach.x,seat.approach.y));assert.ok(M.path(g.lobby(0),seat.point).length,`${seat.key} seat reachable`);assert.equal(M.free(seat.desk.x,seat.desk.y),false);}}
   }finally{M.configure(null);}
 });
@@ -294,14 +276,11 @@ test('expanded departments and reception connect all new desks with matching col
   const retained=O.assignWorkstations([],[],seats);assert.equal(retained.filter(s=>s.role==='builder').length,5);
   const all=Array.from({length:210},(_,i)=>({id:String(i),role:'builder'})),large=O.layout(all),full=O.assignWorkstations(all,[]);assert.equal(large.stations.filter(s=>s.role==='builder').length,210);assert.equal(new Set(full.filter(s=>s.occupant).map(s=>s.occupant.id)).size,210);
 });
-test('unlinked processes stay off the floor while an identified open session sits at a shared computer',()=>{
-  const result=O.project({entries:[{...base,kind:'process'}, {...base,id:'b'.repeat(32),kind:'session'}, {...base,id:'c'.repeat(32),kind:'session',status:'recent'}, {...base,id:'d'.repeat(32),kind:'session',status:'adapter-stale',role:'builder'}]}, {jobs:[]});
-  assert.equal(result.actors.length,1);assert.equal(result.actors[0].working,false);assert.equal(result.actors[0].role,null);
-  const seats=O.assignWorkstations(result.actors,[]),g=O.layout(result.actors,seats),actor=O.sceneActors(result.actors,seats,()=>true,g)[0];
-  assert.equal(actor.station.role,'shared');assert.notDeepEqual(O.destination(actor,0,g),g.lobby(0));
-  assert.deepEqual(O.destination(actor,0,g),actor.station.point);assert.equal(O.canRoam(actor),false);
-  assert.match(O.presentation(actor).destination,/Shared computer/);assert.equal(O.presentation(actor).word,'Session open');
+test('unlinked processes stay off the floor and an open session waits in conference',()=>{
+ const result=O.project({entries:[{...base,kind:'process'}, {...base,id:'b'.repeat(32),kind:'session'}, {...base,id:'c'.repeat(32),kind:'session',status:'recent'}, {...base,id:'d'.repeat(32),kind:'session',status:'adapter-stale',role:'builder'}]}, {jobs:[]});assert.equal(result.actors.length,1);assert.equal(result.actors[0].working,false);assert.equal(result.actors[0].role,null);
+ const seats=O.assignWorkstations(result.actors,[]),g=O.layout(result.actors,seats),actor=O.sceneActors(result.actors,seats,()=>true,g)[0];assert.equal(actor.station,null);assert.ok(actor.conferenceSeat);assert.deepEqual(O.destination(actor,0,g),actor.conferenceSeat.point);assert.equal(O.canRoam(actor),false);assert.match(O.presentation(actor).destination,/Conference room/);assert.equal(O.presentation(actor).word,'Session open');assert.equal(seats.some(s=>s.role==='shared'),false);
 });
+
 test('confirmed role changes retain session identity and route to the next department',()=>{
   const project=role=>O.project({entries:[{...base,status:'adapter-working',role}]},{jobs:[]}).actors[0];
   const builder=project('builder'),qa=project('qa');assert.equal(builder.id,qa.id);
@@ -351,9 +330,9 @@ test('planning uses stable unique conference seats and retains home computers ac
     assert.equal(M.free(g.conference.target.x,g.conference.target.y),false,'conference table still blocks movement');
     const reordered=O.sceneActors([...actors].reverse(),stations,M.free,g,scene);for(const a of reordered)assert.equal(a.conferenceSeat.key,scene.find(old=>old.id===a.id).conferenceSeat.key);
     const changed=actors.map(a=>a.id==='session-plan2'?{...a,action:'coding'}:a),nextStations=O.assignWorkstations(changed,[],stations),nextGeometry=O.layout(changed,nextStations,g.conferenceSeats),next=O.sceneActors(changed,nextStations,M.free,nextGeometry,scene),builder=next.find(a=>a.id==='session-plan2');
-    assert.equal(builder.conferenceSeat,null);assert.equal(builder.station.key,scene[2].station.key);assert.deepEqual(O.destination(builder,0,nextGeometry),builder.station.point);assert.equal(nextGeometry.conferenceSeats.length,10,'capacity retained');
-    const unknown={...actors[0],action:null};assert.equal(O.sceneActors([unknown],stations,M.free,g)[0].conferenceSeat,null,'role alone does not invent planning');
-    const idle={...actors[0],working:false};assert.equal(O.sceneActors([idle],stations,M.free,g)[0].conferenceSeat,null);
+    assert.equal(builder.conferenceSeat,null);assert.equal(builder.station.role,'builder');assert.equal(scene[2].station.role,'planner');assert.equal(scene[2].reportedRole,'builder');assert.deepEqual(O.destination(builder,0,nextGeometry),builder.station.point);assert.equal(nextGeometry.conferenceSeats.length,10,'capacity retained');
+    const unknown={...actors[0],action:null};assert.equal(O.sceneActors([unknown],stations,M.free,g)[0].conferenceSeat.key,scene[0].conferenceSeat.key,'reported planning specialist works in conference');
+    const idle={...actors[0],working:false};assert.ok(O.sceneActors([idle],stations,M.free,g)[0].conferenceSeat,'nonworking specialist with no confirmed idle state waits in conference');
   }finally{M.configure(null);}
 });
 test('help and named handoff follow a conference planner instead of the home desk',()=>{
@@ -420,12 +399,12 @@ test('parallel meeting overflow keeps every chair reachable and retained capacit
 
 test('reference composition centers reception in the hall and keeps small support and Cafe lounge as annexes',()=>{
   const fs=require('node:fs'),visual=JSON.parse(fs.readFileSync(require('node:path').join(__dirname,'reference-visual.contract.json'),'utf8')),golden=require('./office-layout.contract.json'),g=O.layout();
-  assert.equal(visual.layoutVersion,golden.version);assert.equal(golden.version,9);assert.equal(golden.sharedReception.svgScreenHeight,110);assert.equal(golden.sharedReception.nativeScreenHeight,97.5);
+  assert.equal(visual.layoutVersion,golden.version);assert.equal(golden.version,10);assert.equal(golden.reception.workstation,false);
   assert.deepEqual(g.rooms.filter(r=>r.y===60&&r.role!=='shared').map(r=>r.role),visual.composition.rear);
   const conference=g.conference,cafe=g.cafe;assert.equal(conference.x,cafe.x);assert.ok(conference.y+conference.height<cafe.y);
   const wing=['reviewer','qa','security'].map(role=>g.rooms.find(r=>r.role===role));assert.ok(wing.every(r=>r.x===1150));for(let i=1;i<wing.length;i++)assert.ok(wing[i].y>wing[i-1].y+wing[i-1].height);
   assert.equal(g.devops.annex,true);assert.equal(g.breakout.annex,true);assert.equal(g.enclosures.some(r=>r.roomId==='devops'),false);assert.equal(g.enclosures.some(r=>r.roomId==='cafe'),false);
-  const shared=g.rooms.find(r=>r.role==='shared'),development=g.rooms.find(r=>r.role==='builder');assert.equal(shared.annex,true);assert.equal(g.enclosures.some(r=>r.roomId==='shared'),false);assert.ok(g.devops.x>=development.x&&g.devops.y>=development.y&&g.devops.x+g.devops.width<=development.x+development.width&&g.devops.y+g.devops.height<=development.y+development.height);
+  const development=g.rooms.find(r=>r.role==='builder');assert.equal(g.rooms.some(r=>r.role==='shared'),false);assert.equal(g.stations.some(s=>s.reception),false);assert.equal(g.enclosures.some(r=>r.roomId==='shared'),false);assert.ok(g.devops.x>=development.x&&g.devops.y>=development.y&&g.devops.x+g.devops.width<=development.x+development.width&&g.devops.y+g.devops.height<=development.y+development.height);
   assert.ok(g.breakout.x>=cafe.x&&g.breakout.y>=cafe.y&&g.breakout.x+g.breakout.width<=cafe.x+cafe.width&&g.breakout.y+g.breakout.height<=cafe.y+cafe.height);
   const hall=g.corridors.find(c=>c.id==='main');assert.equal(hall.width,440);assert.equal(g.entrance.point.x,hall.x+hall.width/2);assert.equal(g.reception.point.x,g.entrance.point.x);assert.equal((g.reception.deskBounds[0]+g.reception.deskBounds[2])/2,g.entrance.point.x);
   assert.deepEqual(g.props.find(p=>p.kind==='reception-desk').bounds,g.reception.deskBounds);
@@ -436,7 +415,7 @@ test('reference composition centers reception in the hall and keeps small suppor
 test('compact rear cabinets and all38 authored plants preserve whole seated bodies and exact physical bounds',()=>{
   const golden=require('./office-layout.contract.json'),intersects=(a,b)=>a[0]<b[2]-1e-9&&a[2]>b[0]+1e-9&&a[1]<b[3]-1e-9&&a[3]>b[1]+1e-9;
   for(const count of [0,5,11]){
-    const actors=count?[...O.roles,'shared'].flatMap(role=>Array.from({length:count},(_,i)=>({id:`furniture-${role}-${i}`,role:role==='shared'?null:role,working:true}))):[],g=O.layout(actors),radius=16*g.staffScale,plants=g.props.filter(p=>p.kind==='plant'),cabinets=g.decorations.filter(p=>p.kind==='bookcase');
+    const actors=count?O.roles.flatMap(role=>Array.from({length:count},(_,i)=>({id:`furniture-${role}-${i}`,role,working:true}))):[],g=O.layout(actors),radius=16*g.staffScale,plants=g.props.filter(p=>p.kind==='plant'),cabinets=g.decorations.filter(p=>p.kind==='bookcase');
     assert.equal(plants.length,38);assert.equal(cabinets.length,6);
     const expected=[];for(const room of g.rooms.filter(r=>!r.annex)){for(const [dx,dy]of golden.plants.departmentCorners){const x=room.x+(dx<0?room.width+dx:dx),y=room.y+(dy<0?room.height+dy:dy);expected.push([x-12,y-12,x+12,y+12]);}const cabinet=cabinets.find(p=>p.bounds[0]===room.x+room.width-150&&p.bounds[1]===room.y+5);assert.ok(cabinet);assert.deepEqual(cabinet.bounds,[room.x+room.width-150,room.y+5,room.x+room.width-30,room.y+40]);assert.equal(cabinet.bounds[2]-cabinet.bounds[0],120);assert.equal(cabinet.height,125);}
     for(const [x,y]of golden.plants.conference){const yy=y+g.topExtra+(y>1000?g.conferenceExtra:0);expected.push([x-12,yy-12,x+12,yy+12]);}
@@ -447,18 +426,9 @@ test('compact rear cabinets and all38 authored plants preserve whole seated bodi
   }
 });
 
-test('public Shared counter and hotdesk pods remain distinct, retained and reachable at capacity boundaries',()=>{
-  const intersects=(a,b)=>a[0]<b[2]-1e-9&&a[2]>b[0]+1e-9&&a[1]<b[3]-1e-9&&a[3]>b[1]+1e-9;
-  for(const count of [1,5,6,10,11,32]){
-    const actors=Array.from({length:count},(_,i)=>({id:`public-${i}`,role:null,working:true,state:'adapter-working'})),assigned=O.assignWorkstations(actors,[]),g=O.layout(actors,assigned),retained=O.layout([],assigned,g.conferenceSeats),shared=g.stations.filter(s=>s.role==='shared'),counter=shared[0],radius=16*g.staffScale;
-    assert.equal(g.topExtra,0,'Shared cannot grow the rear departments');assert.equal(g.sharedExtra,Math.floor((count-1)/5)*500);assert.equal(g.height,1900+g.sharedExtra);assert.equal(g.enclosures.length,7);assert.equal(g.doorways.some(d=>d.roomId==='shared'),false);
-    assert.deepEqual(retained.stations,g.stations);assert.equal(shared.length,count);assert.equal(shared.filter(s=>s.reception).length,1);assert.equal(counter.key,'shared:0');assert.deepEqual(counter.deskBounds,g.reception.deskBounds);assert.deepEqual(counter.desk,{x:930,y:g.height-195});assert.deepEqual(counter.point,{x:930,y:g.height-285});assert.deepEqual(counter.approach,{x:930,y:g.height-310});
-    for(const room of g.rooms.filter(r=>!r.annex)){const base=O.layout().rooms.find(r=>r.role===room.role);assert.deepEqual(room,base,'Shared expansion leaves actual specialist rooms intact');}
-    M.configure(g);try{for(const station of shared){if(station.index){const n=station.index%5,pod=Math.floor(station.index/5);assert.equal(station.reception,undefined);assert.deepEqual(station.desk,{x:[912.5,800,1025,800,1025][n],y:[1410,1300,1300,1520,1520][n]+pod*500});assert.deepEqual(station.deskBounds,[station.desk.x-70,station.desk.y-50,station.desk.x+70,station.desk.y+50]);}
-      const body=[station.point.x-radius,station.point.y-radius,station.point.x+radius,station.point.y+radius];for(const other of shared){assert.equal(intersects(body,other.deskBounds),false,`${station.key} seated body clears ${other.key}`);if(other.index>station.index)assert.equal(intersects(station.deskBounds,other.deskBounds),false,'Shared physical desks never overlap');}assert.ok(M.free(station.point.x,station.point.y));assert.ok(M.free(station.approach.x,station.approach.y));}
-      for(const station of [counter,shared.at(-1)]){assert.ok(M.path(g.lobby(0),station.point).length,`${station.key} reachable across new public capacity`);assert.ok(M.path(station.point,station.approach).length,`${station.key} helper approach reachable`);}
-    }finally{M.configure(null);}
-  }
+test('roleless engineering capacity grows only Development while reception stays a static public prop',()=>{
+ for(const count of [1,5,6,10,11,32]){const actors=Array.from({length:count},(_,i)=>({id:`engineering-${i}`,role:null,working:true,state:'adapter-working'})),assigned=O.assignWorkstations(actors,[]),g=O.layout(actors,assigned),retained=O.layout([],assigned,g.conferenceSeats),computers=g.stations.filter(s=>s.role==='builder');assert.equal(computers.length,Math.max(4,count));assert.equal(g.topExtra,Math.floor((Math.max(4,count)-1)/4)*500);assert.equal(g.height,1900+g.topExtra);assert.equal(g.enclosures.length,7);assert.equal(g.stations.some(s=>s.role==='shared'||s.reception),false);assert.deepEqual(retained.stations,g.stations);assert.deepEqual(g.props.find(p=>p.kind==='reception-desk').bounds,g.reception.deskBounds);
+ M.configure(g);try{for(const station of [computers[0],computers.at(-1)]){assert.ok(M.free(station.point.x,station.point.y));assert.ok(M.free(station.approach.x,station.approach.y));assert.ok(M.path(g.lobby(0),station.point).length);assert.ok(M.path(station.point,station.approach).length);}assert.equal(M.free(930,(g.reception.deskBounds[1]+g.reception.deskBounds[3])/2),false);}finally{M.configure(null);}}
 });
 
 // Compare furniture and cast coverage to the previous sparse floor, without adding synthetic employees.
@@ -473,4 +443,10 @@ test('compact office increases physical occupancy while preserving public circul
   assert.ok(reception[0]-hall.x>=80&&hall.x+hall.width-reception[2]>=80,'both reception aisles retain an employee body width');
   assert.ok(g.ceilingHeight>=64*g.staffScale+50,'full-size chibi heads have real room headroom');
   assert.ok(O.assignWorkstations([],[]).every(s=>!s.occupant),'compact furniture never creates fake staffing');
+});
+
+test('holiday outfit is stable per appearance identity and never changes assignment data',()=>{
+  const identities=['coworker-a','coworker-b','coworker-c','coworker-d','coworker-e','coworker-f'];
+  const before=identities.map(O.halloweenCostume);assert.ok(before.every(kind=>['witch','pumpkin','vampire'].includes(kind)));
+  assert.deepEqual(identities.map(O.halloweenCostume),before);assert.ok(new Set(before).size>1);
 });

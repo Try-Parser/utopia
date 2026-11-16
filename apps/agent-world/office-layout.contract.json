@@ -1,5 +1,5 @@
 {
-  "version": 9,
+  "version": 10,
   "circulation": {
     "wallThickness": 10,
     "doorWidth": 130,
@@ -71,15 +71,13 @@
     "builder": 4,
     "reviewer": 2,
     "security": 3,
-    "qa": 2,
-    "shared": 1
+    "qa": 2
   },
   "stationScale": 2.5,
   "staffScale": 2.5,
   "ceilingHeight": 210,
   "podPitch": 500,
   "regularPodCapacity": 4,
-  "sharedPodCapacity": 5,
   "world": {
     "width": 1900,
     "height": 1900
@@ -132,15 +130,6 @@
       "y": 1440,
       "width": 690,
       "height": 400
-    },
-    {
-      "role": "shared",
-      "name": "Reception hotdesks",
-      "x": 710,
-      "y": 1160,
-      "width": 440,
-      "height": 680,
-      "annex": true
     }
   ],
   "devops": {
@@ -224,17 +213,18 @@
     "point": {
       "x": 930,
       "y": 1780
-    }
+    },
+    "workstation": false
   },
   "invariants": [
     "Compact rear workrooms, left Conference/Cafe and right Review/QA/Security surround a 440-wide central hall",
-    "Shared is a public reception annex; only shared:0 uses the single real reception counter; unknown roles remain unassigned",
-    "Seven closed enclosures have exactly one real hall-facing doorway; Cafe and Shared reception are public",
-    "Four-slot regular benches and five-slot shared pods use coherent 2.5 desk and employee proportions and signed 36-unit seat offsets",
-    "Rear band and side-wing growth never overlap rooms; conference overflow shifts Cafe",
+    "Only six specialist departments have assignable computers; reception is a decorative entrance counter with no workstations",
+    "Seven closed enclosures have one real hall-facing doorway; Cafe and reception remain public",
+    "Four-slot department benches use coherent 2.5 desk and employee proportions and signed 36-unit seat offsets",
+    "Rear and side growth never overlap rooms; conference overflow shifts Cafe",
     "Every desk, conference seat, arrival, idle and departure target is physically reachable",
     "Reception counter, Cafe furnishing and frontage props share collision bounds with rendering",
-    "Only actual provider sessions create actors; no auth, task-state or identity changes"
+    "Actual providers retain source identity and authorization; six explicitly labeled local NPC reserves add no model-token usage"
   ],
   "stationSlots": [
     {
@@ -321,40 +311,6 @@
       ]
     ]
   },
-  "sharedReception": {
-    "key": "shared:0",
-    "reception": true,
-    "bounds": [
-      790,
-      1670,
-      1070,
-      1740
-    ],
-    "desk": [
-      930,
-      1705
-    ],
-    "svgScreenHeight": 110,
-    "nativeScreenHeight": 97.5
-  },
-  "sharedHotdesks": [
-    [
-      800,
-      1300
-    ],
-    [
-      1025,
-      1300
-    ],
-    [
-      800,
-      1520
-    ],
-    [
-      1025,
-      1520
-    ]
-  ],
   "rearCabinet": {
     "rightInset": 30,
     "width": 120,
@@ -448,7 +404,5 @@
         1100
       ]
     ]
-  },
-  "sharedPodCenterY": 1410,
-  "sharedPodCenterX": 912.5
+  }
 }

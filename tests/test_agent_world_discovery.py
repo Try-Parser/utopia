@@ -1,5 +1,6 @@
 """Discovery provenance, projection, extension and local HTTP boundaries."""
 import importlib.util
+import hashlib
 from contextlib import closing
 import json
 import os
@@ -363,7 +364,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(len(by_label), 2)
         reviewer = next(entry for entry in by_label.values() if entry["role"] == "reviewer")
         builder = next(entry for entry in by_label.values() if entry["role"] == "builder")
-        self.assertEqual((reviewer["action"], builder["action"]), ("command", "command"))
+        self.assertEqual((reviewer["action"], builder["action"]), ("reviewing", "command"))
         self.assertTrue(reviewer["evidence"].startswith("Claude specialist role"))
         self.assertFalse(builder["evidence"].startswith("Claude specialist role"))
         self.assertNotIn("PRIVATE_", json.dumps(result))
@@ -433,9 +434,206 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(unknown["recentEvents"][-1]["label"], "Using tool")
         event("response_item", {"type": "function_call", "name": "exec_command"})
         event("event_msg", {"type": "task_complete"})
-        self.assertEqual(scanner.view()["entries"][0]["status"], "recent", "an ended unlinked turn does not create a waiting avatar")
+        finished = scanner.view()["entries"][0]
+        self.assertEqual(finished["status"], "event-waiting", "fresh explicit turn completion survives unknown process linkage")
+        self.assertEqual(finished["recentEvents"][-1]["label"], "Turn finished")
         with patch.object(D.time, "time", return_value=time.time() + 301):
             self.assertEqual(scanner.view()["entries"][0]["status"], "recorded")
+
+    def test_app_server_verified_turn_completion_is_roleless_safe_and_bounded(self):
+        path = self.record("Codex")
+        scanner = self.scanner([{"pid": 23, "name": "codex", "args": ["codex", "app-server"]}])
+        key = D.opaque("Codex", SESSION)
+        for tool in ("apply_patch", "unknown_tool"):
+            with self.subTest(tool=tool):
+                path = self.record("Codex")
+                for payload in ({"type": "task_started"},):
+                    self.append_event(path, {"type": "event_msg", "timestamp": D.timestamp(), "payload": payload})
+                self.append_event(path, {"type": "response_item", "timestamp": D.timestamp(), "payload": {"type": "function_call", "name": tool, "arguments": "PRIVATE_SOURCE"}})
+                working = next(e for e in scanner.view()["entries"] if e["id"] == key)
+                self.assertEqual(working["status"], "event-working")
+                self.append_event(path, {"type": "event_msg", "timestamp": D.timestamp(), "payload": {"type": "task_complete"}})
+                complete = next(e for e in scanner.view()["entries"] if e["id"] == key)
+                self.assertEqual((complete["status"], complete["action"], complete.get("awaitingHuman", False)), ("event-waiting", None, False))
+                self.assertEqual(complete["role"], "builder" if tool == "apply_patch" else None)
+                self.assertEqual(complete["recentEvents"][-1]["label"], "Turn finished")
+                self.assertIn("process linkage unknown", complete["evidence"])
+                self.assertNotIn("PRIVATE", json.dumps(complete))
+                event_time = complete["recentEvents"][-1]["at"]
+                with patch.object(D.time, "time", return_value=time.time() + D.ACTIVITY_TTL + 1):
+                    expired = next(e for e in scanner.view()["entries"] if e["id"] == key)
+                self.assertNotEqual(expired["status"], "event-waiting", "old completion never proves indefinite session presence")
+                self.assertNotIn(event_time, json.dumps(expired))
+
+    def test_abort_is_never_a_successful_finished_turn(self):
+        path = self.record("Codex")
+        scanner = self.scanner([{"pid": 23, "name": "codex", "args": ["codex", "--session-id", SESSION]}])
+        for tool in ("apply_patch", "unknown_tool"):
+            with self.subTest(tool=tool):
+                path = self.record("Codex")
+                self.append_event(path, {"type": "event_msg", "timestamp": D.timestamp(), "payload": {"type": "task_started"}})
+                self.append_event(path, {"type": "response_item", "timestamp": D.timestamp(), "payload": {"type": "function_call", "name": tool}})
+                self.assertEqual(scanner.view()["entries"][0]["status"], "event-working")
+                self.append_event(path, {"type": "event_msg", "timestamp": D.timestamp(), "payload": {"type": "turn_aborted"}})
+                entry = scanner.view()["entries"][0]
+                self.assertEqual(entry["status"], "event-waiting")
+                self.assertEqual(entry["recentEvents"][-1]["label"], "Turn interrupted")
+                self.assertNotIn("Turn finished", json.dumps(entry))
+
+    def test_fast_finished_turn_survives_idle_hook_without_reusing_old_finish(self):
+        path = self.record("Codex")
+        key = D.opaque("Codex", SESSION)
+        scanner = self.scanner([{"pid": 23, "name": "codex", "args": ["codex", "--session-id", SESSION]}])
+        beat = {"provider": "Codex", "sessionId": SESSION, "workspace": "/work/sample", "pid": None, "state": "idle"}  # ai-department-allow: session-export (synthetic fixture)
+        scanner.heartbeat(beat)
+        initial = scanner.view()["entries"][0]
+        self.assertEqual(initial["status"], "adapter-idle")
+        self.assertNotIn("recentEvents", initial)
+        for payload in ({"type": "task_started"}, {"type": "task_complete"}):
+            self.append_event(path, {"type": "event_msg", "timestamp": D.timestamp(), "payload": payload})
+        scanner.heartbeat(beat)
+        entry = scanner.view()["entries"][0]
+        self.assertEqual((entry["id"], entry["status"]), (key, "adapter-idle"))
+        self.assertEqual(entry["recentEvents"][-1]["label"], "Turn finished")
+        event_at = entry["recentEvents"][-1]["at"]
+        future = time.time() + 1
+        with patch.object(D.time, "time", return_value=future):
+            scanner.heartbeat(beat)
+            repeated = scanner.view()["entries"][0]
+        self.assertNotEqual(repeated["updatedAt"], entry["updatedAt"])
+        self.assertEqual(repeated["recentEvents"][-1]["at"], event_at, "dedupe uses actual event time, not overlay time")
+        self.append_event(path, {"type": "event_msg", "timestamp": D.timestamp(), "payload": {"type": "task_started"}})
+        self.append_event(path, {"type": "response_item", "timestamp": D.timestamp(), "payload": {"type": "function_call", "name": "apply_patch"}})
+        scanner.heartbeat(beat)
+        later = scanner.view()["entries"][0]
+        self.assertEqual(later["status"], "adapter-idle")
+        self.assertNotIn("recentEvents", later, "new work prevents replaying an earlier turn completion")
+
+    def test_shared_completion_lifecycle_contract_with_actual_parser_and_hooks(self):
+        contract_path = Path(__file__).parent / "fixtures/completion-lifecycle-v1.json"
+        canonical = contract_path.read_bytes().replace(b"\r\n", b"\n")
+        self.assertEqual(hashlib.sha256(canonical).hexdigest(), "9ccb552c3cd2f164f012819b7f3a8567ab14b916f6742f19e0e393ac872b0a3b")
+        contract = json.loads(canonical)
+        self.assertEqual((contract["version"], len(contract["cases"])), (1, 7))
+        spec = importlib.util.spec_from_file_location("lifecycle_hook", Path(__file__).resolve().parents[1] / "scripts/agent_world_codex_hook.py")
+        hooks = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hooks)
+        key = D.opaque("Codex", SESSION)
+        for case in contract["cases"]:
+            with self.subTest(case=case["name"]):
+                path = self.record("Codex")
+                scanner = self.scanner([{"pid": 23, "name": "codex", "args": ["codex", "--session-id", SESSION]}])
+                self.append_event(path, {"type": "event_msg", "timestamp": D.timestamp(), "payload": {"type": "task_started"}})
+                self.append_event(path, {"type": "response_item", "timestamp": D.timestamp(), "payload": {"type": "function_call", "name": "apply_patch", "arguments": "PRIVATE_PATCH"}})
+                before = scanner.view()["entries"][0]
+                self.assertEqual((before["id"], before["status"]), (key, "event-working"))
+                if case["record"]:
+                    self.append_event(path, {"type": "event_msg", "timestamp": D.timestamp(), "payload": {"type": case["record"]}})
+                if case["hook"]:
+                    kind = "Interrupt" if case["hook"] == "waiting" else "SessionStart" if "SessionStart" in case["name"] else "Stop"
+                    projected = hooks.project_event({"hook_event_name": kind, "session_id": SESSION, "cwd": "/work/sample"})  # ai-department-allow: session-export (synthetic lifecycle fixture)
+                    self.assertEqual(projected["state"], case["hook"])
+                    scanner.heartbeat(projected)
+                after = scanner.view()["entries"][0]
+                self.assertEqual((after["id"], after["status"]), (key, case["expectedStatus"]))
+                latest = (after.get("recentEvents", [])[-1:] or [{}])[0]
+                self.assertEqual(latest.get("label"), case["expectedLabel"])
+                if case["expectedLabel"]:
+                    self.assertIsNotNone(latest.get("at"), "lifecycle evidence retains its actual source timestamp")
+                self.assertNotIn("PRIVATE", json.dumps(after))
+
+    def test_interrupted_idle_evidence_expires_and_new_work_can_finish_normally(self):
+        path = self.record("Codex")
+        scanner = self.scanner([{"pid": 23, "name": "codex", "args": ["codex", "--session-id", SESSION]}])
+        def lifecycle(kind):
+            self.append_event(path, {"type": "event_msg", "timestamp": D.timestamp(), "payload": {"type": kind}})
+        def edit():
+            self.append_event(path, {"type": "response_item", "timestamp": D.timestamp(), "payload": {"type": "function_call", "name": "apply_patch"}})
+        beat = {"provider": "Codex", "sessionId": SESSION, "workspace": "/work/sample", "pid": None, "state": "idle"}  # ai-department-allow: session-export (synthetic lifecycle fixture)
+        lifecycle("task_started"); edit()
+        self.assertEqual(scanner.view()["entries"][0]["status"], "event-working")
+        lifecycle("turn_aborted")
+        scanner.heartbeat(beat)
+        interrupted = scanner.view()["entries"][0]
+        self.assertEqual(interrupted["recentEvents"][-1]["label"], "Turn interrupted")
+        event_at = interrupted["recentEvents"][-1]["at"]
+        with patch.object(D.time, "time", return_value=time.time() + 1):
+            scanner.heartbeat(beat)
+            repeated = scanner.view()["entries"][0]
+        self.assertNotEqual(repeated["updatedAt"], interrupted["updatedAt"])
+        self.assertEqual(repeated["recentEvents"][-1]["at"], event_at)
+        with patch.object(D.time, "time", return_value=time.time() + D.ACTIVITY_TTL + 1):
+            self.assertNotIn("recentEvents", scanner.view()["entries"][0], "old interruption cannot remain authoritative forever")
+        lifecycle("task_started"); edit()
+        scanner.heartbeat(beat)
+        new_work_idle = scanner.view()["entries"][0]
+        self.assertEqual(new_work_idle["status"], "adapter-idle")
+        self.assertNotIn("recentEvents", new_work_idle, "new work supersedes earlier negative evidence")
+        lifecycle("task_complete")
+        scanner.heartbeat(beat)
+        finished = scanner.view()["entries"][0]
+        self.assertEqual(finished["recentEvents"][-1]["label"], "Turn finished")
+        self.assertNotEqual(finished["recentEvents"][-1]["at"], event_at)
+
+    def test_sqlite_specialist_fallback_precedes_parsing_but_typed_activity_wins(self):
+        home = self.root / "runtime-role"
+        home.mkdir()
+        with closing(sqlite3.connect(home / "logs_2.sqlite")) as logs:
+            logs.execute("CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, thread_id TEXT, target TEXT)")
+            logs.execute("INSERT INTO logs VALUES (1,?,?,?)", (int(time.time()), SESSION, "codex_core::tools::parallel"))
+            logs.commit()
+        with closing(sqlite3.connect(home / "state_5.sqlite")) as state:
+            state.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, agent_role TEXT, agent_path TEXT)")
+            state.execute("INSERT INTO threads VALUES (?,?,?,?)", (SESSION, "/work/sample", "qa", None))
+            state.commit()
+        operations = [("Read", {"file_path": "PRIVATE_TEST.py"}, None),
+                      ("functions.exec", "const data = dynamicWork; text(data);", None),
+                      ("apply_patch", "PRIVATE_PATCH", "builder"),
+                      ("exec_command", {"cmd": "pytest -q PRIVATE_PATH"}, "qa"),
+                      ("collaboration.send_message", {}, "planner"),
+                      ("WebSearch", {"query": "PRIVATE_QUERY"}, "planner")]
+        for original in ("qa", "security", "reviewer"):
+            for origin in ("agent_role", "agent_path"):
+                with closing(sqlite3.connect(home / "state_5.sqlite")) as state:
+                    state.execute("UPDATE threads SET agent_role=?, agent_path=?", (original if origin == "agent_role" else None,
+                                  "/root/" + ("correctness" if original == "reviewer" else original) if origin == "agent_path" else None))
+                    state.commit()
+                for tool, arguments, actual in operations:
+                    with self.subTest(original=original, origin=origin, tool=tool):
+                        path = self.record("Codex")
+                        self.append_event(path, {"type": "event_msg", "timestamp": D.timestamp(), "payload": {"type": "task_started"}})
+                        self.append_event(path, {"type": "response_item", "timestamp": D.timestamp(), "payload": {"type": "function_call", "name": tool, "arguments": arguments if isinstance(arguments, str) else json.dumps(arguments)}})
+                        scanner = D.Discovery(self.codex, self.claude, collector=lambda: ([], False), interval=0, codex_home=home)
+                        with patch.object(scanner, "_codex_runtime", wraps=scanner._codex_runtime) as runtime:
+                            entry = scanner.view()["entries"][0]
+                        self.assertEqual(runtime.call_count, 1, "one bounded runtime read supplies both parsing and merge")
+                        self.assertEqual((entry["id"], entry["role"], entry["reportedRole"]), (D.opaque("Codex", SESSION), actual or original, original))
+                        self.assertNotIn("PRIVATE", json.dumps(entry))
+                        self.assertNotIn("/root/", json.dumps(entry))
+
+    def test_sqlite_role_change_invalidates_cached_generic_activity_without_file_change(self):
+        home = self.root / "runtime-role-cache"
+        home.mkdir()
+        database = home / "state_5.sqlite"
+        with closing(sqlite3.connect(database)) as state:
+            state.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, agent_role TEXT, agent_path TEXT, updated_at_ms INTEGER, archived INTEGER)")
+            state.execute("INSERT INTO threads VALUES (?,?,?,?,?,0)", (SESSION, "/work/sample", "qa", None, int(time.time() * 1000)))
+            state.commit()
+        path = self.record("Codex")
+        self.append_event(path, {"type": "event_msg", "timestamp": D.timestamp(), "payload": {"type": "task_started"}})
+        self.append_event(path, {"type": "response_item", "timestamp": D.timestamp(), "payload": {"type": "function_call", "name": "Read", "arguments": "{}"}})
+        revision = path.stat().st_mtime_ns
+        scanner = D.Discovery(self.codex, self.claude, collector=lambda: ([], False), interval=9999, codex_home=home)
+        clock = time.monotonic()
+        for index, role in enumerate(("qa", "security", "reviewer", None)):
+            with closing(sqlite3.connect(database)) as state:
+                state.execute("UPDATE threads SET agent_role=?", (role,))
+                state.commit()
+            with patch.object(D.time, "monotonic", return_value=clock + index):
+                entry = scanner.view()["entries"][0]
+            self.assertEqual(entry["role"], role or "builder")
+            self.assertEqual(entry.get("reportedRole"), role)
+            self.assertEqual(path.stat().st_mtime_ns, revision)
 
     def test_namespaced_codex_tool_calls_show_safe_live_activity(self):
         path = self.record("Codex")
@@ -487,7 +685,16 @@ class DiscoveryTests(unittest.TestCase):
         self.assertIn("Local tool events", completed["evidence"])
         with patch.object(D.time, "monotonic", return_value=time.monotonic() + 1), \
                 patch.object(D.time, "time", return_value=time.time() + 121):
-            self.assertFalse(any(e["provider"] == "Codex" and e["status"] == "event-waiting" for e in scanner.view()["entries"]))
+            later = scanner.view()["entries"]
+        self.assertFalse(any(e["provider"] == "Codex" and e.get("evidence", "").startswith("Codex local runtime") for e in later),
+                         "runtime metadata expires after120seconds independently of structured completion")
+        verified = next(e for e in later if e["id"] == completed["id"])
+        self.assertEqual((verified["status"], verified["recentEvents"][-1]["label"]), ("event-waiting", "Turn finished"))
+        self.assertIsNone(verified.get("reportedRole"), "expired runtime specialist cannot survive through the activity cache")
+        with patch.object(D.time, "monotonic", return_value=time.monotonic() + 2), \
+                patch.object(D.time, "time", return_value=time.time() + D.ACTIVITY_TTL + 1):
+            self.assertFalse(any(e["provider"] == "Codex" and e["status"] == "event-waiting" for e in scanner.view()["entries"]),
+                             "verified completion has its own existing bounded lifecycle TTL")
         (home / "state_5.sqlite").unlink()
         (home / "logs_2.sqlite").rename(home / "logs_17.sqlite")
         with patch.dict(os.environ, {"CODEX_HOME": str(home)}):

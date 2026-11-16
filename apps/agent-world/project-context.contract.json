@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "limits": {"notes": 2000, "serializedBytes": 32768, "turns": 20, "ancestors": 3, "answer": 2000},
+  "references": [
+    {"parentProvider": "codex", "provider": "claude", "parentContext": "a", "context": "a", "current": "a", "allowed": true},
+    {"parentProvider": "codex", "provider": "claude", "parentContext": null, "context": "a", "current": "a", "allowed": true},
+    {"parentProvider": "codex", "provider": "claude", "parentContext": "b", "context": "a", "current": "a", "allowed": false},
+    {"parentProvider": "codex", "provider": "codex", "parentContext": "b", "context": "a", "current": "a", "allowed": false},
+    {"parentProvider": "codex", "provider": "codex", "parentContext": null, "context": null, "current": "a", "allowed": true},
+    {"parentProvider": "codex", "provider": "claude", "parentContext": null, "context": null, "current": "a", "allowed": false},
+    {"parentProvider": "claude", "provider": "codex", "parentContext": "a", "context": "a", "current": "b", "allowed": false}
+  ]
+}

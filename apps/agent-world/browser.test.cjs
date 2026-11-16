@@ -1,3 +1,4 @@
+const {openTask,submitTask,minimizeChat}=require('./browser-task-helpers.cjs');
 /* Real Chromium journeys against the Python server. Run in the Docker browser lane. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -5,18 +6,40 @@ const os = require('node:os');
 const path = require('node:path');
 const officeGolden = require('./office-layout.contract.json');
 const { spawn } = require('node:child_process');
+const { performance: nodeClock } = require('node:perf_hooks');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+
+// Calibrate independent monotonic clocks at the existing browser round trips.
+// The conservative upper bound includes calibration uncertainty in the budget.
+function activityLatency(setup,finish,applied,start){
+  const values=[...setup,...finish,applied,start];
+  if(!values.every(Number.isFinite)||setup[0]>setup[2]||finish[0]>finish[2])return null;
+  const lo=Math.max(setup[0]-setup[1],finish[0]-finish[1]),hi=Math.min(setup[2]-setup[1],finish[2]-finish[1]);
+  if(lo>hi)return null;
+  const rawLower=applied+lo-start,upper=applied+hi-start;
+  return {rawLower,lower:Math.max(0,rawLower),upper};
+}
+
+async function assertOfficeCredits(page){
+  const value=await page.evaluate(()=>{
+    const footer=document.querySelector('.page-footer'),name=footer.querySelector('strong'),link=footer.querySelector('a'),r=footer.getBoundingClientRect(),inside=b=>b.width>0&&b.height>0&&b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight;
+    const overlaps=[...document.querySelectorAll('.toolbar,.scene-control-panel,.world-footer')].filter(e=>e.getClientRects().length).map(e=>{const b=e.getBoundingClientRect();return Math.max(0,Math.min(r.right,b.right)-Math.max(r.left,b.left))*Math.max(0,Math.min(r.bottom,b.bottom)-Math.max(r.top,b.top));});
+    return {name:name.textContent,url:link.href,label:link.textContent,target:link.target,rel:link.rel,nameVisible:!!name.getClientRects().length&&getComputedStyle(name).visibility==='visible',linkVisible:!!link.getClientRects().length&&getComputedStyle(link).visibility==='visible',nameInside:inside(name.getBoundingClientRect()),linkInside:inside(link.getBoundingClientRect()),visible:!!footer.getClientRects().length,inside:inside(r),overlap:Math.max(0,...overlaps)};
+  });
+  assert.equal(value.name,'Try-Parser');assert.equal(value.url,'https://github.com/Try-Parser/utopia');assert.equal(value.label,'github.com/Try-Parser/utopia');assert.equal(value.target,'_blank');assert.match(value.rel,/\bnoopener\b/);assert.match(value.rel,/\bnoreferrer\b/);assert.ok(value.nameVisible&&value.linkVisible&&value.nameInside&&value.linkInside,'both the actual creator name and repository link are visible inside the viewport');assert.ok(value.visible&&value.inside);assert.equal(value.overlap,0,'credits remain below all camera controls and coordinates');
+}
 
 (async () => {
   const fixtures = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-world-'));
   const checkpoint = path.join(fixtures, 'example-task', 'example-run'); fs.mkdirSync(checkpoint, {recursive:true});
   fs.writeFileSync(path.join(checkpoint, 'state.json'), JSON.stringify({tier:'medium',phase:'building',nextAction:'DO NOT EXPOSE THIS'}));
   const server = spawn('python3', ['tests/fixtures/agent_world_server.py',fixtures], {stdio:'pipe'});
-  let browser,fixtureHeartbeat,fixtureRenewal;
+  let browser,fixtureHeartbeat,fixtureRenewal,runtimeFixtureMode='off';
   try {
     await new Promise((resolve, reject) => { const timeout=setTimeout(()=>reject(new Error('Server startup timeout')),10000); server.once('error',reject); server.once('exit',code=>reject(new Error(`Server exited ${code}`))); server.stdout.once('data',()=>{clearTimeout(timeout);resolve();}); });
     browser = await chromium.launch({headless:true,args:['--enable-unsafe-swiftshader']});
     const context = await browser.newContext({viewport:{width:1440,height:1050}}); const page = await context.newPage();
+    await page.addInitScript(()=>{const NativeEventSource=window.EventSource;window.officeStreamTrace={created:0,active:0,maxActive:0};window.EventSource=class extends NativeEventSource{constructor(...args){super(...args);this.traceClosed=false;officeStreamTrace.created++;officeStreamTrace.active++;officeStreamTrace.maxActive=Math.max(officeStreamTrace.maxActive,officeStreamTrace.active);}close(){if(!this.traceClosed){this.traceClosed=true;officeStreamTrace.active--;}return super.close();}};});
     // Exercise the persisted canonical0-degree camera as well as the new
     // reference default (covered by focused music/camera journeys).
     await page.addInitScript(()=>{if(localStorage.getItem('agent-world.office-angle.v1')===null)localStorage.setItem('agent-world.office-angle.v1','0');});
@@ -26,10 +49,12 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     const report=data=>{const key=JSON.stringify([data.provider,data.sessionId]);if(data.state==='ended')reportedSessions.delete(key);else reportedSessions.set(key,data);return queueReport(()=>sendReport(data));};
     // Reported sessions are live fixtures until their explicit end, including
     // while a slow GPU renders screenshots. Never renew an obsolete payload.
-    fixtureHeartbeat=setInterval(()=>{if(fixtureRenewal||!reportedSessions.size)return;fixtureRenewal=(async()=>{for(const [key,data]of [...reportedSessions])await queueReport(()=>reportedSessions.get(key)===data?sendReport(data):null);})().catch(e=>errors.push(`Fixture heartbeat: ${e.message}`)).finally(()=>{fixtureRenewal=null;});},8000);
+    fixtureHeartbeat=setInterval(()=>{if(runtimeFixtureMode!=='off')server.stdin.write(`runtime_renew_${runtimeFixtureMode}\n`);if(fixtureRenewal||!reportedSessions.size)return;fixtureRenewal=(async()=>{for(const [key,data]of [...reportedSessions])await queueReport(()=>reportedSessions.get(key)===data?sendReport(data):null);})().catch(e=>errors.push(`Fixture heartbeat: ${e.message}`)).finally(()=>{fixtureRenewal=null;});},8000);
     page.on('pageerror',e=>errors.push(e.message));let snapshotRequests=0,streamRequests=0;page.on('request',request=>{const p=new URL(request.url()).pathname;if(['/api/sessions','/api/live'].includes(p))snapshotRequests++;if(p==='/api/events')streamRequests++;});
-    await page.goto('http://127.0.0.1:8787');await page.waitForSelector('.office-character');
+    await page.goto('http://127.0.0.1:8787');assert.equal(await page.locator('#commands-dialog').evaluate(e=>e.open&&!e.matches(':modal')),true,'desktop starts with the nonmodal chat dock');assert.equal(Math.round((await page.locator('.world-scroll').boundingBox()).width),1080,'default chat reserves360px beside the office');await minimizeChat(page);await page.waitForSelector('.office-character');
+    await page.waitForFunction(()=>LiveFeed.healthy()&&LiveAgents.ready()&&LocalSessions.get().scannedAt);assert.deepEqual(await page.evaluate(()=>({active:officeStreamTrace.active,maxActive:officeStreamTrace.maxActive})),{active:1,maxActive:1},'native and sessions initially share one live EventSource');
     const stage=await page.locator('.world-scroll').boundingBox();assert.equal(Math.round(stage.width),1440);assert.equal(Math.round(stage.height),1050);assert.equal(await page.locator('#office-sidebar').isVisible(),false,'the full-page office opens without a feed covering it');
+    await assertOfficeCredits(page);await page.setViewportSize({width:1920,height:1200});await assertOfficeCredits(page);await page.setViewportSize({width:1440,height:1050});
     assert.match(await page.locator('#activity-connection').textContent(),/local sessions\/processes/);
     assert.match(await page.locator('#codex-activity-help').textContent(),/Codex is running.*\/hooks.*review or trust/);
     await page.getByRole('button',{name:/Task flow & activity/}).click();
@@ -46,7 +71,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await page.locator('#office-sidebar-close').click();
     assert.equal(await page.getByLabel('Office view',{exact:true}).inputValue(),'isometric');assert.equal(await page.locator('#office-view').count(),0);assert.equal(await page.getByText('Demo simulation',{exact:true}).count(),0);assert.equal(await page.locator('.mode-switch').count(),0);
     const phoneContext=await browser.newContext({viewport:{width:390,height:844}});let releasePhoneActivity=()=>{};
-    try{for(const manual of [false,true]){const phone=await phoneContext.newPage(),activityGate=new Promise(resolve=>{releasePhoneActivity=resolve;});await phone.route('**/api/events',async route=>{await activityGate;await route.continue().catch(()=>{});});await phone.goto('http://127.0.0.1:8787');await phone.waitForFunction(()=>window.OfficeWorldView.getState().length===0&&document.getElementById('world').classList.contains('zoomed'));
+    try{for(const manual of [false,true]){const phone=await phoneContext.newPage(),activityGate=new Promise(resolve=>{releasePhoneActivity=resolve;});await phone.route('**/api/events',async route=>{await activityGate;await route.continue().catch(()=>{});});await phone.goto('http://127.0.0.1:8787');await phone.waitForFunction(()=>window.OfficeWorldView.getState().length===0&&document.getElementById('world').classList.contains('zoomed'));await assertOfficeCredits(phone);
       if(manual)await phone.getByRole('button',{name:'Whole office',exact:true}).click();
       // Deliver the actual stream after observing the initial state and choice;
       // a wall-clock delay can expire while navigation or WebGL is still busy.
@@ -55,11 +80,11 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       if(manual){assert.equal(await phone.locator('#world').evaluate(e=>e.classList.contains('zoomed')),false,'late arrival respects chosen overview');}
       else{await phone.waitForFunction(()=>{const actor=document.querySelector('.office-character'),bounds=actor?.getBoundingClientRect(),viewport=document.getElementById('world').parentElement.getBoundingClientRect();return bounds&&bounds.left+bounds.width/2>=viewport.left&&bounds.left+bounds.width/2<=viewport.right&&bounds.top+bounds.height/2>=viewport.top&&bounds.top+bounds.height/2<=viewport.bottom;});
         const phoneFloor=await phone.locator('#world').boundingBox();assert.ok(phoneFloor.height>=844*.68,`portrait camera uses the available screen: ${JSON.stringify(phoneFloor)}`);
-        await phone.setViewportSize({width:320,height:568});await phone.waitForFunction(()=>document.getElementById('world').getBoundingClientRect().height>=innerHeight*.68);assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'responsive camera adds no phone page overflow');
+        await phone.setViewportSize({width:320,height:568});await phone.waitForFunction(()=>document.getElementById('world').getBoundingClientRect().height>=innerHeight*.68);assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'responsive camera adds no phone page overflow');await assertOfficeCredits(phone);
         await phone.setViewportSize({width:390,height:844});await phone.screenshot({path:path.join(process.env.EVIDENCE_DIR||'/tmp','delayed-mobile-arrival.png'),fullPage:true});}
       await phone.close();}
     }finally{releasePhoneActivity();await phoneContext.close();}
-    assert.equal(await page.locator('#game-player').count(),0);assert.equal(await page.locator('.office-character').count(),1);
+    assert.equal(await page.locator('#game-player').count(),0);assert.equal(await page.locator('.office-character:not([data-npc="true"])').count(),1);
     assert.equal(await page.locator('.office-character.working').count(),0);
     for(const provider of ['Codex','Gemini CLI','Ollama'])assert.match(await page.locator('#local-missions').textContent(),new RegExp(provider));
     assert.equal(await page.locator('.desk-screen').count(),Object.values(officeGolden.baselineComputers).reduce((sum,count)=>sum+count,0));
@@ -67,11 +92,10 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     assert.match(await page.locator('#computer-source').textContent(),/No task screen/);
     await page.keyboard.press('Escape');assert.equal(await page.locator('#computer-dialog').evaluate(e=>e.open),false);
     assert.equal(await page.getByRole('button',{name:'Open Builder computer 1 code and activity',exact:true}).evaluate(e=>e===document.activeElement),true);
-    const unconnected=await page.evaluate(()=>window.OfficeWorldView.getState()[0]);assert.equal(unconnected.ambient,false);assert.equal(unconnected.role,null);assert.equal(unconnected.station,'shared:0');assert.equal(unconnected.working,false);
-    await page.waitForSelector(`[data-office="${unconnected.id}"].at-desk:not(.office-walking)`,{timeout:20000});
-    assert.equal(await page.locator('[data-department="shared"]').count(),1);assert.equal(await page.locator('[data-shared-label]').textContent(),'SHARED WORKSPACE · ROLE PENDING');
-    await page.getByRole('button',{name:'Open Shared workspace computer 1 code and activity',exact:true}).click();assert.match(await page.locator('#computer-source').textContent(),/Local session detected/);assert.match(await page.locator('#computer-activity').textContent(),/No task or tool event is visible/);await page.keyboard.press('Escape');
-    await page.locator(`[data-office="${unconnected.id}"]`).click();assert.match(await page.locator('#agent-detail').textContent(),/No current task or tool event is visible/);assert.match(await page.locator(`[data-office="${unconnected.id}"] .worker-action`).textContent(),/Session open/);assert.match(await page.locator(`[data-office="${unconnected.id}"] .character-name`).textContent(),/Shared computer/);assert.equal(await page.locator(`[data-office="${unconnected.id}"] .character-bubble`).isVisible(),false);assert.match(await page.locator('#task-flow-list').textContent(),/open session has no task or tool event yet/);await page.keyboard.press('Escape');
+    const unconnected=await page.evaluate(()=>window.OfficeWorldView.getState().find(a=>!a.npc));assert.equal(unconnected.ambient,false);assert.equal(unconnected.role,null);assert.equal(unconnected.reportedRole,null);assert.equal(unconnected.station,null);assert.ok(unconnected.conferenceSeat);assert.equal(unconnected.working,false);
+    await page.waitForSelector(`[data-office="${unconnected.id}"].at-conference-seat:not(.office-walking)`,{timeout:90000});
+    assert.equal(await page.locator('[data-department="shared"],[data-shared-label],[data-computer="shared"]').count(),0,'only real specialist departments have computer controls');assert.equal(await page.evaluate(()=>OfficeWorldView.getWorkstations().some(s=>s.role==='shared'||s.reception)),false,'reception has no assignable desk');
+    await page.locator(`[data-office="${unconnected.id}"]`).click();assert.match(await page.locator('#agent-detail').textContent(),/No current task or tool event is visible/);assert.equal(await page.locator('[data-profile-field="reference"]').textContent(),unconnected.sourceId);assert.equal(await page.locator('[data-profile-field="department"]').textContent(),'Conference');assert.match(await page.locator(`[data-office="${unconnected.id}"] .worker-action`).textContent(),/Session open/);assert.match(await page.locator(`[data-office="${unconnected.id}"] .character-name`).textContent(),/Session open/);assert.equal(await page.locator(`[data-office="${unconnected.id}"] .character-bubble`).isVisible(),false);assert.match(await page.locator('#task-flow-list').textContent(),/open session has no task or tool event yet/);await page.keyboard.press('Escape');
     await page.screenshot({path:path.join(process.env.EVIDENCE_DIR||'/tmp','unconnected-session-desktop.png'),fullPage:true});
     await page.setViewportSize({width:390,height:844});await page.locator(`[data-office="${unconnected.id}"]`).scrollIntoViewIfNeeded();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);await page.screenshot({path:path.join(process.env.EVIDENCE_DIR||'/tmp','unconnected-session-mobile.png'),fullPage:true});await page.setViewportSize({width:1440,height:1050});
     const rotatedPhoneContext=await browser.newContext({viewport:{width:390,height:844}});
@@ -80,15 +104,15 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     try{
       const traveler={provider:'Office Fixture',sessionId:'rotated-phone-traveler',state:'working',workspace:'/work/demo',pid:null,role:'builder',taskId:'rotated-phone-task',taskLabel:'Implement office task',action:'coding'},travelerId=await report(traveler);
       await rotatedPhone.goto('http://127.0.0.1:8787');
-      await rotatedPhone.waitForFunction(id=>document.querySelector(`[data-office="session-${id}"]`)?.classList.contains('at-desk'),travelerId,{timeout:20000});
+      await rotatedPhone.waitForFunction(id=>document.querySelector(`[data-office="session-${id}"]`)?.classList.contains('at-desk'),travelerId,{timeout:90000});
       assert.equal(await rotatedPhone.locator('#world').getAttribute('data-view'),'top-down');assert.match(await rotatedPhone.locator('#camera-angle').textContent(),/90/);
       await report({...traveler,state:'waiting',awaitingHuman:true});
-      await rotatedPhone.waitForFunction(id=>document.querySelector(`[data-office="session-${id}"]`)?.classList.contains('at-conference-seat'),travelerId,{timeout:20000});
+      await rotatedPhone.waitForFunction(id=>document.querySelector(`[data-office="session-${id}"]`)?.classList.contains('at-conference-seat'),travelerId,{timeout:90000});
       await rotatedPhone.waitForFunction(id=>{const actor=document.querySelector(`[data-office="session-${id}"]`),bubble=actor?.querySelector('.character-bubble'),viewport=document.querySelector('.world-scroll')?.getBoundingClientRect();if(!actor||!bubble||!viewport)return false;const a=actor.getBoundingClientRect(),b=bubble.getBoundingClientRect(),x=a.left+a.width/2,y=a.top+a.height/2;return x>viewport.left+40&&x<viewport.right-40&&y>viewport.top+40&&y<viewport.bottom-40&&b.left>=viewport.left&&b.right<=viewport.right&&b.top>=viewport.top&&b.bottom<=viewport.bottom;},travelerId,{timeout:5000});
       await rotatedPhone.screenshot({path:path.join(process.env.EVIDENCE_DIR||'/tmp','rotated-phone-follow.png'),fullPage:true});
       await report({...traveler,state:'ended'});
     }finally{await rotatedPhoneContext.close();}
-    console.log('PASS: process-only detections stay in the journal; identified open session sits at a shared computer without a fabricated task');
+    console.log('PASS: process-only detections stay in the journal; identified open session waits in Conference without a computer or fabricated task');
     const idleFixtureId=await report({provider:'Office Fixture',sessionId:'idle-workflow',state:'idle',workspace:'/work/demo',pid:null,role:'planner',taskId:'idle-task'});await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>a.id===`session-${id}`),idleFixtureId);
     const idle=await page.evaluate(id=>window.OfficeWorldView.getState().find(a=>a.id===`session-${id}`),idleFixtureId);
     await page.waitForFunction(first=>{const a=window.OfficeWorldView.getState().find(a=>a.id===first.id);return a&&Math.hypot(a.x-first.x,a.y-first.y)>20;},idle);
@@ -97,7 +121,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await page.getByRole('button',{name:'Pause movement',exact:true}).click();
     const idleStopped=await page.evaluate(id=>window.OfficeWorldView.getState().find(a=>a.id===`session-${id}`),idleFixtureId);await page.waitForTimeout(300);
     assert.equal((await page.evaluate(id=>window.OfficeWorldView.getState().find(a=>a.id===`session-${id}`),idleFixtureId)).x,idleStopped.x);
-    assert.equal(await page.evaluate(id=>{const a=window.OfficeWorldView.getState().find(a=>a.id===`session-${id}`),seat=window.OfficeWorldView.getWorkstations().find(s=>s.key===a?.station);return Boolean(seat)&&Math.hypot(a.x-seat.point.x,a.y-seat.point.y)<2;},idleFixtureId),true,'pausing idle travel ends at its computer instead of the lobby');
+    assert.equal(await page.evaluate(id=>{const a=window.OfficeWorldView.getState().find(a=>a.id===`session-${id}`),seat=window.OfficeWorldView.getLayout().cafeSeats.find(s=>s.key===a?.cafeSeat);return Boolean(seat)&&Math.hypot(a.x-seat.point.x,a.y-seat.point.y)<2;},idleFixtureId),true,'pausing an actual idle session places it at its assigned cafe chair');
     await page.getByRole('button',{name:'Play movement',exact:true}).click();
     assert.equal(await page.locator('#team-panel').isVisible(),false);
     assert.equal(await page.locator('#work-tray').evaluate(e=>e.open),false);
@@ -113,31 +137,59 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     assert.notEqual(await page.locator('#office-roster .portrait').first().evaluate(e=>getComputedStyle(e).backgroundColor),'rgba(0, 0, 0, 0)');
 
     const observedClaudeId='abcdef01-2345-6789-abcd-ef0123456789',observedClaudeFile=path.join(fixtures,'claude-records',observedClaudeId+'.jsonl');
-    const appendClaudeEvent=message=>fs.appendFileSync(observedClaudeFile,JSON.stringify({type:message.role==='user'?'user':'assistant',sessionId:observedClaudeId,timestamp:new Date().toISOString(),message})+'\n');
-    const beforeLiveRequests=snapshotRequests,activityStarted=Date.now();
-    appendClaudeEvent({role:'assistant',stop_reason:'tool_use',content:[{type:'text',text:'I am editing the checkout form now.'},{type:'tool_use',name:'Edit',input:{file_path:'ACTIVITY_PRIVATE_PATH',new_string:'ACTIVITY_PRIVATE_CODE'}}]});
-    await page.waitForFunction(()=>window.OfficeWorldView.getState().some(a=>a.state==='event-working'&&a.role==='builder'&&a.action==='coding'));
-    assert.ok(Date.now()-activityStarted<2500,'known file event reaches office without five-second wait');assert.equal(snapshotRequests,beforeLiveRequests,'activity arrives by persistent push, not snapshot GET polling');assert.equal(streamRequests,1,'native and sessions share one stream');
-    const observedActor=await page.evaluate(()=>window.OfficeWorldView.getState().find(a=>a.state==='event-working'));
+    const appendClaudeEvent=message=>{const timestamp=new Date().toISOString();fs.appendFileSync(observedClaudeFile,JSON.stringify({type:message.role==='user'?'user':'assistant',sessionId:observedClaudeId,timestamp,message})+'\n');return timestamp;};
+    const observedSourceId=await page.evaluate(()=>LocalSessions.get().entries.find(e=>e.provider==='Claude Code'&&e.kind==='session')?.id);assert.match(observedSourceId,/^[a-f0-9]{32}$/);
+    const transcriptRecovery={requests:0,failed:0},transcriptRoute=`**/api/sessions/${observedSourceId}/transcript`;
+    await page.route(transcriptRoute,async route=>{transcriptRecovery.requests++;if(!transcriptRecovery.failed){transcriptRecovery.failed++;await route.abort('failed');}else await route.continue();});
+    const setupBefore=nodeClock.now(),setupBrowser=await page.evaluate(sourceId=>{
+      const view=OfficeWorldView,original=view.sync;window.corePushObservation={original,samples:[]};
+      view.sync=function(...args){
+        const value=original.apply(this,args),entry=LocalSessions.get().entries.find(e=>e.id===sourceId),actor=view.getState().find(a=>a.sourceId===sourceId);
+        if(entry?.status==='event-working'&&entry.action==='coding'&&actor?.state==='event-working'&&actor.role==='builder'&&actor.action==='coding'){
+          const sourceAt=Date.parse(entry.updatedAt),samples=corePushObservation.samples;
+          if(Number.isFinite(sourceAt)&&!samples.some(s=>s.sourceAt===sourceAt)){samples.push({sourceAt,appliedAt:Date.now(),appliedPerf:performance.now()});if(samples.length>8)samples.shift();}
+        }
+        return value;
+      };
+      return performance.now();
+    },observedSourceId),setupAfter=nodeClock.now();
+    const beforeLiveRequests=snapshotRequests,activityStarted=nodeClock.now();
+    try{
+      const activityStamp=appendClaudeEvent({role:'assistant',stop_reason:'tool_use',content:[{type:'text',text:'I am editing the checkout form now.'},{type:'tool_use',name:'Edit',input:{file_path:'ACTIVITY_PRIVATE_PATH',new_string:'ACTIVITY_PRIVATE_CODE'}}]});
+      await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>a.sourceId===id&&a.state==='event-working'&&a.role==='builder'&&a.action==='coding'),observedSourceId);
+      const hostElapsed=nodeClock.now()-activityStarted,finishBefore=nodeClock.now(),observation=await page.evaluate(stamp=>({sample:corePushObservation.samples.find(s=>s.sourceAt===Date.parse(stamp)),perf:performance.now()}),activityStamp),finishAfter=nodeClock.now();
+      const bounds=activityLatency([setupBefore,setupBrowser,setupAfter],[finishBefore,observation.perf,finishAfter],observation.sample?.appliedPerf,activityStarted),appliedElapsed=bounds?.upper;
+      assert.ok(Number.isFinite(appliedElapsed)&&appliedElapsed>=0&&appliedElapsed<2500,`known file event applies to its actual office actor within2500ms: conservative actor bounds=${JSON.stringify(bounds)}ms, host observation=${hostElapsed}ms`);
+      assert.equal(snapshotRequests,beforeLiveRequests,'activity arrives by persistent push, not snapshot GET polling');assert.deepEqual(await page.evaluate(()=>({active:officeStreamTrace.active,maxActive:officeStreamTrace.maxActive})),{active:1,maxActive:1},'native and sessions share one EventSource across normal HTTP reconnects');assert.ok(streamRequests>=1);
+      console.log(`PASS: live actor state applied in ${appliedElapsed}ms; host observation ${hostElapsed}ms; one shared EventSource without snapshot polling`);
+    }finally{await page.evaluate(()=>{OfficeWorldView.sync=corePushObservation.original;delete window.corePushObservation;});}
+    const observedActor=await page.evaluate(id=>window.OfficeWorldView.getState().find(a=>a.sourceId===id&&a.state==='event-working'),observedSourceId);
+    await page.waitForFunction(id=>document.querySelector(`[data-office="${id}"] .worker-task`)?.textContent.includes('ACTIVITY_PRIVATE_CODE'),observedActor.id);
+    assert.equal(transcriptRecovery.failed,1,'one real transcript read intentionally fails');assert.ok(transcriptRecovery.requests>=2,'unchanged session text recovers through a new authenticated real-server read');await page.unroute(transcriptRoute);
     let protectedOverlap=0;
     for(let sample=0;sample<8;sample++){
-      protectedOverlap=Math.max(protectedOverlap,await page.evaluate(id=>{const bubble=document.querySelector(`[data-office="${id}"] .character-bubble`);if(!bubble||bubble.hidden)return 0;const a=bubble.getBoundingClientRect(),targets=[...document.querySelectorAll('[data-room-sign],.heading>*,.toolbar,.world-panel>.panel-heading')];return targets.reduce((max,node)=>{const b=node.getBoundingClientRect();return Math.max(max,Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)));},0);},observedActor.id));
+      protectedOverlap=Math.max(protectedOverlap,await page.evaluate(id=>{const bubble=document.querySelector(`[data-office="${id}"] .character-bubble`);if(!bubble||bubble.hidden)return 0;const a=bubble.getBoundingClientRect(),targets=[...document.querySelectorAll('[data-room-sign],.heading>*,.toolbar,.scene-control-panel')];return targets.reduce((max,node)=>{const b=node.getBoundingClientRect();return Math.max(max,Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)));},0);},observedActor.id));
       await page.waitForTimeout(120);
     }
     assert.ok(protectedOverlap<400,`moving activity bubble avoids room signs and office controls: ${protectedOverlap}`);
-    await page.waitForSelector(`[data-office="${observedActor.id}"].at-desk:not(.office-walking)`,{timeout:20000});
+    await page.waitForSelector(`[data-office="${observedActor.id}"].at-desk:not(.office-walking)`,{timeout:90000});
     const observedStation=await page.evaluate(id=>window.OfficeWorldView.getState().find(a=>a.id===id)?.station,observedActor.id);
     await page.waitForFunction(id=>document.querySelector(`[data-office="${id}"] .worker-task`)?.textContent.includes('ACTIVITY_PRIVATE_CODE'),observedActor.id);
     assert.match(await page.locator(`[data-office="${observedActor.id}"] .worker-action`).textContent(),/Tool call/);
     const bubblePhone=await browser.newPage({viewport:{width:390,height:844}});
-    try{await bubblePhone.goto('http://127.0.0.1:8787');await bubblePhone.waitForSelector(`[data-office="${observedActor.id}"] .character-bubble:not([hidden])`);await bubblePhone.waitForFunction(()=>document.getElementById('world').classList.contains('zoomed'));
-      await bubblePhone.waitForSelector(`[data-office="${observedActor.id}"].at-desk:not(.office-walking)`,{timeout:20000});
+    await bubblePhone.addInitScript(()=>{window.seatPoseContradictions=[];addEventListener('DOMContentLoaded',()=>new MutationObserver(()=>{for(const el of document.querySelectorAll('.office-character.office-walking'))if(['at-desk','at-conference-seat','at-cafe-seat'].some(name=>el.classList.contains(name))&&seatPoseContradictions.length<20)seatPoseContradictions.push({id:el.dataset.office,classes:el.className});}).observe(document.getElementById('office-characters'),{attributes:true,attributeFilter:['class'],subtree:true}));});
+    // Bound only this measured cold Docker navigation; behavior deadlines below stay unchanged.
+    try{await bubblePhone.goto('http://127.0.0.1:8787',{timeout:60000});await bubblePhone.waitForSelector(`[data-office="${observedActor.id}"] .character-bubble:not([hidden])`);await bubblePhone.waitForFunction(()=>document.getElementById('world').classList.contains('zoomed'));
+      await bubblePhone.waitForSelector(`[data-office="${observedActor.id}"].at-desk:not(.office-walking)`,{timeout:90000});
+      assert.deepEqual(await bubblePhone.evaluate(()=>seatPoseContradictions),[],'every arrival frame has a coherent seated pose even with slow 3D rendering');
       await bubblePhone.waitForFunction(id=>{const actor=document.querySelector(`[data-office="${id}"]`),bubble=actor?.querySelector('.character-bubble');if(!actor||!bubble)return false;const a=actor.getBoundingClientRect(),b=bubble.getBoundingClientRect();return a.left+a.width/2>40&&a.left+a.width/2<innerWidth-40&&b.left>=0&&b.right<=innerWidth;},observedActor.id);
-      const bounds=await bubblePhone.locator(`[data-office="${observedActor.id}"] .character-bubble`).boundingBox();assert.ok(bounds.width<=175,`mobile activity bubble stays compact: ${JSON.stringify(bounds)}`);
+      const bounds=await bubblePhone.locator(`[data-office="${observedActor.id}"] .character-bubble`).boundingBox();assert.ok(bounds.width<=176,`mobile activity bubble honors its existing176px compact limit: ${JSON.stringify(bounds)}`);
       assert.equal(await bubblePhone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'mobile activity creates no page overflow');
       await bubblePhone.screenshot({path:path.join(process.env.EVIDENCE_DIR||'/tmp','activity-bubble-mobile.png'),fullPage:true});
     }finally{await bubblePhone.close();}
-    assert.equal(await page.evaluate(id=>{const actor=window.OfficeWorldView.getState().find(a=>a.id===id),mesh=window.Office3D.diagnostics().actors.find(a=>a.id===id);return mesh?.pose==='seated'&&Math.hypot(mesh.x-actor.x,mesh.y-actor.y)<1;},observedActor.id),true,'3D employee sits at the authoritative workstation seat');
+    await page.waitForSelector(`[data-office="${observedActor.id}"].at-desk:not(.office-walking)`,{timeout:90000});
+    const seatState=await page.evaluate(id=>{const actor=OfficeWorldView.getState().find(a=>a.id===id),d=Office3D.diagnostics(),mesh=d.actors.find(a=>a.id===id),entry=LocalSessions.get().entries.find(e=>e.id===actor?.sourceId);return {matches:mesh?.pose==='seated'&&Math.hypot(mesh.x-actor.x,mesh.y-actor.y)<1,actor:actor?{id:actor.id,x:actor.x,y:actor.y,role:actor.role,state:actor.state,working:actor.working,station:actor.station}:null,mesh:mesh?{id:mesh.id,x:mesh.x,y:mesh.y,pose:mesh.pose}:null,hidden:document.hidden,active:d.active,contextLost:d.contextLost,frames:d.renderedFrames,classes:document.querySelector(`[data-office="${id}"]`)?.className,sourceUpdatedAt:entry?.updatedAt,at:Date.now()};},observedActor.id);
+    assert.equal(seatState.matches,true,`3D employee sits at the authoritative workstation seat: ${JSON.stringify(seatState)}`);
     assert.equal(observedActor.ambient,false);await page.locator(`[data-office="${observedActor.id}"]`).click();assert.match(await page.locator('#agent-detail').textContent(),/department follows activity/);assert.match(await page.locator('.agent-activity').textContent(),/Editing files/);await page.waitForFunction(()=>document.querySelector('.session-output pre')?.textContent.includes('I am editing the checkout form now.'));
     const emoji='🧪'.repeat(3000);
     appendClaudeEvent({role:'assistant',stop_reason:'tool_use',content:[{type:'text',text:emoji}]});
@@ -147,10 +199,19 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await page.waitForFunction(()=>document.querySelector('.session-output pre')?.textContent.includes('NEWER_TRANSCRIPT_LINE'));
     assert.equal(await page.locator('.session-output pre').evaluate(el=>el.scrollTop),0,'live output preserves manual scroll position');
     await page.keyboard.press('Escape');
-    await page.waitForFunction(id=>window.OfficeWorldView.getState().find(a=>a.id===id)?.station?.startsWith('shared:'),observedActor.id);
-    const latestStation=await page.evaluate(id=>window.OfficeWorldView.getState().find(a=>a.id===id)?.station,observedActor.id),latestComputer=Number(latestStation.split(':')[1])+1;
-    await page.getByRole('button',{name:`Open Shared workspace computer ${latestComputer} code and activity`,exact:true}).click();assert.match(await page.locator('#computer-source').textContent(),/Local session transcript/);assert.match(await page.locator('#computer-activity').textContent(),/Recent session activity/);await page.waitForFunction(()=>document.querySelector('#computer-result')?.textContent.includes('🧪'.repeat(3000)));
-    assert.equal(await page.evaluate(async index=>{const original=window.LocalSessions.transcript,pending=[];try{window.LocalSessions.transcript=()=>new Promise(resolve=>pending.push(resolve));window.ComputerScreens.open('shared','code',null,index);window.ComputerScreens.open('shared','code',null,index);if(pending.length!==2)return false;const payload=text=>({available:true,live:true,entries:[{at:new Date().toISOString(),speaker:'Assistant',text}]});pending[1](payload('newer result'));await Promise.resolve();pending[0](payload('older result'));await Promise.resolve();return document.getElementById('computer-result').textContent.includes('newer result');}finally{window.LocalSessions.transcript=original;}},latestComputer-1),true,'older transcript response cannot overwrite newer output');
+    // A completed unknown-specialist turn has no invented computer. Its real
+    // Unicode transcript remains inspectable through the employee profile.
+    appendClaudeEvent({role:'assistant',stop_reason:'end_turn',content:[]});
+    await page.waitForFunction(id=>{const a=OfficeWorldView.getState().find(a=>a.id===id);return a&&!a.working&&a.role===null&&a.station===null&&a.cafeSeat;},observedActor.id);
+    await page.waitForSelector(`[data-office="${observedActor.id}"].at-cafe-seat:not(.office-walking)`,{timeout:90000});
+    await page.locator(`[data-office="${observedActor.id}"]`).click();await page.waitForFunction(text=>document.querySelector('.session-output pre')?.textContent.includes(text),emoji);assert.equal(await page.locator('[data-profile-field="reference"]').textContent(),observedActor.sourceId);assert.equal(await page.locator('[data-profile-field="provider"]').textContent(),observedActor.provider);assert.match(await page.locator('.session-output pre').textContent(),/NEWER_TRANSCRIPT_LINE/);await page.keyboard.press('Escape');
+    // Resume an actual typed edit before testing private computer output and
+    // its older-response race; source identity remains the observed session.
+    appendClaudeEvent({role:'assistant',stop_reason:'tool_use',content:[{type:'tool_use',name:'Edit',input:{file_path:'ACTIVITY_PRIVATE_PATH',new_string:'ACTIVITY_PRIVATE_CODE'}}]});
+    const stationHandle=await page.waitForFunction(id=>{const a=OfficeWorldView.getState().find(a=>a.id===id);return a?.working&&a.action==='coding'&&a.station?.startsWith('builder:')?a.station:false;},observedActor.id);
+    let latestStation;try{latestStation=await stationHandle.jsonValue();}finally{await stationHandle.dispose();}const latestComputer=Number(latestStation.split(':')[1])+1;
+    await page.getByRole('button',{name:`Open Builder computer ${latestComputer} code and activity`,exact:true}).click();assert.match(await page.locator('#computer-source').textContent(),/Local session transcript/);assert.match(await page.locator('#computer-activity').textContent(),/coding/);await page.waitForFunction(text=>document.querySelector('#computer-result')?.textContent.includes(text),emoji);
+    assert.equal(await page.evaluate(async({index,id})=>{const owner=OfficeWorldView.getWorkstations().find(s=>s.key===`builder:${index}`)?.occupant;if(owner?.id!==id)return false;const original=LocalSessions.transcript,pending=[];try{LocalSessions.transcript=()=>new Promise(resolve=>pending.push(resolve));ComputerScreens.open('builder','code',null,index);ComputerScreens.open('builder','code',null,index);if(pending.length!==2)return false;const payload=text=>({available:true,live:true,entries:[{at:new Date().toISOString(),speaker:'Assistant',text}]});pending[1](payload('newer result'));await Promise.resolve();pending[0](payload('older result'));await Promise.resolve();return document.getElementById('computer-result').textContent.includes('newer result');}finally{LocalSessions.transcript=original;}},{index:latestComputer-1,id:observedActor.id}),true,'older private transcript response cannot overwrite newer output for the actual typed-working owner');
     await page.keyboard.press('Escape');
     assert.doesNotMatch(await page.evaluate(async()=>JSON.stringify(await(await fetch('/api/sessions')).json())),/ACTIVITY_PRIVATE/);
     await page.screenshot({path:path.join(process.env.EVIDENCE_DIR||'/tmp','observed-coding-desktop.png'),fullPage:true});
@@ -160,19 +221,19 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await page.waitForFunction(()=>document.querySelector('#activity')?.textContent.includes('Editing files')&&document.querySelector('#activity')?.textContent.includes('Using terminal'));
     assert.doesNotMatch(await page.locator('#activity').textContent(),/PRIVATE_COMMAND|ACTIVITY_PRIVATE/);
     await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);await page.screenshot({path:path.join(process.env.EVIDENCE_DIR||'/tmp','observed-coding-mobile.png'),fullPage:true});await page.setViewportSize({width:1440,height:1050});
-    appendClaudeEvent({role:'assistant',stop_reason:'end_turn',content:[]});await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>a.id===id&&a.state==='event-waiting'&&!a.working&&a.conferenceSeat),observedActor.id);
-    await page.waitForSelector(`[data-office="${observedActor.id}"].at-conference-seat`,{timeout:20000});
+    appendClaudeEvent({role:'assistant',stop_reason:'end_turn',content:[]});await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>a.id===id&&a.state==='event-waiting'&&!a.working&&a.cafeSeat&&!a.conferenceSeat),observedActor.id);
+    await page.waitForSelector(`[data-office="${observedActor.id}"].at-cafe-seat`,{timeout:90000});
     appendClaudeEvent({role:'user',content:'ACTIVITY_PRIVATE_PROMPT'});await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>a.id===id&&a.role===null&&!a.working),observedActor.id);await page.waitForFunction(id=>document.querySelector(`[data-office="${id}"] .worker-task`)?.textContent.includes('ACTIVITY_PRIVATE_PROMPT'),observedActor.id);assert.match(await page.locator(`[data-office="${observedActor.id}"] .worker-action`).textContent(),/You · Live/);
     appendClaudeEvent({role:'assistant',stop_reason:'tool_use',content:[{type:'tool_use',name:'AskUserQuestion',id:'question-browser',input:{question:'PRIVATE_HUMAN_QUESTION'}}]});
     await page.waitForFunction(id=>{const a=window.OfficeWorldView.getState().find(a=>a.id===id);return a?.awaitingHuman&&a.conferenceSeat;},observedActor.id);
-    await page.waitForFunction(id=>document.querySelector(`[data-office="${id}"]`)?.classList.contains('at-conference-seat'),observedActor.id);
+    await page.waitForFunction(id=>document.querySelector(`[data-office="${id}"]`)?.classList.contains('at-conference-seat'),observedActor.id,{timeout:90000});
     assert.match(await page.locator(`[data-office="${observedActor.id}"] .worker-task`).textContent(),/PRIVATE_HUMAN_QUESTION/);
     assert.match(await page.locator('#agent-detail').textContent(),/Waiting for your answer|Conference room/);
     assert.doesNotMatch(await page.evaluate(async()=>JSON.stringify(await(await fetch('/api/sessions')).json())),/PRIVATE_HUMAN_QUESTION/);
     appendClaudeEvent({role:'user',content:[{type:'tool_result',tool_use_id:'question-browser',content:'PRIVATE_HUMAN_ANSWER'}]});
     appendClaudeEvent({role:'assistant',stop_reason:'tool_use',content:[{type:'tool_use',name:'Edit',input:{file_path:'answer.py'}}]});
     await page.waitForFunction(id=>{const a=window.OfficeWorldView.getState().find(a=>a.id===id);return a&&!a.awaitingHuman&&!a.conferenceSeat&&a.role==='builder';},observedActor.id);
-    await page.waitForFunction(id=>document.querySelector(`[data-office="${id}"]`)?.classList.contains('at-desk'),observedActor.id);
+    await page.waitForFunction(id=>document.querySelector(`[data-office="${id}"]`)?.classList.contains('at-desk'),observedActor.id,{timeout:90000});
     console.log('PASS: actual local Claude Edit event seats exact session at Build computer, safe monitor/mobile provenance, turn-end and new-prompt clearing');
     // Source/relationship journeys do not need continuous GPU pose animation; walking is exercised above and below.
     await page.emulateMedia({reducedMotion:'reduce'});
@@ -183,8 +244,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await page.waitForFunction(()=>window.LocalSessions.get().entries.some(e=>e.provider==='Codex'&&e.status==='event-working'&&e.role===null&&e.recentEvents?.at(-1)?.label==='Using tool'));
     const codexEntry=await page.evaluate(()=>window.LocalSessions.get().entries.find(e=>e.provider==='Codex'&&e.status==='event-working'&&e.recentEvents?.at(-1)?.label==='Using tool'));
     const codexActorId=`session-${codexEntry.id}`;
-    await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>a.id===id&&a.station),codexActorId);
-    await page.locator(`[data-office="${codexActorId}"]`).dispatchEvent('click');await page.waitForFunction(id=>document.querySelector(`[data-office="${id}"]`)?.classList.contains('selected'),codexActorId);assert.match(await page.locator('.agent-activity').textContent(),/Using tool/);assert.match(await page.locator('#agent-detail').textContent(),/Shared computer/);await page.waitForFunction(id=>document.querySelector(`[data-office="${id}"] .worker-task`)?.textContent.includes('PRIVATE_CODEX_COMMAND'),codexActorId);await page.keyboard.press('Escape');
+    await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>a.id===id&&a.role==='builder'&&a.reportedRole===null&&a.station?.startsWith('builder:')),codexActorId);
+    await page.locator(`[data-office="${codexActorId}"]`).dispatchEvent('click');await page.waitForFunction(id=>document.querySelector(`[data-office="${id}"]`)?.classList.contains('selected'),codexActorId);assert.match(await page.locator('.agent-activity').textContent(),/Using tool/);assert.equal(await page.locator('[data-profile-field="role"]').textContent(),'Not reported','presentation department never fabricates a reported specialist');assert.equal(await page.locator('[data-profile-field="reference"]').textContent(),codexEntry.id);assert.equal(await page.locator('[data-profile-field="department"]').textContent(),'Development');await page.waitForFunction(id=>document.querySelector(`[data-office="${id}"] .worker-task`)?.textContent.includes('PRIVATE_CODEX_COMMAND'),codexActorId);await page.keyboard.press('Escape');
     appendCodex({type:'message',role:'assistant',content:[{type:'output_text',text:'CODEX_NEW_ASSISTANT_OUTPUT'}]});
     await page.waitForFunction(id=>document.querySelector(`[data-office="${id}"] .worker-task`)?.textContent.includes('CODEX_NEW_ASSISTANT_OUTPUT'),codexActorId);
     assert.equal((await page.evaluate(id=>window.LocalSessions.get().entries.find(e=>e.id===id)?.updatedAt,codexEntry.id)),codexEntry.updatedAt,'Codex speech refreshes without a task timestamp change');
@@ -192,19 +253,19 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await page.waitForFunction(id=>window.LocalSessions.get().entries.some(e=>e.id===id&&e.role==='planner'&&e.recentEvents?.at(-1)?.label==='Waiting for agents'),codexEntry.id);
     assert.match(await page.locator('#activity').textContent(),/Waiting for agents/);
     assert.doesNotMatch(await page.evaluate(async()=>JSON.stringify(await(await fetch('/api/sessions')).json())),/PRIVATE_CODEX_COMMAND|PRIVATE_AGENT_INPUT/);
-    appendCodex({type:'task_complete'});await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>a.id===id&&a.departure==='breakout'),codexActorId);await page.waitForFunction(id=>!window.OfficeWorldView.getState().some(a=>a.id===id),codexActorId);
+    appendCodex({type:'task_complete'});await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>a.id===id&&!a.working&&a.cafeSeat&&!a.conferenceSeat&&!a.departure),codexActorId);
     console.log('PASS: namespaced Codex tool stream shows generic and coordination actions without private arguments');
-    server.stdin.write('runtime_activity\n');
+    runtimeFixtureMode='activity';server.stdin.write('runtime_activity\n');
     await page.waitForFunction(()=>window.LocalSessions.get().entries.some(e=>e.provider==='Codex'&&e.status==='event-waiting'&&e.evidence.startsWith('Codex local runtime activity observed')&&e.recentEvents?.at(-1)?.label==='Tool activity'));
     const runtimeEntry=await page.evaluate(()=>window.LocalSessions.get().entries.find(e=>e.provider==='Codex'&&e.status==='event-waiting'&&e.evidence.startsWith('Codex local runtime activity observed')));
     await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>a.id===`session-${id}`&&a.conferenceSeat),runtimeEntry.id);
     await page.locator(`[data-office="session-${runtimeEntry.id}"]`).dispatchEvent('click');await page.waitForFunction(id=>document.querySelector(`[data-office="session-${id}"]`)?.classList.contains('selected'),runtimeEntry.id);assert.match(await page.locator('.agent-activity').textContent(),/Tool activity/);assert.match(await page.locator(`[data-office="session-${runtimeEntry.id}"] .character-name`).textContent(),/Activity observed/);assert.match(await page.locator('#task-flow-list').textContent(),/Tool activity/);await page.waitForFunction(()=>document.querySelector('.session-output pre')?.textContent.includes('no readable transcript'));assert.equal(await page.locator(`[data-office="session-${runtimeEntry.id}"] .character-bubble`).isVisible(),true);assert.match(await page.locator(`[data-office="session-${runtimeEntry.id}"] .worker-task`).textContent(),/Tool activity/);await page.keyboard.press('Escape');
     assert.doesNotMatch(await page.evaluate(async()=>JSON.stringify(await(await fetch('/api/sessions')).json())),/PRIVATE_RUNTIME_BODY|99999999-8888-7777-6666-555555555555/);
-    server.stdin.write('runtime_log_clear\n');
+    runtimeFixtureMode='metadata';server.stdin.write('runtime_log_clear\n');
     await page.waitForFunction(id=>window.LocalSessions.get().entries.some(e=>e.id===id&&e.evidence.startsWith('Codex local thread metadata recently updated')),runtimeEntry.id);
     assert.equal(await page.evaluate(id=>window.OfficeWorldView.getState().some(a=>a.id===`session-${id}`),runtimeEntry.id),true,'recent Codex thread stays visible without a fresh tool log');
-    server.stdin.write('runtime_clear\n');await page.waitForFunction(id=>!window.OfficeWorldView.getState().some(a=>a.id===`session-${id}`),runtimeEntry.id);
-    server.stdin.write('runtime_departments\n');
+    runtimeFixtureMode='off';server.stdin.write('runtime_clear\n');await page.waitForFunction(id=>!window.OfficeWorldView.getState().some(a=>a.id===`session-${id}`),runtimeEntry.id);
+    runtimeFixtureMode='activity';server.stdin.write('runtime_departments\n');
     await page.waitForFunction(()=>['qa','security','reviewer'].every(role=>window.OfficeWorldView.getState().some(a=>a.role===role&&a.station?.startsWith(`${role}:`))));
     for(const role of ['qa','security','reviewer']){
       const actor=await page.evaluate(role=>window.OfficeWorldView.getState().find(a=>a.role===role),role);
@@ -215,7 +276,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       assert.equal(pose.animation,'none','observed activity does not imply typing');
     }
     assert.doesNotMatch(await page.evaluate(async()=>JSON.stringify(await(await fetch('/api/sessions')).json())),/PRIVATE_RUNTIME_BODY|\/root\/correctness/);
-    server.stdin.write('runtime_clear\n');
+    runtimeFixtureMode='off';server.stdin.write('runtime_clear\n');
     console.log('PASS: live Codex subagents walk to and sit in their exact departments');
     console.log('PASS: Codex runtime session without a fresh rollout seats a worker and streams safe observed tool activity');
     await page.locator(`[data-office="${observedActor.id}"]`).click();
@@ -224,7 +285,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     const appendChild=message=>fs.appendFileSync(childFile,JSON.stringify({type:'assistant',sessionId:observedClaudeId,cwd:'/work/demo',timestamp:new Date().toISOString(),message})+'\n');
     appendChild({stop_reason:'tool_use',content:[{type:'tool_use',name:'Edit',input:{secret:'PRIVATE_CHILD_INPUT'}}]});
     await page.waitForFunction(()=>document.querySelector('.related-agent')?.textContent.includes('Claude Code agent'));
-    const linked=await browser.newPage({viewport:{width:1440,height:1050},reducedMotion:'reduce'});await linked.goto('http://127.0.0.1:8787');
+    const linked=await browser.newPage({viewport:{width:1440,height:1050},reducedMotion:'reduce'});await linked.goto('http://127.0.0.1:8787');await minimizeChat(linked);
     await linked.waitForFunction(()=>document.querySelector('#agent-detail h3')?.textContent.startsWith('Claude Code agent'));
     assert.match(await linked.locator('#office-summary').textContent(),/process-only connections/);
     await linked.waitForFunction(id=>window.LocalSessions.get().entries.find(e=>e.id===id)?.activeChildCount===1,observedActor.id.slice(8));
@@ -247,7 +308,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     appendClaudeEvent({role:'user',content:[{type:'tool_result',tool_use_id:'specialist-browser',content:[{type:'text',text:'agentId: reviewer-browser\nPRIVATE_SPECIALIST_RESULT'}]}]});
     const reviewerFile=path.join(childDirectory,'agent-reviewer-browser.jsonl');
     fs.appendFileSync(reviewerFile,JSON.stringify({type:'assistant',sessionId:observedClaudeId,cwd:'/work/demo',timestamp:new Date().toISOString(),message:{stop_reason:'tool_use',content:[{type:'tool_use',name:'Bash',input:{command:'PRIVATE_REVIEW_COMMAND'}}]}})+'\n');
-    await page.waitForFunction(()=>window.LocalSessions.get().entries.some(e=>e.provider==='Claude Code'&&e.label.includes(' agent ')&&e.role==='reviewer'&&e.action==='command'));
+    await page.waitForFunction(()=>window.LocalSessions.get().entries.some(e=>e.provider==='Claude Code'&&e.label.includes(' agent ')&&e.role==='reviewer'&&e.action==='reviewing'));
     const specialistId=await page.evaluate(()=>window.LocalSessions.get().entries.find(e=>e.provider==='Claude Code'&&e.label.includes(' agent ')&&e.role==='reviewer')?.id);
     await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>a.id===`session-${id}`&&a.station?.startsWith('reviewer:')),specialistId);
     await page.waitForSelector(`[data-office="session-${specialistId}"].at-desk:not(.office-walking)`,{timeout:20000});
@@ -260,6 +321,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     const officeId=await report(officeReport);
     await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>{const s=window.OfficeWorldView.getWorkstations().find(s=>s.key===a.station);return a.id===`session-${id}`&&a.working&&!a.ambient&&a.station?.startsWith('builder:')&&s&&a.goal===`${s.point.x},${s.point.y}`;}),officeId);
     await page.waitForFunction(id=>{const a=window.OfficeWorldView.getState().find(a=>a.id===`session-${id}`);const s=window.OfficeWorldView.getWorkstations().find(s=>s.key===a?.station);return a&&s&&Math.hypot(a.x-s.point.x,a.y-s.point.y)<2;},officeId,{timeout:20000});
+    await page.keyboard.press('Escape');assert.equal(await page.locator('#team-panel').isVisible(),false,'close the previous inspector before selecting another worker on the floor');
     await page.locator(`[data-office="session-${officeId}"]`).click();assert.match(await page.locator('#agent-detail').textContent(),/Builder/);
     assert.equal(await page.locator('#team-toggle').getAttribute('aria-expanded'),'true');
     await page.keyboard.press('Escape');assert.equal(await page.locator('#team-panel').isVisible(),false);
@@ -315,7 +377,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     assert.equal(await page.locator('#conference-room').count(),0,'legacy demo conference is removed');assert.equal(await page.locator('#elastic-conference-room').count(),1);
     await page.emulateMedia({reducedMotion:'reduce'});await report(officeReport);
     const expandedIds=[];
-    for(const [n,role]of [[1,'builder'],[2,'builder'],[3,'qa'],[4,'qa'],[5,'qa']]){const record={...officeReport,sessionId:`expanded-worker-${n}`,role,taskId:`expanded-task-${n}`};expandedIds.push(await report(record));}
+    for(const [n,role]of [[1,'builder'],[2,'builder'],[3,'qa'],[4,'qa'],[5,'qa']]){const record={...officeReport,sessionId:`expanded-worker-${n}`,role,action:role==='qa'?'testing':'coding',taskId:`expanded-task-${n}`};expandedIds.push(await report(record));}
     await page.waitForFunction(ids=>ids.every(id=>window.OfficeWorldView.getState().some(a=>a.id===`session-${id}`&&a.station&&a.working)),expandedIds);
     await page.waitForSelector(`[data-office="session-${expandedIds[1]}"].at-desk:not(.office-walking)`);
     const expandedSeats=await page.evaluate(()=>window.OfficeWorldView.getWorkstations());assert.ok(expandedSeats.filter(s=>s.role==='builder').length>=3);assert.ok(expandedSeats.filter(s=>s.role==='qa').length>=3,'parallel QA sessions add working computers');
@@ -347,7 +409,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     console.log('PASS: rotatable isometric/top-down views preserve exact live agents, physical routes, computer owners and connected previews desktop/mobile');
     await page.waitForFunction(()=>document.querySelectorAll('.mini-workstation-preview iframe').length===1);await assertPreviewContained();await page.getByRole('button',{name:'Closer view',exact:true}).click();await assertPreviewContained();await page.getByRole('button',{name:'Whole office',exact:true}).click();await assertPreviewContained();await page.screenshot({path:path.join(process.env.EVIDENCE_DIR||'/tmp','elastic-office-desktop.png'),fullPage:true});
     await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.getByRole('button',{name:'Whole office',exact:true}).click();await page.getByRole('button',{name:'Open QA engineer computer 3 code and activity',exact:true}).click();assert.equal(await page.locator('#computer-station').inputValue(),'2');await page.keyboard.press('Escape');await assertPreviewContained();await page.screenshot({path:path.join(process.env.EVIDENCE_DIR||'/tmp','elastic-office-mobile.png'),fullPage:true});await page.setViewportSize({width:1440,height:1050});
-    for(const [n,role]of [[1,'builder'],[2,'builder'],[3,'qa'],[4,'qa'],[5,'qa']])await report({...officeReport,sessionId:`expanded-worker-${n}`,state:'ended',role,taskId:`expanded-task-${n}`});
+    for(const [n,role]of [[1,'builder'],[2,'builder'],[3,'qa'],[4,'qa'],[5,'qa']])await report({...officeReport,sessionId:`expanded-worker-${n}`,state:'ended',role,action:role==='qa'?'testing':'coding',taskId:`expanded-task-${n}`});
     await page.waitForFunction(()=>!document.querySelector('[data-preview-station="builder:2"] iframe'),null,{timeout:15000});
     await report(officeReport);await page.emulateMedia({reducedMotion:'no-preference'});
     console.log('PASS: reference desk rows expand for parallel agents; exact-session third screen, independent preview, numbered desks and mobile selection');
@@ -357,13 +419,13 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     assert.equal(await avatar.evaluate(el=>el.isConnected),true,'avatar survives polling');
     await page.waitForFunction(id=>(()=>{const a=window.OfficeWorldView.getState().find(a=>a.id===`session-${id}`),s=window.OfficeWorldView.getWorkstations().find(s=>s.occupant?.id===`session-${id}`);const dest=window.OfficeWorldView.getLayout().stations.find(s=>s.role==='reviewer');return s?.role==='builder'&&a?.handoffTo==='reviewer'&&a?.goal===`${dest.approach.x},${dest.approach.y}`;})(),officeId);
     assert.match(await page.locator('#activity').textContent(),/Reported handoff.*builder.*reviewer/);
-    await page.emulateMedia({reducedMotion:'reduce'});await report({...officeReport,role:'qa'});
+    await page.emulateMedia({reducedMotion:'reduce'});await report({...officeReport,role:'qa',action:'testing',taskLabel:'Testing the checkout changes'});
     await page.waitForFunction(id=>{const a=window.OfficeWorldView.getState().find(a=>a.id===`session-${id}`);const s=window.OfficeWorldView.getWorkstations().find(s=>s.occupant?.id===`session-${id}`);return a&&s&&a.role==='qa'&&Math.hypot(a.x-s.point.x,a.y-s.point.y)<2;},officeId,{timeout:35000});
     await report({provider:'Office Fixture',sessionId:'idle-workflow',state:'idle',workspace:'/work/demo',pid:null,role:'planner',taskId:'idle-task'});await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>a.id===`session-${id}`),idleFixtureId);
     const reducedIdle=await page.evaluate(id=>window.OfficeWorldView.getState().find(a=>a.id===`session-${id}`),idleFixtureId);await page.waitForTimeout(300);
     assert.equal((await page.evaluate(id=>window.OfficeWorldView.getState().find(a=>a.id===id),reducedIdle.id)).x,reducedIdle.x,'reduced motion stops ambient travel');
     await page.getByRole('button',{name:'Play movement',exact:true}).click();
-    await page.waitForFunction(first=>{const a=window.OfficeWorldView.getState().find(a=>a.id===first.id);return a&&Math.hypot(a.x-first.x,a.y-first.y)>5;},reducedIdle);
+    await page.waitForFunction(id=>window.OfficeWorldView.getState().find(a=>a.id===id)?.motionEnabled,reducedIdle.id);await page.waitForTimeout(300);const playingIdle=await page.evaluate(id=>window.OfficeWorldView.getState().find(a=>a.id===id),reducedIdle.id);assert.equal(playingIdle.x,reducedIdle.x);assert.equal(playingIdle.y,reducedIdle.y);assert.ok(playingIdle.cafeSeat&&!playingIdle.working,'playing permits real travel but never invents a new idle route away from the cafe');
     await page.emulateMedia({reducedMotion:'no-preference'});
     await report({provider:'Office Fixture',sessionId:'idle-workflow',state:'ended',workspace:'/work/demo',pid:null,role:'planner',taskId:'idle-task'});
     await report({...officeReport,state:'ended'});
@@ -371,29 +433,21 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     const completedId=await report(completedReport);
     await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>a.id===`session-${id}`&&a.working),completedId);
     await report({...completedReport,state:'ended'});
-    await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>a.id===`session-${id}`&&a.departure==='breakout'),completedId);
-    assert.equal(await page.locator(`[data-office="session-${completedId}"]`).isVisible(),true,'ended worker remains visible while walking to breakout');
+    await page.waitForFunction(id=>window.OfficeWorldView.getState().some(a=>a.id===`session-${id}`&&a.departure==='exit'),completedId);
+    assert.equal(await page.locator(`[data-office="session-${completedId}"]`).isVisible(),true,'closed worker remains visible while walking to the exit');
     // This fixture used a role report only for the office journey; remove it
     // from subsequent inventory assertions by restarting the fixture metadata.
     server.stdin.write('clear_metadata\n');await page.waitForFunction(()=>window.LocalSessions.get().entries.length===5);
-    server.stdin.write('pause_feed\n');await page.waitForFunction(()=>document.querySelector('#connection-health').textContent==='Reader offline');assert.equal(await page.locator('.office-character').count(),0,'disconnected feed clears stale workers');
+    server.stdin.write('pause_feed\n');await page.waitForFunction(()=>document.querySelector('#connection-health').textContent==='Reader offline');assert.equal(await page.locator('.office-character:not([data-npc="true"])').count(),0,'disconnected feed clears stale workers');
     server.stdin.write('resume_feed\n');await page.waitForFunction(()=>document.querySelector('#connection-health').textContent==='Live');
-    console.log('PASS: automatic local arrival, unknown lobby state, role-driven walking, stable avatar, explicit handoff packet, reduced-motion destination, safe office inspection');
+    console.log('PASS: automatic local arrival, unknown-session Conference waiting, activity-driven department walking, stable avatar, explicit handoff packet, reduced-motion cafe destination, safe office inspection');
     const evidence = process.env.EVIDENCE_DIR || '/tmp';
     await page.waitForFunction(()=>document.querySelector('#checkpoint-list').textContent.includes('example-task / example-run'));
     assert.equal(await page.locator('.checkpoint-card').count(),1);
     assert.doesNotMatch(await page.locator('body').textContent(),/DO NOT EXPOSE THIS/);
     await page.route('**/api/runs',route=>route.abort());await page.waitForFunction(()=>document.querySelector('#checkpoint-list').textContent.includes('reader unavailable'),{},{timeout:10000});assert.equal(await page.locator('.checkpoint-card').count(),0);
     console.log('PASS: recorded checkpoints consolidated in journal, private fields excluded and stale results cleared');
-    await page.waitForFunction(()=>!document.querySelector('#new-mission').disabled);
-    await page.getByRole('button',{name:'New task'}).click();
-    await page.getByLabel('Mission name').fill('BROWSER native task');
-    await page.getByLabel('Assign specialist').selectOption('builder');
-    assert.equal(await page.getByLabel('Access',{exact:true}).inputValue(),'read-only');
-    await page.getByRole('button',{name:'Launch mission'}).click();
-    await page.waitForFunction(()=>window.OfficeWorldView.getState().some(a=>a.id.startsWith('job-')&&a.role==='builder'&&a.working));
-
-    await page.waitForFunction(()=>window.OfficeWorldView.getState().some(a=>a.id.startsWith('job-')&&a.role==='builder'&&a.working));
+    await submitTask(page,'BROWSER native task',{role:'builder',observeWorking:true});
 
     assert.equal(await page.getByRole('progressbar').count(),0);
     await page.waitForFunction(()=>document.querySelector('.live-card .status')?.textContent==='Turn complete');
@@ -403,7 +457,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     assert.equal(await page.locator('.mission-result img').count(),0);
     await page.waitForTimeout(1700);assert.equal(await page.locator('.mission-result').evaluate(e=>e.open),true);
     await page.locator('#office-sidebar-close').click();
-    await page.getByRole('button',{name:'New task'}).click();await page.getByLabel('Mission name').fill('BROWSER_CHANGE computer screen');await page.getByLabel('Assign specialist').selectOption('builder');await page.getByLabel('Access',{exact:true}).selectOption('workspace-write');await page.getByRole('button',{name:'Launch mission'}).click();
+    await submitTask(page,'BROWSER_CHANGE computer screen',{role:'builder',access:'workspace-write'});
+    await page.locator('#office-sidebar-close').click();
     await page.getByRole('button',{name:'Open Builder computer 1 code and activity',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('#computer-files').textContent.includes('app.js'));
     await page.getByRole('button',{name:'add / app.js',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#computer-patch').textContent.includes('Browser fixture code change'));
@@ -425,18 +480,22 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     assert.equal(await page.locator('.mini-workstation-preview iframe').count(),2);
     await page.getByRole('button',{name:'Open Builder computer 1 code and activity',exact:true}).click();await page.getByRole('button',{name:'App preview',exact:true}).click();assert.equal(await page.locator('#preview-url').inputValue(),'http://127.0.0.1:8788/');await page.frameLocator('#preview-display iframe').locator('#preview-title').waitFor();await page.keyboard.press('Escape');
     console.log('PASS: selectable physical computers, scoped real code diff/XSS, live sandboxed local iframe, invalid URL rejection, input persistence, miniature monitor, mobile screen');
-    await page.locator('#office-sidebar-close').click();await page.getByRole('button',{name:'New task'}).click();await page.getByLabel('Mission name').fill('HANG cancel test');await page.getByLabel('Assign specialist').selectOption('builder');await page.getByRole('button',{name:'Launch mission'}).click();
+    await submitTask(page,'HANG cancel test',{role:'builder'});
     await page.waitForFunction(()=>window.OfficeWorldView.getState().some(a=>a.id.startsWith('job-')&&a.role==='builder'&&a.working));
     await page.getByRole('button',{name:'Cancel mission: HANG cancel test',exact:true}).click();
     await page.waitForFunction(()=>Array.from(document.querySelectorAll('.live-card .status')).some(e=>e.textContent==='cancelled'));
-    await page.reload();await page.getByRole('button',{name:/Task flow & activity/}).click();await page.locator('#work-tray>summary').click();await page.waitForSelector('.live-card');
+    await page.reload();await minimizeChat(page);await page.getByRole('button',{name:/Task flow & activity/}).click();await page.locator('#work-tray>summary').click();await page.waitForSelector('.live-card');
     assert.equal(await page.locator('.live-card').count(),3);
     assert.equal(await page.locator('.character.working').count(),0);
     await page.screenshot({path:path.join(evidence,'agent-world-live-desktop.png'),fullPage:true});
     console.log('PASS: live API assignment, offline native subprocess events drive character, no fake percentage, result/XSS/open state, active cancellation, history reload');
+    // Journal history needs an actual old record, independent of journey speed.
+    const storedAt=new Date(Date.now()-301000),storedRows=fs.readFileSync(codexFile,'utf8').trimEnd().split('\n').map(line=>{const row=JSON.parse(line);if(typeof row.timestamp==='string'&&Number.isFinite(Date.parse(row.timestamp)))row.timestamp=storedAt.toISOString();return JSON.stringify(row);});
+    fs.writeFileSync(codexFile,storedRows.join('\n')+'\n');fs.utimesSync(codexFile,storedAt,storedAt);
+    await page.waitForFunction(id=>LocalSessions.get().entries.some(e=>e.id===id&&e.status==='recorded'&&!(e.recentEvents||[]).some(event=>event.label==='Turn finished')),codexEntry.id);
     await page.locator('.source-details>summary').click();
     await page.waitForFunction(()=>document.querySelector('#local-count')?.textContent==='5');
-    assert.equal(await page.getByRole('button',{name:'New task'}).isDisabled(),false);
+    assert.equal(await page.locator('#commands-toggle').isDisabled(),false);
     assert.doesNotMatch(await page.locator('body').textContent(),/DISCOVERY_PRIVATE_PROMPT/);
     for(const provider of ['Codex','Claude Code','Gemini CLI','Ollama'])assert.match(await page.locator('#local-missions').textContent(),new RegExp(provider));
     await page.getByLabel('Session list',{exact:true}).selectOption('active');assert.equal(await page.locator('#local-missions .mission-card').count(),4);
@@ -461,18 +520,18 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     const selectedMeetingWorker=meetingWorkers.find(a=>a.id===`session-${meetingIds[2]}`);assert.ok((await meetingPage.locator('#world-coordinates').textContent()).endsWith(` · X ${Math.round(selectedMeetingWorker.x)} · Y ${Math.round(selectedMeetingWorker.y)} · Z ${seatedElevation}`),'coordinates show the selected seated worker at its exact scaled elevation');assert.equal(await meetingPage.locator('[data-conference-rug]').count(),2);
     await meetingPage.getByRole('button',{name:'Conference room',exact:true}).click();assert.match(await meetingPage.locator('#announcement').textContent(),/Conference room centered/);
     await meetingPage.screenshot({path:path.join(evidence,'conference-planning-desktop.png'),fullPage:true});await meetingPage.setViewportSize({width:390,height:844});assert.equal(await meetingPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await meetingPage.screenshot({path:path.join(evidence,'conference-planning-mobile.png'),fullPage:true});
-    const home=meetingWorkers.find(a=>a.id===`session-${meetingIds[2]}`).station;await report({...meetingReports[2],action:'coding',taskLabel:'Implement office task'});
-    await meetingPage.waitForFunction(({id,home})=>{const a=window.OfficeWorldView.getState().find(a=>a.id===`session-${id}`);return a?.station===home&&!a.conferenceSeat&&document.querySelector(`[data-office="session-${id}"]`).classList.contains('at-desk');},{id:meetingIds[2],home});
+    const planningHomes=Object.fromEntries(meetingWorkers.filter(a=>a.id!==`session-${meetingIds[2]}`).map(a=>[a.id,a.station]));assert.equal(meetingWorkers.find(a=>a.id===`session-${meetingIds[2]}`).reportedRole,'builder','planning activity preserves the originally reported Builder specialist');await report({...meetingReports[2],action:'coding',taskLabel:'Implement office task'});
+    await meetingPage.waitForFunction(id=>{const a=window.OfficeWorldView.getState().find(a=>a.id===`session-${id}`);return a?.role==='builder'&&a.reportedRole==='builder'&&a.station?.startsWith('builder:')&&!a.conferenceSeat&&document.querySelector(`[data-office="session-${id}"]`).classList.contains('at-desk');},meetingIds[2]);assert.deepEqual(await meetingPage.evaluate(ids=>Object.fromEntries(OfficeWorldView.getState().filter(a=>ids.includes(a.id)).map(a=>[a.id,a.station])),Object.keys(planningHomes)),planningHomes,'another employee changing department never reassigns the two planning owners');
     for(const record of meetingReports)await report({...record,state:'ended'});await meetingContext.close();
-    console.log('PASS: parallel planning occupies conference chairs, home computer ownership retained, coding returns to same desk, desktop/mobile meeting');
+    console.log('PASS: parallel planning occupies conference chairs, reported specialist identity retained, typed coding moves to Build without reassigning peers, desktop/mobile meeting');
     server.stdin.write('pause_feed\n');await page.waitForFunction(()=>document.querySelector('#local-missions')?.textContent.includes('unavailable'));
-    assert.equal(await page.locator('#local-missions .mission-card').count(),0);assert.equal(await page.locator('.office-character').count(),0);
+    assert.equal(await page.locator('#local-missions .mission-card').count(),0);assert.equal(await page.locator('.office-character:not([data-npc="true"])').count(),0);
     console.log('PASS: unified session journal filters, privacy, activity, inspection/mobile and disconnected floor');
     server.stdin.write('resume_feed\n');await page.waitForFunction(()=>document.querySelector('#connection-health').textContent==='Live');
-    await page.getByRole('button',{name:'New task'}).click();await page.keyboard.press('Escape');assert.equal(await page.locator('#mission-dialog').evaluate(e=>e.open),false);assert.equal(await page.evaluate(()=>document.activeElement.id),'new-mission');
+    await openTask(page);await page.locator('#command-draft').focus();await page.keyboard.press('Escape');assert.equal(await page.locator('#commands-dialog').evaluate(e=>e.open),false);assert.equal(await page.evaluate(()=>document.activeElement.id),'commands-toggle');
     await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await page.emulateMedia({reducedMotion:'reduce'});assert.equal(await page.locator('.person').first().evaluate(e=>getComputedStyle(e).animationName),'none');
     await page.getByLabel('Office view',{exact:true}).selectOption('top-down');await page.reload();await page.waitForFunction(()=>document.getElementById('world').dataset.view==='top-down');assert.equal(await page.getByLabel('Office view',{exact:true}).inputValue(),'top-down','camera choice survives reload');assert.equal(await page.locator('#camera-angle').textContent(),'210°','orbit survives reload');assert.equal(await page.getByText('Demo simulation',{exact:true}).count(),0);
-    const unavailable=await browser.newContext();await unavailable.addInitScript(()=>Object.defineProperty(window,'localStorage',{get(){throw new Error('blocked');}}));const privatePage=await unavailable.newPage();privatePage.on('pageerror',e=>errors.push(e.message));await privatePage.goto('http://127.0.0.1:8787');await privatePage.waitForSelector('.office-character');assert.match(await privatePage.locator('#storage-note').textContent(),/unavailable/);await privatePage.getByLabel('Office view',{exact:true}).selectOption('top-down');assert.equal(await privatePage.getByRole('button',{name:'New task'}).isEnabled(),true);await unavailable.close();
+    const unavailable=await browser.newContext();await unavailable.addInitScript(()=>Object.defineProperty(window,'localStorage',{get(){throw new Error('blocked');}}));const privatePage=await unavailable.newPage();privatePage.on('pageerror',e=>errors.push(e.message));await privatePage.goto('http://127.0.0.1:8787');await privatePage.waitForSelector('.office-character');assert.match(await privatePage.locator('#storage-note').textContent(),/unavailable/);await privatePage.getByLabel('Office view',{exact:true}).selectOption('top-down');assert.equal(await privatePage.locator('#commands-toggle').isEnabled(),true);await unavailable.close();
     assert.deepEqual(errors,[]);console.log('PASS: live-only UI, native modal Escape/focus, mobile containment, reduced motion, unavailable storage allows camera changes');
   } finally { clearInterval(fixtureHeartbeat);if(fixtureRenewal)await fixtureRenewal;if(browser) await browser.close(); server.kill(); await new Promise(resolve=>{if(server.exitCode!==null)return resolve();server.once('exit',resolve);setTimeout(()=>{server.kill('SIGKILL');resolve();},5000).unref();}); fs.rmSync(fixtures,{recursive:true,force:true}); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

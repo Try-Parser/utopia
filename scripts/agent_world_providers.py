@@ -4,6 +4,7 @@ Discovery never executes a CLI, reads account settings, or treats a shell shim a
 an executable. Commands remain private server-side argument arrays.
 """
 import hashlib
+import importlib.util
 import ntpath
 import os
 from pathlib import Path
@@ -12,6 +13,10 @@ import posixpath
 import re
 import time
 
+
+_activity_spec = importlib.util.spec_from_file_location("_agent_world_activity", Path(__file__).with_name("agent_world_activity.py"))
+activity = importlib.util.module_from_spec(_activity_spec)
+_activity_spec.loader.exec_module(activity)
 
 def workspace_identity(value):
     """Project a bounded reported absolute path without accessing its filesystem."""
@@ -55,7 +60,7 @@ PROVIDERS = {
     "copilot": ("GitHub Copilot CLI", ("copilot",)),
     "goose": ("Goose", ("goose",)),
     "ollama": ("Ollama", ("ollama",)),
-    "lmstudio": ("LM Studio", ("lms", "lm-studio", "lmstudio")),
+    "lmstudio": ("LM Studio", ("eng", "lm-studio", "lmstudio")),
     "windsurf": ("Windsurf", ("windsurf",)),
     "amazon-q": ("Amazon Q", ("q", "q-chat")),
     "kiro": ("Kiro", ("kiro-cli", "kiro")),
@@ -270,12 +275,15 @@ class ProviderRegistry:
         return list(self.commands.get(provider, ()))
 
 
-def launch_command(provider, command, access, workspace):
+def launch_command(provider, command, access, workspace, *, image_paths=(), image_input=False, read_roots=()):
     if access not in ACCESS_MODES:
         raise ValueError("Unsupported provider access mode")
+    if read_roots and access != 'read-only':
+        raise ValueError('Additional local read roots cannot expand edit access')
     if provider == "codex":
         return [*command, "-c", 'approval_policy="never"', "exec", "--json", "--ephemeral",
-                "--sandbox", access, "--cd", str(workspace), "-"]
+                "--sandbox", access, "--cd", str(workspace),
+                *[arg for path in image_paths for arg in ('--image', str(path))], "-"]
     if provider == "claude":
         tools = ["Read", "Glob", "Grep"]
         if access == "workspace-write":
@@ -283,16 +291,20 @@ def launch_command(provider, command, access, workspace):
         return [*command, "--restricted", "-p", "--output-format", "stream-json", "--verbose",
                 "--no-session-persistence", "--permission-mode", "dontAsk",
                 "--tools", ",".join(tools), "--allowedTools", ",".join(tools),
-                "--disallowedTools", "mcp__*"]
+                "--disallowedTools", "mcp__*", *(['--input-format', 'stream-json'] if image_input else []),
+                *[arg for root in read_roots for arg in ('--add-dir', str(root))]]
     raise ValueError("Provider has no mission adapter")
 
 
 class EventAdapter:
     """Project only safe event labels, final text and reported file paths."""
-    def __init__(self, provider, access):
+    def __init__(self, provider, access, role=None):
         self.provider = provider
         self.access = access
         self.pending_tools = {}
+        self.declared_role = role if role in activity.ROLES else None
+        self.intent = None
+        self.command_activity = {}
 
     def events(self, data):
         if self.provider == "codex":
@@ -302,6 +314,8 @@ class EventAdapter:
     def _codex(self, data):
         kind = data.get("type")
         if kind == "turn.started":
+            self.intent = None
+            self.command_activity.clear()
             return [{"kind": "started"}]
         if kind == "turn.completed":
             return [{"kind": "completed"}]
@@ -312,25 +326,30 @@ class EventAdapter:
             return []
         item_type = item.get("type")
         if item_type == "agent_message" and kind == "item.completed" and isinstance(item.get("text"), str):
+            self.intent = activity.assistant_intent(item["text"])
             return [{"kind": "answer", "text": item["text"]}]
-        labels = {"command_execution": ("Running a command", "command"),
-                  "file_change": ("Editing workspace files", "coding"),
-                  "mcp_tool_call": ("Calling a connected tool", "tool"),
-                  "web_search": ("Searching the web", "research"),
-                  "plan_update": ("Updating the plan", "planning"),
-                  "collab_tool_call": ("Coordinating native agents", "coordination")}
-        if not isinstance(item_type, str) or item_type not in labels:
+        tools = {"command_execution": "exec_command", "file_change": "apply_patch",
+                 "mcp_tool_call": item.get("name", "connected_tool"), "web_search": "WebSearch",
+                 "plan_update": "update_plan", "collab_tool_call": "collaboration.send_message"}
+        if not isinstance(item_type, str) or item_type not in tools:
             return []
-        text, action = labels[item_type]
+        projected = activity.classify(tools[item_type], {"cmd": item.get("command")} if item_type == "command_execution" else item.get("arguments"),
+                                      intent=self.intent, declared_role=self.declared_role)
+        item_id = item.get("id")
+        if item_type == "command_execution" and isinstance(item_id, str) and len(item_id) <= 200:
+            if item.get("command") is None:
+                projected = self.command_activity.get(item_id, projected)
+            elif len(self.command_activity) < 32:
+                self.command_activity[item_id] = projected
+            if kind == "item.completed":
+                self.command_activity.pop(item_id, None)
+        text, action = projected["label"] or "Using tool", projected["action"] or "tool"
         events = []
         if kind == "item.completed":
             if item_type == "file_change" and isinstance(item.get("changes"), list):
                 events += [{"kind": "change", "path": change.get("path"), "changeKind": change.get("kind")}
                            for change in item["changes"][:20] if isinstance(change, dict)]
-            text = ("Command failed" if item_type == "command_execution" and item.get("exit_code") not in (None, 0)
-                    else text.replace("Running", "Finished").replace("Editing", "Updated")
-                    .replace("Calling", "Finished").replace("Searching", "Searched")
-                    .replace("Updating", "Updated").replace("Coordinating", "Coordinated"))
+            text = "Command failed" if item_type == "command_execution" and item.get("exit_code") not in (None, 0) else "Finished: " + text
         return [*events, {"kind": "activity", "text": text, "action": action}]
 
     def _claude(self, data):
@@ -338,8 +357,9 @@ class EventAdapter:
         if kind == "system" and data.get("subtype") == "init":
             return [{"kind": "started"}]
         if kind == "result":
+            if data.get('permission_denials'):
+                return [{'kind': 'failed', 'reason': 'permission'}]
             if (data.get("subtype") != "success" or data.get("is_error") is True
-                    or data.get("permission_denials")
                     or not isinstance(data.get("result"), str) or not data["result"].strip()):
                 return [{"kind": "failed"}]
             text = data.get("result")
@@ -358,6 +378,7 @@ class EventAdapter:
                 continue
             if kind == "assistant" and block.get("type") == "text" and isinstance(block.get("text"), str):
                 texts.append(block["text"][:16000])
+                self.intent = activity.assistant_intent(block["text"])
             elif kind == "assistant" and block.get("type") == "tool_use":
                 name, tool_id = block.get("name"), block.get("id")
                 allowed = {"Read", "Glob", "Grep"} | ({"Edit", "Write"} if self.access == "workspace-write" else set())
@@ -365,8 +386,9 @@ class EventAdapter:
                     events.append({"kind": "failed"})
                     continue
                 writing = name in {"Edit", "Write"}
-                events.append({"kind": "activity", "text": "Editing workspace files" if writing else "Inspecting workspace files",
-                               "action": "coding" if writing else "research"})
+                projected = activity.classify(name, block.get("input"), intent=self.intent, declared_role=self.declared_role)
+                events.append({"kind": "activity", "text": projected["label"] or "Using tool",
+                               "action": projected["action"] or "tool"})
                 inputs = block.get("input")
                 path = inputs.get("file_path") if isinstance(inputs, dict) and writing else None
                 if isinstance(tool_id, str) and len(tool_id) <= 200 and len(self.pending_tools) < 20:

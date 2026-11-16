@@ -3,19 +3,13 @@
 const E = window.AgentWorld;
 const L = window.LiveAgents;
 const S = window.LocalSessions;
-const P = window.MissionProviders;
-const PROVIDER_STORAGE='agent-world.mission-provider.v1';
-let savedProvider='';
-try{savedProvider=localStorage.getItem(PROVIDER_STORAGE)||'';}catch(_){/* Detection remains usable without storage. */}
-let submittingMission=false;
 const $ = id => document.getElementById(id);
 const VIEW_STORAGE='agent-world.office-view.v1';
 const ANGLE_STORAGE='agent-world.office-angle.v1';
 const ELEVATION_STORAGE='agent-world.office-elevation.v1';
 const GRAPHICS_STORAGE='agent-world.graphics.v1',GRAPHICS_STYLES=['illustrated','polished','pixel','low-poly'];
-const FLOOR_STORAGE='agent-world.project-floor.v1';
-let projectFloor='all',rememberedFloor=null,floorsReady=false,floorOptions=[];
-try{const saved=localStorage.getItem(FLOOR_STORAGE);if(/^project:[a-f0-9]{32}$/.test(saved)||saved==='unassigned')projectFloor=saved;}catch(_){/* Floor navigation works without storage. */}
+// Always start with every discovered project. Filters last only for this visit.
+let projectFloor='all',rememberedFloor=null,floorOptions=[];
 const REFERENCE_CAMERA={yaw:290,elevation:35};
 let officeGraphics='polished';
 try{const saved=localStorage.getItem(GRAPHICS_STORAGE);if(GRAPHICS_STYLES.includes(saved))officeGraphics=saved;}catch(_){/* Preferences remain usable in memory when storage is blocked. */}
@@ -63,42 +57,39 @@ function renderActivity(sessions=S.get(),live=L.get()) {
 }
 function renderFloors(sessions,live){
   floorOptions=window.OfficeWorld.projectFloors(sessions,live);
-  if(!floorsReady&&sessions.scannedAt&&L.ready()){
-    if(projectFloor==='all'||floorOptions.some(f=>f.key===projectFloor))floorsReady=true;
-    else if(!sessions.partial){floorsReady=true;projectFloor='all';rememberedFloor=null;try{localStorage.removeItem(FLOOR_STORAGE);}catch(_){}announce('The saved project is not currently available. Showing all projects.');}
-  }
   const current=floorOptions.find(f=>f.key===projectFloor);if(current)rememberedFloor=current;
-  if(projectFloor!=='all'&&!current)floorOptions.push({...rememberedFloor,key:projectFloor,label:rememberedFloor?.label||'Saved project',count:0});
+  if(projectFloor!=='all'&&!current)floorOptions.push({...rememberedFloor,key:projectFloor,label:rememberedFloor?.label||'Selected project',count:0});
   const choices=[{key:'all',label:'All projects',count:floorOptions.reduce((sum,f)=>sum+f.count,0)},...floorOptions],select=$('project-floor');
   if([...select.options].map(o=>o.value).join('|')!==choices.map(f=>f.key).join('|'))select.replaceChildren(...choices.map(f=>{const option=node('option','');option.value=f.key;return option;}));
   choices.forEach((f,index)=>{const text=`${f.label} · ${f.count}`;if(select.options[index].textContent!==text)select.options[index].textContent=text;});select.value=projectFloor;
   select.disabled=choices.length===1;
+  $('project-show-all').hidden=projectFloor==='all';
   const status=projectFloor==='all'?`${choices[0].count} workers across ${floorOptions.length} project floors.`:`${rememberedFloor?.label||'Saved project'}: ${current?.count||0} workers. Questions from all floors remain in the conference inbox.`;
   if($('project-floor-status').textContent!==status)$('project-floor-status').textContent=status;
 }
-$('project-floor').addEventListener('change',event=>{
-  const key=event.target.value;if(key!=='all'&&!floorOptions.some(f=>f.key===key))return;
-  projectFloor=key;rememberedFloor=floorOptions.find(f=>f.key===key)||null;floorsReady=true;
-  try{if(/^project:[a-f0-9]{32}$/.test(key)||key==='unassigned')localStorage.setItem(FLOOR_STORAGE,key);else localStorage.removeItem(FLOOR_STORAGE);}catch(_){storageAvailable=false;}
+function selectProjectFloor(key){
+  if(key!=='all'&&!floorOptions.some(f=>f.key===key))return;
+  projectFloor=key;rememberedFloor=floorOptions.find(f=>f.key===key)||null;
   render();announce(key==='all'?'Showing all project floors.':`Showing ${rememberedFloor.label} project floor.`);
-});
+}
+$('project-floor').addEventListener('change',event=>selectProjectFloor(event.target.value));
+$('project-show-all').addEventListener('click',()=>{selectProjectFloor('all');$('project-floor').focus({preventScroll:true});});
 function render() {
+  window.CommandConsole?.update();
   renderFloors(S.get(),L.get());
   const scoped=window.OfficeWorld.scopeFloor(projectFloor,S.get(),L.get());
   renderCrew(); renderMissions(scoped.sessions,scoped.live); renderActivity(scoped.sessions,scoped.live);
   window.OfficeWorldView.setGraphicsStyle(officeGraphics);
-  window.OfficeWorldView.sync(mode,scoped.sessions,scoped.live,state,projectFloor);
+  window.OfficeWorldView.sync(mode,scoped.sessions,scoped.live,state,projectFloor,{live:L.get(),ready:L.ready()});
   document.body.dataset.graphicsStyle=officeGraphics;
   $('graphics-style').value=officeGraphics;
   const graphicsFallback=!window.Office3D?.available||window.Office3D.diagnostics().contextLost||officeView==='top-down';
   $('graphics-fallback').hidden=!graphicsFallback||!['polished','low-poly'].includes(officeGraphics);
   window.ConferenceInbox.sync();
+  window.OfficeResults.sync();
   if(mode==='office'&&officeCameraPending&&!officeCameraManual&&$('world').classList.contains('zoomed')&&window.OfficeWorldView.getState().length)focusOfficeCamera();
   window.ComputerScreens.sync(mode,scoped.live,scoped.sessions,state,projectFloor,{sessions:S.get(),live:L.get()});
-  $('new-mission').disabled=false;
-  $('new-mission').textContent='+ New task';
-  $('new-mission').title='Inspect detected local providers and assign a native task.';
-  refreshMissionProviders();
+
   $('camera-view').value=officeView;
   $('camera-angle').value=`${Math.round(officeAngle)}°`;
   $('camera-elevation').value=`${officeView==='top-down'?90:Math.round(officeElevation)}°`;
@@ -174,7 +165,7 @@ feed.querySelector('.sidebar-body').append($('work-tray'),document.querySelector
 function setFeedOpen(open,moveFocus=true){if(open&&!$('team-panel').hidden)closeInspector(false);feed.classList.toggle('open',open);feedButton.setAttribute('aria-expanded',String(open));if(moveFocus)(open?$('office-sidebar-close'):feedButton).focus({preventScroll:true});}
 feedButton.addEventListener('click',()=>setFeedOpen(true));
 $('office-sidebar-close').addEventListener('click',()=>setFeedOpen(false));
-document.addEventListener('keydown',event=>{if(event.key==='Escape'&&feed.classList.contains('open')&&!document.querySelector('dialog[open]')){event.preventDefault();setFeedOpen(false);}});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&feed.classList.contains('open')&&!document.querySelector('dialog:modal')){event.preventDefault();setFeedOpen(false);}});
 $('conference-focus').addEventListener('click',()=>{
   if(cameraScale===1)setOfficeZoom(true);
   const revision=++cameraRevision;officeCameraManual=true;officeCameraPending=false;
@@ -213,7 +204,7 @@ function closeInspector(moveFocus=true) {$('team-panel').hidden=true;document.qu
 $('team-toggle').addEventListener('click',()=>{$('team-panel').hidden?showInspector($('team-toggle')):closeInspector();});
 $('team-close').addEventListener('click',closeInspector);
 $('world').addEventListener('click',event=>{const actor=event.target.closest('.character');if(actor&&mode==='office')showInspector(actor);});
-document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('team-panel').hidden&&!document.querySelector('dialog[open]')){event.preventDefault();closeInspector();}});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('team-panel').hidden&&!document.querySelector('dialog:modal')){event.preventDefault();closeInspector();}});
 function focusOfficeCamera() {
   const v=window.OfficeWorldView.getSceneLayout(),g=window.OfficeWorldView.getLayout(),crew=window.OfficeWorldView.getState(),actor=crew.find(a=>a.working)||crew[0],point=actor||g.breakout?.point||g.lobby(0),revision=cameraRevision;
   if(actor)officeCameraPending=false;
@@ -280,150 +271,124 @@ function followActiveWorker(now){
   if(moved)applyOfficeCamera();
 }
 requestAnimationFrame(followActiveWorker);
-function accessOptions() {
-  const pending=L.pending(),provider=L.get().providers.find(p=>p.id===$('mission-provider').value);
-  const editAllowed=L.get().allowEdits&&['planner','builder'].includes($('mission-role').value);
-  for(const option of $('mission-access').options)option.disabled=!provider?.accessModes.includes(option.value)||option.value==='workspace-write'&&!editAllowed;
-  if(!pending&&(!provider?.accessModes.includes($('mission-access').value)||$('mission-access').selectedOptions[0]?.disabled))$('mission-access').value=provider?.accessModes.includes('read-only')?'read-only':'';
-  $('mission-access').disabled=!!pending||submittingMission||!provider?.available;
-  $('mission-role').disabled=!!pending||submittingMission;
-  $('mission-title').readOnly=!!pending||submittingMission;$('mission-brief').readOnly=!!pending||submittingMission;
-  $('mission-provider').disabled=!!pending||submittingMission||!L.get().providers.some(p=>p.available);
-  $('launch-mission').disabled=submittingMission||!(pending?L.get().token:L.get().enabled&&provider?.available&&$('mission-access').value);
-  $('launch-mission').textContent=submittingMission?'Queuing mission...':pending?'Reconcile mission':'Launch mission';
-}
-function refreshMissionProviders() {
-  const providers=L.get().providers,select=$('mission-provider'),pending=L.pending();
-  const chosen=pending?.provider||P.selectProvider(providers,savedProvider,select.value);
-  const signature=JSON.stringify(providers.map(p=>[p.id,p.label,p.available,p.installed]));
-  if(select.dataset.providers!==signature||select.value!==chosen){
-    select.replaceChildren(node('option','',providers.length?'Choose a detected provider':'No available providers'));
-    select.options[0].value='';
-    for(const provider of providers){const option=node('option','',`${provider.label}${provider.available?'':provider.installed?' - installed; adapter needed or unavailable':' - not installed'}`);option.value=provider.id;option.disabled=!provider.available;select.append(option);}
-    if(pending&&!providers.some(p=>p.id===pending.provider)){const option=node('option','',`${pending.provider} - original mission provider`);option.value=pending.provider;option.disabled=true;select.append(option);}
-    select.dataset.providers=signature;select.value=chosen;
-  }
-  const selectedProvider=providers.find(p=>p.id===chosen),available=providers.filter(p=>p.available);
-  const details=providers.filter(p=>p.installed&&!p.available).map(p=>`${p.label}: ${p.reason}`);
-  const summary=selectedProvider?.reason||(!providers.length?L.get().warning||'Detecting local AI providers...':available.length?'Choose which installed provider should run this mission.':'No runnable provider was detected. Install a supported CLI, then detection updates automatically.');
-  $('mission-provider-status').textContent=[pending&&!submittingMission?'The previous request has an unknown outcome. Retry it with the same provider and task before starting another mission.':'',summary,...details].filter(Boolean).join(' ');
-  const otherFloor=projectFloor!=='all'&&projectFloor!==window.OfficeWorld.projectKey(L.get().workspace,L.get().workspaceId);
-  $('mission-description').textContent=L.get().workspace?`${otherFloor?`Viewing ${rememberedFloor?.label||'another project'}. `:''}Native tasks run in ${L.get().workspace}. Choose a provider, specialist and access.`:'Detect local AI providers and assign a native task.';
-  $('mission-note').textContent='Uses the selected provider’s local account. Installed does not mean signed in. Local edits are possible when selected; commits, publication and deployment are not part of task execution.';
-  accessOptions();
-}
-$('mission-role').addEventListener('change',accessOptions);
-$('mission-access').addEventListener('change',accessOptions);
-$('mission-provider').addEventListener('change',()=>{
-  savedProvider=$('mission-provider').value;
-  try{if(savedProvider)localStorage.setItem(PROVIDER_STORAGE,savedProvider);else localStorage.removeItem(PROVIDER_STORAGE);}catch(_){/* Keep this visit’s choice in memory. */}
-  refreshMissionProviders();
-});
-$('new-mission').addEventListener('click',()=>{
-  if(!L.pending()){$('mission-role').value=selected;$('mission-access').value='read-only';}
-  refreshMissionProviders();$('mission-error').textContent='';$('mission-title').setCustomValidity('');$('mission-dialog').showModal();$('mission-title').focus();
-});
-$('close-dialog').addEventListener('click',()=>$('mission-dialog').close());
-$('mission-title').addEventListener('input',()=>$('mission-title').setCustomValidity(''));
-$('mission-form').addEventListener('submit',async event=>{
-  event.preventDefault();if(submittingMission)return;submittingMission=true;accessOptions();$('mission-error').textContent='';
-  try{
-    const provider=$('mission-provider').value;
-    await L.submit($('mission-title').value,$('mission-brief').value,$('mission-role').value,$('mission-access').value,provider);
-    savedProvider=provider;try{localStorage.setItem(PROVIDER_STORAGE,provider);}catch(_){}
-    render();$('mission-dialog').close();event.target.reset();$('work-tray').open=true;setFeedOpen(true);announce('Native task queued.');
-  }catch(error){$('mission-error').textContent=error.message;}
-  finally{submittingMission=false;refreshMissionProviders();}
-});
 
 startOffice();
 setInterval(()=>{if(!document.hidden)pollObserved();},5000);
 
-/* An original local score; sound starts only from the music controls. */
+/* Wandering Skies: an original local fantasy-village score. No audio/model/network resources. */
 (()=>{
   const menu=$('office-music'),button=$('music-toggle'),slider=$('music-volume');
-  const Audio=window.AudioContext||window.webkitAudioContext,volumeKey='agent-world.music-volume.v1';
-  const bpm=96,sixteenth=60/bpm/4;
-  const chords=[[60,64,67,71],[59,62,67,69],[57,60,64,67],[57,60,64,65],[57,60,62,65],[55,59,62,67],[55,59,64,67],[57,60,64,65]];
-  const bass=[48,43,45,41,50,43,40,41];
-  const melody=[[76,0,79,81,79,0,76,74],[71,0,74,76,74,0,71,67],[72,0,76,79,76,0,74,72],[69,0,72,76,74,0,72,69],[74,0,77,79,77,0,74,72],[71,0,74,79,77,0,74,71],[76,0,79,83,81,0,79,76],[72,0,76,79,76,74,72,0]];
-  let context=null,master=null,tone=null,noise=null,timer=null,step=0,nextAt=0,scheduled=0;
-  let wanted=false,starting=false,generation=0,volume=25,message='';
-  const sources=new Set();
-  try{const raw=localStorage.getItem(volumeKey),saved=Number(raw);if(raw!==null&&raw.trim()!==''&&Number.isFinite(saved)&&saved>=0&&saved<=100)volume=Math.round(saved);}catch(_){}
-  const playing=()=>!!timer&&context?.state==='running'&&!document.hidden;
+  const Audio=window.AudioContext||window.webkitAudioContext,volumeKey='agent-world.music-volume.v1',choiceKey='agent-world.music-enabled.v1';
+  const title='Wandering Skies',tempo=70,eighth=60/tempo/3,voiceLimit=96;
+  const chords=[[62,66,69,73],[59,62,66,69],[55,59,62,69],[57,61,64,69],[64,67,71,74],[55,59,62,66],[62,66,69,76],[57,62,64,69]];
+  const roots=[38,35,43,33,40,43,38,33],arp=[0,1,2,1,3,2];
+  const flute=[[78,0,81,0,78,76],[74,0,78,0,76,74],[74,0,78,81,0,78],[76,0,73,0,71,69],[79,0,78,0,76,74],[74,0,78,0,81,78],[78,0,81,83,0,81],[76,0,74,0,73,0]];
+  let context=null,master=null,tone=null,noise=null,timer=null,startTimer=null,suspendTimer=null,step=0,nextAt=0,scheduled=0;
+  let wanted=true,starting=false,blocked=false,pageFrozen=false,generation=0,volume=25,message='',contextsCreated=0,gestureAttempted=false,unlockAttempts=0;
+  const sources=new Map();
+  try{wanted=localStorage.getItem(choiceKey)!=='off';const raw=localStorage.getItem(volumeKey),saved=Number(raw);if(raw!==null&&raw.trim()!==''&&Number.isFinite(saved)&&saved>=0&&saved<=100)volume=Math.round(saved);}catch(_){}
+  const canPlay=()=>wanted&&!document.hidden&&!pageFrozen;
+  const playing=()=>timer!==null&&context?.state==='running'&&canPlay();
+  const storeChoice=()=>{try{localStorage.setItem(choiceKey,wanted?'on':'off');}catch(_){}};
   function renderMusic(){
     const active=playing();slider.value=String(volume);$('music-volume-label').value=`${volume}%`;
-    $('music-state').textContent=!Audio?'Unavailable':starting?'Starting':active?volume?'On':'Muted':wanted?'Paused':'Off';
-    button.textContent=starting||active?'Pause music':wanted?'Resume music':'Play music';
-    button.setAttribute('aria-pressed',String(starting||active));button.disabled=!Audio;slider.disabled=!Audio;
-    $('music-status').textContent=!Audio?'Background music is unavailable in this browser.':message||(!wanted?'Press Play to start.':starting?'Starting your music…':active?volume?'Sunny workday is playing.':'Music is muted.':'Music is paused.');
+    $('music-state').textContent=!Audio?'Unavailable':active?volume?'On':'Muted':starting?'Starting':!wanted?'Off':blocked?'Ready':'Paused';
+    button.textContent=active||starting?'Pause music':wanted&&!blocked?'Resume music':'Play music';
+    button.setAttribute('aria-pressed',String(active||starting));button.disabled=!Audio;slider.disabled=!Audio;
+    $('music-status').textContent=!Audio?'Background music is unavailable in this browser.':message||(!wanted?'Music is off.':active?volume?`${title} is playing. Original fantasy village music.`:'Music is muted.':starting?'Preparing the local soundtrack...':blocked?'Ready. Tap anywhere or press a key to begin.':'Music is paused while the office is in the background.');
   }
-  function halt(){
+  function dispose(source){const nodes=sources.get(source);if(!nodes)return;sources.delete(source);for(const node of [source,...nodes]){try{node.disconnect();}catch(_){}}}
+  function halt(cancelStart=true){
     if(timer!==null)clearInterval(timer);timer=null;
-    if(context&&master){const now=context.currentTime;master.gain.cancelScheduledValues(now);master.gain.setTargetAtTime(0,now,.008);for(const source of sources){try{source.stop(now+.03);}catch(_){}}}
-    sources.clear();
+    if(cancelStart){if(startTimer!==null)clearTimeout(startTimer);startTimer=null;}
+    if(master&&context?.state!=='closed'){const now=context.currentTime;master.gain.cancelScheduledValues(now);master.gain.setValueAtTime(0,now);}
+    for(const source of [...sources.keys()]){try{source.stop();}catch(_){}dispose(source);}
+  }
+  function deferSuspend(){
+    if(suspendTimer!==null)clearTimeout(suspendTimer);const request=generation,pausedContext=context;
+    suspendTimer=setTimeout(()=>{suspendTimer=null;if(request!==generation||context!==pausedContext||!pausedContext||pausedContext.state==='closed')return;pausedContext.suspend().catch(()=>{});},20);
   }
   function graph(){
     if(context&&context.state!=='closed')return;
-    context=new Audio();const created=context;master=context.createGain();master.gain.value=0;master.connect(context.destination);
-    tone=context.createBiquadFilter();tone.type='lowpass';tone.frequency.value=2300;tone.Q.value=.35;tone.connect(master);
-    noise=context.createBuffer(1,context.sampleRate,context.sampleRate);const samples=noise.getChannelData(0);let seed=0xdecafbad;
-    for(let i=0;i<samples.length;i++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;samples[i]=seed/2147483648-1;}
-    context.onstatechange=()=>{if(context!==created)return;if(context.state!=='running')halt();renderMusic();};
+    context=new Audio();contextsCreated++;const created=context;
+    master=context.createGain();master.gain.value=0;master.connect(context.destination);
+    const compressor=context.createDynamicsCompressor();compressor.threshold.value=-12;compressor.knee.value=18;compressor.ratio.value=3;compressor.attack.value=.008;compressor.release.value=.25;compressor.connect(master);
+    tone=context.createBiquadFilter();tone.type='lowpass';tone.frequency.value=3600;tone.Q.value=.35;tone.connect(compressor);
+    // A quiet bounded room echo softens the local instruments; no sample fetch.
+    const delay=context.createDelay(.5),echo=context.createBiquadFilter(),feedback=context.createGain(),wet=context.createGain();delay.delayTime.value=.19;echo.type='lowpass';echo.frequency.value=2200;feedback.gain.value=.16;wet.gain.value=.13;tone.connect(delay);delay.connect(echo);echo.connect(wet);wet.connect(compressor);echo.connect(feedback);feedback.connect(delay);
+    noise=context.createBuffer(1,context.sampleRate,context.sampleRate);const samples=noise.getChannelData(0);let seed=0x71a5cafe;for(let i=0;i<samples.length;i++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;samples[i]=seed/2147483648-1;}
+    context.onstatechange=()=>{if(context!==created)return;if(context.state==='running'){if(canPlay())begin();else{halt();deferSuspend();}}else{halt(!starting);if(canPlay()&&!starting){blocked=true;message='Ready. Tap Play to resume the local soundtrack.';}}renderMusic();};
   }
-  function finish(source,nodes){sources.add(source);source.onended=()=>{sources.delete(source);for(const node of [source,...nodes])node.disconnect();};}
+  function finish(source,nodes){sources.set(source,nodes);source.onended=()=>dispose(source);}
   const frequency=midi=>440*2**((midi-69)/12);
-  function note(midi,at,length,level,wave='sine'){
-    const source=context.createOscillator(),gain=context.createGain();source.type=wave;source.frequency.value=frequency(midi);
-    gain.gain.setValueAtTime(.0001,at);gain.gain.linearRampToValueAtTime(level,at+.018);gain.gain.exponentialRampToValueAtTime(.0001,at+length);
-    source.connect(gain);gain.connect(tone);finish(source,[gain]);source.start(at);source.stop(at+length+.02);
+  function voice(midi,at,length,level,wave='sine',attack=.01,sustain=false,detune=0,vibrato=false,ratio=1){
+    if(sources.size>=voiceLimit)return;
+    const source=context.createOscillator(),gain=context.createGain();source.type=wave;source.frequency.value=frequency(midi)*ratio;source.detune.value=detune;
+    gain.gain.setValueAtTime(.0001,at);gain.gain.linearRampToValueAtTime(level,at+attack);
+    if(sustain){gain.gain.setValueAtTime(level*.82,at+length*.66);gain.gain.exponentialRampToValueAtTime(.0001,at+length);}else gain.gain.exponentialRampToValueAtTime(.0001,at+length);
+    source.connect(gain);gain.connect(tone);finish(source,[gain]);source.start(at);source.stop(at+length+.025);
+    if(vibrato&&sources.size<voiceLimit){const wobble=context.createOscillator(),depth=context.createGain();wobble.frequency.value=5.1;depth.gain.value=2.1;wobble.connect(depth);depth.connect(source.frequency);finish(wobble,[depth]);wobble.start(at);wobble.stop(at+length+.025);}
   }
-  function tap(at,hat){
-    const source=context.createBufferSource(),filter=context.createBiquadFilter(),gain=context.createGain();source.buffer=noise;
-    filter.type=hat?'highpass':'bandpass';filter.frequency.value=hat?5400:1600;filter.Q.value=.7;
-    const length=hat?.045:.085;gain.gain.setValueAtTime(.0001,at);gain.gain.linearRampToValueAtTime(hat?.018:.035,at+.004);gain.gain.exponentialRampToValueAtTime(.0001,at+length);
-    source.connect(filter);filter.connect(gain);gain.connect(master);finish(source,[filter,gain]);source.start(at,(step*131%700)/1000);source.stop(at+length+.01);
-  }
-  function kick(at){
-    const source=context.createOscillator(),gain=context.createGain();source.frequency.setValueAtTime(112,at);source.frequency.exponentialRampToValueAtTime(47,at+.14);
-    gain.gain.setValueAtTime(.0001,at);gain.gain.linearRampToValueAtTime(.1,at+.006);gain.gain.exponentialRampToValueAtTime(.0001,at+.2);
-    source.connect(gain);gain.connect(master);finish(source,[gain]);source.start(at);source.stop(at+.22);
+  function harp(midi,at){voice(midi,at,1.05,.052,'triangle',.004);voice(midi,at,.72,.012,'sine',.004,false,0,false,2);}
+  function bell(midi,at){voice(midi,at,1.5,.033,'sine',.005);voice(midi,at,.65,.007,'sine',.004,false,0,false,2.756);}
+  function brush(at,bright){
+    if(sources.size>=voiceLimit)return;const source=context.createBufferSource(),filter=context.createBiquadFilter(),gain=context.createGain();source.buffer=noise;filter.type=bright?'highpass':'bandpass';filter.frequency.value=bright?4800:850;filter.Q.value=.65;const length=bright?.04:.12;gain.gain.setValueAtTime(.0001,at);gain.gain.linearRampToValueAtTime(bright?.004:.012,at+.004);gain.gain.exponentialRampToValueAtTime(.0001,at+length);source.connect(filter);filter.connect(gain);gain.connect(tone);finish(source,[filter,gain]);source.start(at,(step*113%700)/1000);source.stop(at+length+.015);
   }
   function schedule(){
-    if(!wanted||document.hidden||context?.state!=='running')return;
+    if(!canPlay()||context?.state!=='running')return;
     const now=context.currentTime;if(nextAt<now-.15)nextAt=now+.04;
-    for(let count=0;nextAt<now+.15&&count<8;count++){
-      const beat=step%16,bar=Math.floor(step/16)%8,phrase=Math.floor(step/128)%4;
-      if(beat===0||beat===8)for(const pitch of chords[bar])note(pitch,nextAt,.95,.034);
-      if([0,6,8,14].includes(beat))note(bass[bar],nextAt,.34,.1);
-      if(beat%2===0){const pitch=melody[bar][beat/2];if(pitch&&!(phrase===3&&bar%2))note(pitch,nextAt,.38,phrase===2?.065:.09,'triangle');}
-      if(beat===0||beat===8)kick(nextAt);if(beat===4||beat===12)tap(nextAt,false);if(beat%4===2)tap(nextAt,true);
-      step=(step+1)%512;scheduled++;nextAt+=sixteenth;
+    for(let count=0;nextAt<now+.18&&count<4;count++){
+      const beat=step%6,bar=Math.floor(step/6)%8,phrase=Math.floor(step/48)%4,chord=chords[bar];
+      harp(chord[arp[beat]]+(phrase===2&&beat===4?12:0),nextAt);
+      if(beat===0){for(const pitch of chord.slice(0,3)){voice(pitch,nextAt,2.08,.012,'triangle',.3,true,-4);voice(pitch,nextAt,2.08,.008,'sine',.33,true,4);}voice(roots[bar],nextAt,1.2,.06,'sine',.04);}
+      const melody=flute[bar][beat];if(melody&&phrase!==3){voice(melody,nextAt,eighth*(beat===0?1.7:1.4),.037,'sine',.07,true,0,true);voice(melody,nextAt,eighth*1.25,.008,'triangle',.08,true);}
+      if((phrase===1||phrase===3)&&(beat===0||beat===3))bell(chord[beat===0?2:3]+12,nextAt+.025);
+      if(beat===0||beat===3){voice(beat===0?43:50,nextAt,.1,.023,'triangle',.005);brush(nextAt,false);}else if(beat===2||beat===5)brush(nextAt,true);
+      step=(step+1)%192;scheduled++;nextAt+=eighth;
     }
   }
-  async function play(){
-    if(!Audio)return;wanted=true;starting=true;message='';const request=++generation;renderMusic();
-    if(document.hidden){starting=false;renderMusic();return;}
+  function begin(){
+    if(!canPlay()||context?.state!=='running')return;
+    if(startTimer!==null)clearTimeout(startTimer);startTimer=null;if(suspendTimer!==null)clearTimeout(suspendTimer);suspendTimer=null;
+    starting=false;blocked=false;message='';if(timer!==null){renderMusic();return;}
+    const now=context.currentTime;master.gain.cancelScheduledValues(now);master.gain.setValueAtTime(0,now);master.gain.setTargetAtTime(volume/100*.58,now,.025);
+    step=0;nextAt=now+.05;schedule();timer=setInterval(schedule,75);renderMusic();
+  }
+  function play(remember=false){
+    if(!Audio)return;if(remember){wanted=true;storeChoice();}if(!canPlay()){renderMusic();return;}
+    if(suspendTimer!==null)clearTimeout(suspendTimer);suspendTimer=null;if(startTimer!==null)clearTimeout(startTimer);startTimer=null;
+    const request=++generation;starting=true;blocked=false;message='';renderMusic();
+    const failed=()=>{if(request!==generation)return;halt();starting=false;blocked=true;message='Ready. Tap Play to start the local soundtrack.';renderMusic();};
     try{
-      graph();await context.resume();if(request!==generation||!wanted||document.hidden)return;
-      if(context.state!=='running')throw new Error('Audio is paused');
-      halt();master.gain.cancelScheduledValues(context.currentTime);master.gain.setValueAtTime(0,context.currentTime);master.gain.setTargetAtTime(volume/100*.6,context.currentTime,.025);
-      step=0;nextAt=context.currentTime+.05;schedule();timer=setInterval(schedule,75);starting=false;renderMusic();
-    }catch(_){if(request!==generation)return;wanted=false;starting=false;halt();message='Music could not start. Press Play to try again.';renderMusic();}
+      graph();if(context.state==='running'){begin();return;}
+      // Browsers may leave resume() pending until a gesture. Never await that
+      // promise indefinitely or leave the interface stuck at Starting.
+      const current=context;current.resume().then(()=>{if(request===generation&&current===context&&canPlay())begin();},failed);
+      startTimer=setTimeout(()=>{if(request!==generation||!starting)return;startTimer=null;starting=false;blocked=context?.state!=='running';if(!blocked&&canPlay())begin();else renderMusic();},450);
+    }catch(_){failed();}
   }
   function pause(keepChoice=false){
-    if(!keepChoice)wanted=false;starting=false;message='';const request=++generation,pausedContext=context;halt();renderMusic();
-    if(pausedContext)setTimeout(()=>{if(request===generation&&context===pausedContext&&pausedContext.state!=='closed')pausedContext.suspend().catch(()=>{});},40);
+    if(!keepChoice){wanted=false;storeChoice();}starting=false;blocked=false;message='';generation++;halt();deferSuspend();renderMusic();
   }
-  button.addEventListener('click',()=>{if(starting||playing())pause();else play();});
-  slider.addEventListener('input',()=>{volume=Math.max(0,Math.min(100,Number(slider.value)||0));if(master&&playing())master.gain.setTargetAtTime(volume/100*.6,context.currentTime,.025);try{localStorage.setItem(volumeKey,String(volume));}catch(_){}renderMusic();});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)pause(true);else if(wanted)play();});
-  window.addEventListener('pagehide',event=>{pause(event.persisted);if(!event.persisted&&context){const old=context;context=null;master=null;tone=null;noise=null;old.close().catch(()=>{});}});
-  window.addEventListener('pageshow',event=>{if(event.persisted&&wanted&&!document.hidden)play();});
+  button.addEventListener('click',()=>{if(starting||playing())pause();else play(true);});
+  slider.addEventListener('input',()=>{volume=Math.max(0,Math.min(100,Number(slider.value)||0));if(master&&playing())master.gain.setTargetAtTime(volume/100*.58,context.currentTime,.01);try{localStorage.setItem(volumeKey,String(volume));}catch(_){}renderMusic();});
+  function unlock(event){
+    // Mouse activates on press; touch/pen activate on release. Do not spend
+    // the one-shot attempt on a trusted but non-activating contact-down.
+    if(event.type==='pointerdown'&&event.pointerType!=='mouse')return;
+    if(event.type==='pointerup'&&event.pointerType==='mouse')return;
+    if(event.type==='keydown'&&(event.repeat||['Escape','Shift','Control','Alt','Meta'].includes(event.key)||event.ctrlKey||event.altKey||event.metaKey))return;
+    if(!event.isTrusted||!wanted||!Audio||gestureAttempted||button.contains(event.target)||!canPlay()||playing())return;
+    if(navigator.userActivation&&!navigator.userActivation.isActive)return;
+    gestureAttempted=true;unlockAttempts++;play();
+  }
+  document.addEventListener('pointerdown',unlock,true);document.addEventListener('pointerup',unlock,true);document.addEventListener('touchend',unlock,true);document.addEventListener('keydown',unlock,true);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)pause(true);else if(wanted&&!pageFrozen&&!blocked)play();else renderMusic();});
+  window.addEventListener('pagehide',event=>{pageFrozen=true;pause(true);if(!event.persisted&&context){const old=context;context=null;master=null;tone=null;noise=null;old.onstatechange=null;old.close().catch(()=>{});}});
+  window.addEventListener('pageshow',event=>{if(!event.persisted)return;pageFrozen=false;if(wanted&&!document.hidden)play();else renderMusic();});
   document.addEventListener('pointerdown',event=>{if(menu.open&&!menu.contains(event.target))menu.open=false;});
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&menu.open&&menu.contains(event.target)){event.preventDefault();event.stopPropagation();menu.open=false;menu.querySelector('summary').focus();}},true);
   menu.addEventListener('focusout',event=>{if(menu.contains(event.relatedTarget))return;setTimeout(()=>{if(menu.open&&!menu.contains(document.activeElement))menu.open=false;},0);});
-  window.OfficeMusic={diagnostics:()=>({available:!!Audio,playing:playing(),wanted,volume,contextState:context?.state||'not-created',schedulerActive:timer!==null,voices:sources.size,scheduledSteps:scheduled})};
-  renderMusic();
+  window.OfficeMusic={diagnostics:()=>({available:!!Audio,title,tempo,meter:'6/8',playing:playing(),wanted,starting,blocked,volume,contextState:context?.state||'not-created',schedulerActive:timer!==null,voices:sources.size,voiceLimit,scheduledSteps:scheduled,contextsCreated,unlockAttempts})};
+  renderMusic();if(wanted)play();
 })();

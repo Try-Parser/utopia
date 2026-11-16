@@ -24,7 +24,13 @@ _stream_spec.loader.exec_module(stream)
 
 
 ASSETS = Path(__file__).resolve().parents[1] / "apps" / "agent-world"
-FILES = {"/": ("index.html", "text/html; charset=utf-8"),
+FILES = {"/commands.js": ("commands.js", "text/javascript; charset=utf-8"),
+         "/voice-input.js": ("voice-input.js", "text/javascript; charset=utf-8"),
+         "/commands.css": ("commands.css", "text/css; charset=utf-8"),
+         "/completion-model.js": ("completion-model.js", "text/javascript; charset=utf-8"),
+         "/results.js": ("results.js", "text/javascript; charset=utf-8"),
+         "/results.css": ("results.css", "text/css; charset=utf-8"),
+         "/": ("index.html", "text/html; charset=utf-8"),
          "/index.html": ("index.html", "text/html; charset=utf-8"),
          "/style.css": ("style.css", "text/css; charset=utf-8"),
          "/engine.js": ("engine.js", "text/javascript; charset=utf-8"),
@@ -34,6 +40,7 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/conference.js": ("conference.js", "text/javascript; charset=utf-8"),
          "/app.js": ("app.js", "text/javascript; charset=utf-8"),
          "/game-model.js": ("game-model.js", "text/javascript; charset=utf-8"),
+         "/department-routing.js": ("department-routing.js", "text/javascript; charset=utf-8"),
          "/office-model.js": ("office-model.js", "text/javascript; charset=utf-8"),
          "/office-art.js": ("office-art.js", "text/javascript; charset=utf-8"),
          "/office-reference-interior.js": ("office-reference-interior.js", "text/javascript; charset=utf-8"),
@@ -161,14 +168,18 @@ def make_server(root, port=8787, live_queue=None, session_discovery=None):
                 self.end_headers()
                 self.wfile.write(b"retry: 1000\n\n")
                 self.wfile.flush()
-                version, deadline = -1, time.monotonic() + 300
-                while time.monotonic() < deadline:
+                version = -1
+                sent_frames = {}
+                while not feed.stop.is_set():
                     current, frames, closed = feed.next(version)
                     if closed:
                         break
                     if current != version:
                         for kind, payload in frames.items():
+                            if sent_frames.get(kind) == payload:
+                                continue
                             self.wfile.write(b"event: " + kind.encode("ascii") + b"\ndata: " + payload + b"\n\n")
+                        sent_frames = frames
                         version = current
                     self.wfile.write(b"event: heartbeat\ndata: {}\n\n")
                     self.wfile.flush()
@@ -194,6 +205,17 @@ def make_server(root, port=8787, live_queue=None, session_discovery=None):
                     self.send_json(503, {"error": "Local session discovery unavailable"})
                 else:
                     self.send_json(200, session_discovery.view())
+            elif path == '/api/live/project':
+                if live_queue is None:
+                    self.send_json(503, {'error': 'Shared project memory unavailable'})
+                    return
+                if not live.secrets.compare_digest(self.headers.get('X-Agent-World-Token', '').encode(), live_queue.token.encode()):
+                    self.send_json(403, {'error': 'Local task session token required'})
+                    return
+                try:
+                    self.send_json(200, live_queue.project_view())
+                except live.LiveError as error:
+                    self.send_json(error.status, {'error': str(error)})
             elif re.fullmatch(r"/api/sessions/[a-f0-9]{32}/transcript", path):
                 if session_discovery is None:
                     self.send_json(503, {"error": "Local session discovery unavailable"})
@@ -254,7 +276,8 @@ def make_server(root, port=8787, live_queue=None, session_discovery=None):
                 self.send_json(415, {"error": "JSON content type required"})
                 return
             length = self.headers.get("Content-Length", "")
-            if not re.fullmatch(r"[0-9]{1,5}", length) or not 0 < int(length) <= 12000 or self.headers.get("Transfer-Encoding"):
+            limit = live.attachments.MAX_BODY if path == '/api/live/missions' else 12000
+            if not re.fullmatch(r"[0-9]{1,7}", length) or not 0 < int(length) <= limit or self.headers.get("Transfer-Encoding"):
                 self.send_json(413, {"error": "Bounded content length required"})
                 return
             try:
@@ -273,6 +296,9 @@ def make_server(root, port=8787, live_queue=None, session_discovery=None):
                     return
                 elif path == "/api/live/missions":
                     job = live_queue.submit(data)
+                elif path == '/api/live/project':
+                    self.send_json(200, live_queue.save_project_notes(data))
+                    return
                 elif re.fullmatch(r"/api/live/missions/[a-f0-9]{32}/cancel", path) and data == {}:
                     job = live_queue.cancel(path.split("/")[-2])
                 else:
@@ -334,6 +360,7 @@ def main():
     parser.add_argument("--enable-live", action="store_true", help="Allow browser missions through detected local AI providers")
     parser.add_argument("--workspace", type=Path, default=ASSETS.parents[1])
     parser.add_argument("--allow-edits", action="store_true", help="Allow explicitly selected workspace-write missions")
+    parser.add_argument('--workspace-only', action='store_true', help='Restrict read-only missions to the starting workspace instead of accessible local folders')
     parser.add_argument("--data-dir", type=Path, help="Private local mission history directory")
     parser.add_argument("--codex-binary", type=Path, help="Legacy alias for --provider-binary codex=PATH")
     parser.add_argument("--provider-binary", action="append", default=[], help="Installed mission provider override: provider-id=executable-path")
@@ -366,7 +393,8 @@ def main():
         except ValueError as error:
             parser.error(str(error))
         manager = live.LiveQueue(workspace, data_dir, args.allow_edits,
-                                 timeout=args.task_timeout, provider_commands=commands)
+                                 timeout=args.task_timeout, provider_commands=commands,
+                                 read_roots=() if args.workspace_only else live.local_files.local_roots())
     try:
         server = make_server(args.runs_root, args.port, manager, sessions)
     except OSError:

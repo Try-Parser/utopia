@@ -1,9 +1,10 @@
 """Project Codex lifecycle hooks to Utopia Cyberworld's local metadata endpoint.
 
-This command intentionally ignores prompt, tool input/output, and transcript fields.
+Only bounded tool arguments are inspected locally; raw input/output, prompts and transcripts are never reported.
 It never changes a Codex tool decision and stays silent when the office is offline.
 """
 import hashlib
+import importlib.util
 import json
 import re
 import sys
@@ -11,14 +12,13 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 
+_activity_spec = importlib.util.spec_from_file_location("_agent_world_activity", Path(__file__).with_name("agent_world_activity.py"))
+activity = importlib.util.module_from_spec(_activity_spec)
+_activity_spec.loader.exec_module(activity)
+
 EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "SubagentStart", "SubagentStop", "Stop", "Interrupt", "SessionEnd"}
 ROLES = {"planner", "designer", "builder", "reviewer", "qa", "security"}
-TOOLS = {
-    "Bash": ("builder", "command", "Running a command"),
-    "exec_command": ("builder", "command", "Running a command"),
-    "apply_patch": ("builder", "coding", "Editing code"),
-    "update_plan": ("planner", "planning", "Updating the plan"),
-}
+
 
 
 def opaque(value):
@@ -40,7 +40,7 @@ def project_event(event):
     if agent is not None and (not isinstance(agent, str) or not agent or len(agent) > 256):
         return None
     identity = opaque(session + ":" + agent) if agent else (session if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session) else opaque(session))
-    state = "idle" if kind == "SessionStart" else "waiting" if kind in {"Stop", "Interrupt"} else "ended" if kind in {"SessionEnd", "SubagentStop"} else "working"
+    state = "idle" if kind in {"SessionStart", "Stop"} else "waiting" if kind == "Interrupt" else "ended" if kind in {"SessionEnd", "SubagentStop"} else "working"
     payload = {"provider": "Codex", "sessionId": identity, "state": state, "workspace": workspace, "pid": None}  # ai-department-allow: session-export (local metadata only)
     role = None
     action = None
@@ -48,7 +48,8 @@ def project_event(event):
     if kind == "PreToolUse":
         tool = event.get("tool_name")
         if isinstance(tool, str):
-            role, action, label = TOOLS.get(tool, (None, None, None))
+            projected = activity.classify(tool, event.get("tool_input"))
+            role, action, label = projected["role"], projected["action"], projected["label"]
     elif kind == "SubagentStart":
         agent_type = event.get("agent_type")
         if agent_type in ROLES:

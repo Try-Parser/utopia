@@ -38,7 +38,7 @@ class CodexHookTests(unittest.TestCase):
         self.assertEqual(unknown["state"], "working")
         self.assertNotIn("role", unknown)
         for event, state in (("SessionStart", "idle"), ("UserPromptSubmit", "working"),
-                             ("Stop", "waiting"), ("Interrupt", "waiting"), ("SessionEnd", "ended")):
+                             ("Stop", "idle"), ("Interrupt", "waiting"), ("SessionEnd", "ended")):
             self.assertEqual(bridge.project_event(self.event(event))["state"], state)
         self.assertIsNone(bridge.project_event(self.event("PermissionRequest")))
 

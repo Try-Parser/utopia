@@ -1,0 +1,5 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),D=require('./department-routing.js'),contract=require('./department-routing.contract.json'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+test('department routing follows provider-neutral reported activity golden vectors',()=>{
+ assert.equal(contract.version,2);assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname,'department-routing.contract.json'),'utf8').replace(/\r\n/g,'\n')).digest('hex'),'d9c55464fe135354e869cbb878ccea1a7bdf55c564e1c552e3b680a28bd1e82d');
+ for(const vector of contract.vectors){const before=JSON.stringify(vector.actor),value=D.classify(vector.actor);assert.equal(value.role,vector.role,vector.name);assert.equal(JSON.stringify(vector.actor),before,'routing never changes original source input');for(const provider of ['Codex','Claude Code','Other local provider'])assert.equal(D.classify({...vector.actor,provider}).role,vector.role,'provider does not choose the department');}
+});

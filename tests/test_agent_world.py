@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import hashlib
+import re
 from pathlib import Path
 import tempfile
 import threading
@@ -87,6 +88,18 @@ class AgentWorldTests(unittest.TestCase):
                 self.assertEqual(response.status, 200)
                 self.assertIn(b"Utopia Cyberworld", response.read())
                 self.assertIn("frame-ancestors 'none'", response.headers["Content-Security-Policy"])
+            # Every executable dependency declared by the shipped page must be
+            # available through the real allowlisted server, with exact bytes.
+            html = (world.ASSETS / "index.html").read_text(encoding="utf-8")
+            scripts = re.findall(r'<script\b[^>]*\bsrc="([^"]+)"', html)
+            self.assertIn("department-routing.js", scripts)
+            self.assertLess(scripts.index("department-routing.js"), scripts.index("office-model.js"))
+            for script in scripts:
+                with self.subTest(script=script), urlopen(base + "/" + script) as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertIn("text/javascript", response.headers["Content-Type"])
+                    self.assertIn("no-store", response.headers["Cache-Control"])
+                    self.assertEqual(response.read(), (world.ASSETS / script).read_bytes())
             with urlopen(base + "/api/runs") as response:
                 self.assertEqual(len(json.load(response)["runs"]), 1)
             for asset in ("/office-3d.js", "/office-art.js", "/office-reference-interior.js", "/office-reference-cast.js", "/vendor/three.min.js"):

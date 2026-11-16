@@ -31,7 +31,7 @@ function checkedPath(g,start,target){
 function withGeometry(g,run){M.configure(g);try{run();}finally{M.configure(null);}}
 
 test('golden circulation has seven closed enclosures with one hallway-facing door each',()=>{
- const g=O.layout();assert.equal(golden.version,9);assert.deepEqual({width:g.width,height:g.height},golden.world);
+ const g=O.layout();assert.equal(golden.version,10);assert.deepEqual({width:g.width,height:g.height},golden.world);
  assert.equal(g.enclosures.length,7);assert.equal(new Set(g.enclosures.map(r=>r.roomId)).size,7);assert.equal(g.doorways.length,7);
  assert.deepEqual(g.corridors,golden.circulation.corridors);
  for(const expected of golden.circulation.doors){const door=g.doorways.find(d=>d.roomId===expected.roomId);assert.ok(door);assert.equal(door.side,expected.side);assert.deepEqual(door.center,{x:expected.x,y:expected.y});assert.equal(door.width,golden.circulation.doorWidth);}
@@ -68,7 +68,7 @@ test('public reception arrivals and departures stay outside unrelated closed dep
 });
 
 test('expanded and retained pods and conference overflow keep hallway routes that actually finish',()=>{
- const actors=[...O.roles,'shared'].flatMap(role=>Array.from({length:6},(_,i)=>({id:`hall-${role}-${i}`,role:role==='shared'?null:role,working:true,state:'adapter-working'})));
+ const actors=O.roles.flatMap(role=>Array.from({length:6},(_,i)=>({id:`hall-${role}-${i}`,role,working:true,state:'adapter-working'})));
  actors.push(...Array.from({length:19},(_,i)=>({id:`hall-wait-${i}`,role:'planner',awaitingHuman:true,state:'adapter-waiting'})));
  const assigned=O.assignWorkstations(actors,[]),expanded=O.layout(actors,assigned),retained=O.layout([],assigned,expanded.conferenceSeats);
  assert.ok(expanded.height>golden.world.height);assert.ok(expanded.conferenceSeats.length>8);assert.deepEqual(retained.stations,assigned.map(({occupant,...seat})=>seat));

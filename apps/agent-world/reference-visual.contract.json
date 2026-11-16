@@ -1,8 +1,8 @@
 {
-  "version": 9,
+  "version": 10,
   "reference": "exec-bc79bd86-ae63-4001-a628-39e72e19644c.png",
-  "layoutVersion": 9,
-  "referenceKitVersion": 4,
+  "layoutVersion": 10,
+  "referenceKitVersion": 5,
   "composition": {
     "rear": [
       "planner",
@@ -20,7 +20,7 @@
     ],
     "hall": "central",
     "reception": "front-center",
-    "support": "public-reception-annex",
+    "support": "public-reception-without-workstations",
     "frontage": "glazed-with-open-entrance"
   },
   "materials": {
@@ -55,8 +55,7 @@
     "builder": 4,
     "reviewer": 2,
     "qa": 2,
-    "security": 3,
-    "shared": 1
+    "security": 3
   },
   "geometry": {
     "rearDevelopmentBounds": [
@@ -72,47 +71,6 @@
       270,
       270
     ],
-    "sharedAnnexBounds": [
-      710,
-      1160,
-      1150,
-      1840
-    ],
-    "sharedCounter": {
-      "key": "shared:0",
-      "reception": true,
-      "bounds": [
-        790,
-        1670,
-        1070,
-        1740
-      ],
-      "desk": [
-        930,
-        1705
-      ],
-      "svgScreenHeight": 110,
-      "nativeScreenHeight": 97.5
-    },
-    "sharedHotdesks": [
-      [
-        800,
-        1300
-      ],
-      [
-        1025,
-        1300
-      ],
-      [
-        800,
-        1520
-      ],
-      [
-        1025,
-        1520
-      ]
-    ],
-    "sharedPodPitch": 500,
     "rearCabinet": {
       "rightInset": 30,
       "width": 120,
@@ -206,13 +164,26 @@
           1100
         ]
       ]
+    },
+    "receptionCounter": {
+      "bounds": [
+        790,
+        1670,
+        1070,
+        1740
+      ],
+      "desk": [
+        930,
+        1705
+      ],
+      "workstation": false
     }
   },
   "invariants": [
     "Reference composition applies to the actual navigable 3D world and SVG fallback, not a static populated backdrop",
     "Reception counter and all added blocking furniture have authoritative collision bounds",
     "All four graphic modes preserve actual actors, roles, routes, questions, desk ownership and camera during switching",
-    "Only actual sessions create employees; never fill rooms with fictional workers or conversations",
+    "Actual workers retain real source identities; six labeled NPC reserves use local preset chat and become real mission employees only through explicit user submission",
     "A visual review compares reference-view desktop and close-up screenshots with the supplied board before delivery",
     "Pixel art direction keeps native bubbles, controls and private session text readable"
   ],

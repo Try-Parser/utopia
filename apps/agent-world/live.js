@@ -5,13 +5,13 @@ window.LiveFeed = (() => {
   const notifyError=()=>{healthy=false;latest.clear();for(const set of listeners.values())for(const listener of set)listener.error();};
   function connect(){
     if(source||!listeners.size)return;
-    const current=new EventSource('/api/events');source=current;lastEvent=Date.now();
+    const current=new EventSource('/api/events');source=current;lastEvent=performance.now();
     for(const kind of ['sessions','native'])current.addEventListener(kind,event=>{
-      if(source!==current)return;lastEvent=Date.now();healthy=true;
+      if(source!==current)return;lastEvent=performance.now();healthy=true;
       try{if(event.data.length>24*1024*1024)throw new Error();const value=JSON.parse(event.data);let accepted=false;for(const listener of listeners.get(kind)||[])accepted=listener.data(value)===true||accepted;if(accepted)latest.set(kind,value);else latest.delete(kind);}
       catch(_){latest.delete(kind);for(const listener of listeners.get(kind)||[])listener.error();}
     });
-    current.addEventListener('heartbeat',()=>{if(source===current){lastEvent=Date.now();healthy=true;}});
+    current.addEventListener('heartbeat',()=>{if(source===current){lastEvent=performance.now();healthy=true;}});
     current.onerror=()=>{if(source===current)notifyError();};
   }
   function subscribe(kind,data,error){
@@ -20,7 +20,7 @@ window.LiveFeed = (() => {
     return ()=>{listeners.get(kind)?.delete(listener);if(!listeners.get(kind)?.size)listeners.delete(kind);if(!listeners.size){source?.close();source=null;healthy=false;latest.clear();}};
   }
   function reconnect(){source?.close();source=null;notifyError();connect();}
-  setInterval(()=>{if(source&&Date.now()-lastEvent>12000)reconnect();},1000);
+  setInterval(()=>{if(source&&performance.now()-lastEvent>12000)reconnect();},1000);
   window.addEventListener('pagehide',()=>{source?.close();source=null;notifyError();});
   window.addEventListener('pageshow',connect);
   return {subscribe,reconnect,healthy:()=>healthy};
@@ -35,8 +35,11 @@ window.LiveAgents = (() => {
   const operationErrors = new Map();
   const element = (tag, cls, text) => { const n=document.createElement(tag);n.className=cls||'';if(text!==undefined)n.textContent=text;return n; };
   const terminal = status => ['completed','failed','cancelled','timed-out','interrupted'].includes(status);
+  function validContext(data){
+    return (data.localReadRoots===undefined||Array.isArray(data.localReadRoots)&&data.localReadRoots.length<=32&&data.localReadRoots.every(root=>typeof root==='string'&&root.length>0&&root.length<=1024&&!/[\x00-\x1f]/.test(root)))&&(data.sharedContext===undefined||typeof data.sharedContext==='boolean')&&(data.sharedContext!==true||typeof data.conversationId==='string'&&/^[a-f0-9]{32}$/.test(data.conversationId)&&Number.isSafeInteger(data.memoryRevision)&&data.memoryRevision>=0&&typeof data.hasProjectNotes==='boolean')&&(!Array.isArray(data.jobs)||data.jobs.every(j=>j&&(j.conversationId===undefined||typeof j.conversationId==='string'&&/^[a-f0-9]{32}$/.test(j.conversationId))));
+  }
   function valid(data) {
-    return data && (data.workspaceId==null||typeof data.workspaceId==='string'&&/^[a-f0-9]{32}$/.test(data.workspaceId)) && window.MissionProviders.validProviders(data.providers) && typeof data.enabled==='boolean' && typeof data.allowEdits==='boolean' && ['workspace','token','warning'].every(k=>typeof data[k]==='string'&&data[k].length<=1000) && Array.isArray(data.jobs) && data.jobs.length<=100 && data.jobs.every(j=>j&&(j.provider===undefined||typeof j.provider==='string'&&/^[a-z][a-z0-9-]{0,39}$/.test(j.provider)&&typeof j.providerLabel==='string'&&j.providerLabel.length>0&&j.providerLabel.length<=80)&&typeof j.id==='string'&&/^[a-f0-9]{32}$/.test(j.id)&&window.AgentWorld.ROLES.some(r=>r.id===j.role)&&statuses.includes(j.status)&&['read-only','workspace-write'].includes(j.access)&&typeof j.title==='string'&&j.title.length<=100&&typeof j.activity==='string'&&j.activity.length<=100&&(j.action==null||['command','coding','tool','research','planning','coordination','reporting'].includes(j.action))&&typeof j.result==='string'&&j.result.length<=16000&&['createdAt','updatedAt'].every(k=>typeof j[k]==='string'&&Number.isFinite(Date.parse(j[k])))&&Array.isArray(j.events)&&j.events.length<=80&&j.events.every(e=>e&&typeof e.text==='string'&&e.text.length<=100&&Number.isFinite(Date.parse(e.at))));
+    return data && validContext(data) && (data.documentAttachments==null||Array.isArray(data.documentAttachments)&&data.documentAttachments.length<=4&&data.documentAttachments.every(kind=>['pdf','docx','xlsx','pptx'].includes(kind))&&new Set(data.documentAttachments).size===data.documentAttachments.length) && (data.workspaceId==null||typeof data.workspaceId==='string'&&/^[a-f0-9]{32}$/.test(data.workspaceId)) && window.MissionProviders.validProviders(data.providers) && typeof data.enabled==='boolean' && typeof data.allowEdits==='boolean' && ['workspace','token','warning'].every(k=>typeof data[k]==='string'&&data[k].length<=1000) && Array.isArray(data.jobs) && data.jobs.length<=100 && data.jobs.every(j=>j&&(j.provider===undefined||typeof j.provider==='string'&&/^[a-z][a-z0-9-]{0,39}$/.test(j.provider)&&typeof j.providerLabel==='string'&&j.providerLabel.length>0&&j.providerLabel.length<=80)&&typeof j.id==='string'&&/^[a-f0-9]{32}$/.test(j.id)&&window.AgentWorld.ROLES.some(r=>r.id===j.role)&&statuses.includes(j.status)&&['read-only','workspace-write'].includes(j.access)&&typeof j.title==='string'&&j.title.length<=100&&typeof j.activity==='string'&&j.activity.length<=100&&(j.action==null||["planning","designing","coding","reviewing","testing","auditing","helping","command","research","tool","coordination","reporting"].includes(j.action))&&typeof j.result==='string'&&j.result.length<=16000&&['createdAt','updatedAt'].every(k=>typeof j[k]==='string'&&Number.isFinite(Date.parse(j[k])))&&Array.isArray(j.events)&&j.events.length<=80&&j.events.every(e=>e&&typeof e.text==='string'&&e.text.length<=100&&Number.isFinite(Date.parse(e.at))));
   }
   async function poll() {
     const current=++generation;
@@ -61,8 +64,8 @@ window.LiveAgents = (() => {
     if(!result||typeof result!=='object'||Array.isArray(result)){const error=new Error('The runner response was invalid. Retry this mission to reconcile it.');error.uncertain=true;throw error;}
     if(!response.ok){const error=new Error(typeof result.error==='string'?result.error:'Mission operation failed');error.definitiveRejection=result.accepted===false;error.uncertain=response.status>=500&&!error.definitiveRejection;throw error;}return result;
   }
-  async function submit(title,brief,role,access,provider) {
-    const payload={title,brief,role,access,provider},key=JSON.stringify(payload);
+  async function submit(title,brief,role,access,provider,replyTo,attachments,conversationId) {
+    const payload={title,brief,role,access,provider,...(replyTo?{replyTo}:{}),...(attachments?.length?{attachments}:{}),...(conversationId?{conversationId}:{})},key=JSON.stringify(payload);
     if(pending&&pending.key!==key)throw new Error('Reconcile the previous mission before changing its provider or task.');
     if(!snapshot.token||!snapshot.enabled&&!pending)throw new Error('Native tasks unavailable. Reconnect the local runner.');
     if(!pending){

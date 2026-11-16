@@ -1,9 +1,9 @@
 {
-  "version": 4,
+  "version": 5,
   "reference": "exec-bc79bd86-ae63-4001-a628-39e72e19644c.png",
-  "layoutVersion": 9,
+  "layoutVersion": 10,
   "workstations": {
-    "appliesTo": "non-reception desks",
+    "appliesTo": "department desks",
     "localWidth": 56,
     "localDepth": 40,
     "desktopHeight": 28,

@@ -16,5 +16,25 @@
     if(job.provider===undefined)return 'Codex';
     return job.providerLabel||job.provider;
   }
-  return {validProviders,selectProvider,jobProvider};
+  function taskIntent(message=''){
+    const text=String(message).trim();
+    const action=/(?:^|[.!?;]\s*|\b(?:and|then)\s+)(?:(?:please|can you|could you|would you|i want you to|i need you to)\s+)*(build|create|add|fix|enhance|optimize|implement|remove|update|change|write|refactor|make|install)\b/i.test(text);
+    if(action)return {role:'builder',mode:'Task',changes:true};
+    const question=/^(?:please\s+)?(why|how|what|when|where|who|is|are|does|do|explain|describe|summarize|tell|show)\b/i.test(text)||/^(can|could|would) you (?:please )?(explain|describe|tell|answer)\b/i.test(text);
+    if(question)return {role:'planner',mode:'Question',changes:false};
+    if(/\b(audit|security|vulnerabilit(?:y|ies))\b/i.test(text))return {role:'security',mode:'Security review',changes:false};
+    if(/\b(test|tests|testing|qa)\b/i.test(text))return {role:'qa',mode:'Testing',changes:false};
+    if(/\b(review|inspect|check)\b/i.test(text))return {role:'reviewer',mode:'Review',changes:false};
+    if(/\b(design|layout|visual|mockup)\b/i.test(text))return {role:'designer',mode:'Design',changes:false};
+    return {role:'planner',mode:'Automatic',changes:true};
+  }
+  function route(providers,{message='',provider='auto',role='planner',access='read-only',allowEdits=false,previousProvider=''}={}){
+    const intent=taskIntent(message),assigned=role==='planner'?intent.role:role;
+    const effectiveAccess=access==='workspace-write'&&allowEdits&&intent.changes&&['planner','builder'].includes(assigned)?'workspace-write':'read-only';
+    const available=providers.filter(p=>p.available&&p.accessModes.includes(effectiveAccess));
+    const preferred=['builder','reviewer','qa','security'].includes(assigned)?['codex','claude']:['claude','codex'];
+    const selected=provider!=='auto'?available.find(p=>p.id===provider):available.find(p=>p.id===previousProvider)||preferred.map(id=>available.find(p=>p.id===id)).find(Boolean)||available[0];
+    return {provider:selected?.id||'',label:selected?.label||'',role:assigned,access:effectiveAccess,mode:role==='planner'?intent.mode:'Assigned specialist',automatic:provider==='auto',model:'Provider default'};
+  }
+  return {validProviders,selectProvider,jobProvider,taskIntent,route};
 });

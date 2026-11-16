@@ -10,7 +10,7 @@ const office=require('./office-model.js');
 const golden=require('./mission-providers.contract.json');
 const state=(id,extra={})=>({id,label:id==='claude'?'Claude Code':id==='codex'?'Codex':id,installed:true,available:true,accessModes:['read-only','workspace-write'],reason:'Installed; login is checked at launch.',...extra});
 test('selection follows every shared independent vector without Codex bias',()=>{
-  assert.equal(createHash('sha256').update(fs.readFileSync(path.join(__dirname,'mission-providers.contract.json'),'utf8').replace(/\r\n/g,'\n')).digest('hex'),'c5f02d56acb88eb4d3a23f1b5d6d7d74735f72d128126732ebdc6845eaacf934');
+  assert.equal(createHash('sha256').update(fs.readFileSync(path.join(__dirname,'mission-providers.contract.json'),'utf8').replace(/\r\n/g,'\n')).digest('hex'),'a69bcf62f1c6b0b867e0f71c51c0c9af8f31d4ea024ab70f2528495f9c6724b5');
   for(const vector of golden.selectionVectors)assert.equal(P.selectProvider(vector.available.map(id=>state(id)),vector.saved),vector.selected,JSON.stringify(vector));
   assert.equal(P.selectProvider([state('claude'),state('codex')],'codex','claude'),'claude','a still available in-progress choice wins over saved choice');
   assert.equal(P.selectProvider([state('claude')],'codex','codex'),'claude');
@@ -112,4 +112,25 @@ test('malformed JSON, scalar/array bodies and wrong acknowledgement IDs never di
     await assert.rejects(h.live.submit('Task','','builder','read-only','claude'),error=>error.name!=='TypeError'&&/invalid/.test(error.message));
     assert.equal(h.live.pending().provider,'claude','malformed rejection cannot authoritatively release a prior unknown mission');
   }
+});
+
+
+test('automatic routing follows task vectors without increasing access',()=>{
+  const both=[state('codex'),state('claude')];
+  for(const v of golden.routingVectors){
+    const route=P.route(both,{message:v.message,access:'workspace-write',allowEdits:true});
+    for(const key of ['role','provider','mode','access'])assert.equal(route[key],v[key],JSON.stringify(v));
+    assert.equal(P.route(both,{message:v.message,access:'read-only',allowEdits:true}).access,'read-only');
+    assert.equal(P.route(both,{message:v.message,access:'workspace-write',allowEdits:false}).access,'read-only');
+  }
+});
+test('automatic routing respects readiness, continuity, manual overrides and capabilities',()=>{
+  const both=[state('codex'),state('claude')];
+  assert.equal(P.route(both,{message:'Fix the bug',previousProvider:'claude'}).provider,'claude');
+  assert.equal(P.route([state('codex'),state('claude',{available:false})],{previousProvider:'claude'}).provider,'codex');
+  assert.equal(P.route(both,{message:'Fix the bug',provider:'claude'}).provider,'claude');
+  assert.equal(P.route([state('codex')],{provider:'claude'}).provider,'','manual override never silently falls back');
+  assert.equal(P.route([state('codex',{accessModes:['read-only']}),state('claude')],{message:'Fix the bug',access:'workspace-write',allowEdits:true}).provider,'claude');
+  assert.equal(P.route([state('gemini',{available:false,accessModes:[]})]).provider,'');
+  assert.equal(P.route([]).provider,'');
 });

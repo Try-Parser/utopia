@@ -1,6 +1,25 @@
+const {minimizeChat}=require('./browser-task-helpers.cjs');
 /* An opt-in adapter, not the office UI, forwards and acknowledges answers. */
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn}=require('node:child_process'),{chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const output=process.env.EVIDENCE_DIR||'/tmp/agent-world-conference';fs.mkdirSync(output,{recursive:true});
+// The reference camera can overlap adjacent conference employees. Click only
+// an exposed lower-body point physically owned by the requested button.
+async function clickEmployeeBody(page,id){
+ const handle=await page.waitForFunction(id=>{
+  const target=document.querySelector('[data-office="'+id+'"]');if(!target)return null;
+  const rect=target.getBoundingClientRect();
+  for(const fy of [.8,.7,.9,.6])for(const fx of [.5,.4,.6,.3,.7,.2,.8,.1,.9]){
+   const x=rect.left+rect.width*fx,y=rect.top+rect.height*fy;
+   if(x<=0||x>=innerWidth||y<=0||y>=innerHeight)continue;
+   const hit=document.elementFromPoint(x,y);
+   if(hit===target&&hit.closest('[data-office]')===target)return{x,y};
+  }
+  return null;
+ },id);
+ const point=await handle.jsonValue();await handle.dispose();
+ assert.equal(await page.evaluate(({id,x,y})=>document.elementFromPoint(x,y)===document.querySelector('[data-office="'+id+'"]'),{id,...point}),true,'lower body hit belongs to exact requested employee');
+ await page.mouse.click(point.x,point.y);
+}
 (async()=>{
  const fixtures=fs.mkdtempSync(path.join(os.tmpdir(),'office-conference-')),server=spawn('python3',['tests/fixtures/agent_world_server.py',fixtures],{stdio:'pipe'}),origin='http://127.0.0.1:8787',records=new Map(),errors=[],answerPosts=[];let browser,timer,renewal,queue=Promise.resolve();
  try{
@@ -12,12 +31,12 @@ const output=process.env.EVIDENCE_DIR||'/tmp/agent-world-conference';fs.mkdirSyn
   const send=async data=>{const response=await context.request.post(origin+'/api/sessions/heartbeat',{headers:await auth(),data});assert.ok(response.ok(),'conference fixture heartbeat accepted');return(await response.json()).id;};
   const report=data=>{const key=JSON.stringify([data.provider,data.sessionId]);if(data.state==='ended')records.delete(key);else records.set(key,data);return enqueue(()=>send(data));};
   timer=setInterval(()=>{if(renewal||!records.size)return;renewal=(async()=>{for(const[key,data]of[...records])await enqueue(()=>records.get(key)===data?send(data):null);})().catch(e=>errors.push('Fixture renewal: '+e.message)).finally(()=>{renewal=null;});},8000);
-  await page.goto(origin);await page.waitForFunction(()=>window.Office3D?.diagnostics?.().active);
+  await page.goto(origin);await minimizeChat(page);await page.waitForFunction(()=>window.Office3D?.diagnostics?.().active);
   const questionText='Which fixture environment? <img src=x onerror=window.conferenceInjected=1>',first={provider:'Conference Adapter Fixture',sessionId:'adapter-question',state:'waiting',role:'builder',taskId:'environment-choice',awaitingHuman:true,acceptsReplies:true,question:{id:'environment-v1',text:questionText,choices:['Development','Staging']},workspace:'/work/demo',pid:null};
   const second={provider:'Conference Copy Fixture',sessionId:'copy-question',state:'waiting',role:'reviewer',awaitingHuman:true,acceptsReplies:false,question:{id:'copy-v1',text:'Which isolated workspace should I use?',choices:[]},workspace:'/work/demo',pid:null};
   const ordinary={provider:'Conference Ordinary Fixture',sessionId:'ordinary-wait',state:'waiting',role:'qa',workspace:'/work/demo',pid:null};
   const firstId=await report(first),secondId=await report(second),ordinaryId=await report(ordinary),actorId='session-'+firstId,dialog=page.locator('#conference-dialog'),answer=page.locator('#conference-answer');
-  await page.waitForFunction(id=>OfficeWorldView.getState().some(a=>a.id===id&&a.awaitingHuman),actorId);await page.locator('[data-office="'+actorId+'"]').click();await page.waitForFunction(id=>document.getElementById('agent-detail').dataset.profileId===id,actorId);
+  await page.waitForFunction(id=>OfficeWorldView.getState().some(a=>a.id===id&&a.awaitingHuman),actorId);await clickEmployeeBody(page,actorId);await page.waitForFunction(id=>document.getElementById('agent-detail').dataset.profileId===id,actorId);assert.equal(await page.locator('[data-profile-field="reference"]').textContent(),firstId,'physical body click opens the exact reported source profile');
   await page.waitForFunction(({id,text})=>document.querySelector('[data-profile-question="'+id+'"]')?.textContent.includes(text),{id:firstId,text:questionText});await page.locator('[data-conference-session="'+firstId+'"]').click();await page.waitForFunction(()=>document.getElementById('conference-dialog').open);
   async function select(id,text){await page.locator('#conference-list [data-question-session="'+id+'"]').click();await page.waitForFunction(text=>document.getElementById('conference-question-text').textContent===text,text);}
   await select(firstId,questionText);assert.equal(await page.locator('#conference-list [data-question-session="'+ordinaryId+'"]').count(),0,'ordinary waiting does not fabricate a question');assert.equal(await dialog.locator('img').count(),0);assert.equal(await page.evaluate(()=>window.conferenceInjected),undefined);assert.ok((await dialog.textContent()).includes('Development'));assert.ok((await dialog.textContent()).includes('Staging'));

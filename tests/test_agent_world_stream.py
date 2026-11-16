@@ -1,11 +1,14 @@
 """Real bounded HTTP streams, background refresh and private-field projection."""
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
 import threading
 import time
+import types
 import unittest
+from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -124,6 +127,137 @@ class StreamTests(unittest.TestCase):
                 break
         self.assertEqual(update["entries"][0].get("action"), "coding")
         self.assertLess(time.monotonic() - started, 2)
+
+
+def controlled_handler(mode):
+    """Exercise the actual HTTP handler with controlled transport/time edges."""
+    capacity = world.stream.EventStream.MAX_CLIENTS
+    clock = types.SimpleNamespace(now=0)
+
+    class FakeServer:
+        def __init__(self, address, handler):
+            self.server_address, self.RequestHandlerClass = address, handler
+            self.closed = False
+
+        def server_close(self):
+            self.closed = True
+
+    class Feed:
+        def __init__(self):
+            self.stop = threading.Event()
+            self.slots = threading.BoundedSemaphore(capacity)
+            self.calls, self.closed = 0, False
+
+        def start(self):
+            pass
+
+        def next(self, _version):
+            self.calls += 1
+            seconds = [1, 299, 301, 602]
+            if mode == "closed" or self.calls > len(seconds):
+                self.stop.set()
+                return self.calls, {}, True
+            clock.now = seconds[self.calls - 1]
+            if mode in ("sessions-only", "native-only"):
+                return self.calls, {
+                    "sessions": json.dumps({"revision": self.calls if mode == "sessions-only" else 1}).encode(),
+                    "native": json.dumps({"result": "fixture" * 1000, "revision": self.calls if mode == "native-only" else 1}).encode(),
+                }, False
+            return self.calls, {"sessions": json.dumps({"fixtureSecond": clock.now}).encode()}, False
+
+        def close(self):
+            self.closed = True
+            self.stop.set()
+
+    class Writer(io.BytesIO):
+        def write(self, value):
+            if mode == "write-error" and value.startswith(b"event:"):
+                raise OSError("Synthetic closed transport")
+            return super().write(value)
+
+    feed = Feed()
+    if mode == "stopped":
+        feed.stop.set()
+    held = capacity if mode == "full" else 0
+    for _ in range(held):
+        assert feed.slots.acquire(blocking=False)
+    with mock.patch.object(world, "ThreadingHTTPServer", FakeServer), mock.patch.object(world.stream, "EventStream", return_value=feed), mock.patch.object(world, "time", types.SimpleNamespace(monotonic=lambda: clock.now)):
+        server = world.make_server(Path("/unused-stream-fixture"), 0)
+        handler = object.__new__(server.RequestHandlerClass)
+        codes, headers, timeouts = [], [], []
+        handler.server = server
+        handler.connection = types.SimpleNamespace(settimeout=timeouts.append)
+        handler.wfile = Writer()
+        handler.send_response = codes.append
+        handler.send_header = lambda *args: headers.append(args)
+        handler.end_headers = lambda: None
+        try:
+            handler.send_events()
+            available = 0
+            while feed.slots.acquire(blocking=False):
+                available += 1
+            for _ in range(available):
+                feed.slots.release()
+            return {"status": codes, "headers": headers, "timeouts": timeouts,
+                    "available": available, "calls": feed.calls,
+                    "body": handler.wfile.getvalue()}
+        finally:
+            server.server_close()
+            handler.wfile.close()
+            for _ in range(held):
+                feed.slots.release()
+            assert server.closed and feed.closed
+
+
+class HandlerLifetimeTests(unittest.TestCase):
+    def test_session_updates_do_not_retransmit_unchanged_native_history(self):
+        result = controlled_handler("sessions-only")
+        self.assertEqual(result["body"].count(b"event: sessions\n"), 4)
+        self.assertEqual(result["body"].count(b"event: native\n"), 1)
+        self.assertEqual(result["body"].count(b"event: heartbeat"), 4)
+
+    def test_native_updates_do_not_retransmit_sessions_and_reconnect_gets_initial_snapshots(self):
+        for _ in range(2):
+            result = controlled_handler("native-only")
+            self.assertEqual(result["body"].count(b"event: native\n"), 4)
+            self.assertEqual(result["body"].count(b"event: sessions\n"), 1)
+            self.assertIn(b'"revision": 1', result["body"])
+
+    def test_healthy_stream_continues_across_five_and_ten_minutes(self):
+        result = controlled_handler("healthy")
+        self.assertEqual(result["status"], [200])
+        self.assertIn(("Content-Type", "text/event-stream"), result["headers"])
+        for second in [1, 299, 301, 602]:
+            self.assertIn(json.dumps({"fixtureSecond": second}).encode(), result["body"])
+        self.assertEqual(result["body"].count(b"event: heartbeat"), 4)
+        self.assertEqual(result["calls"], 5)
+        self.assertEqual(result["timeouts"], [5])
+        self.assertEqual(result["available"], world.stream.EventStream.MAX_CLIENTS)
+
+    def test_stopped_feed_never_takes_a_client_slot(self):
+        result = controlled_handler("stopped")
+        self.assertEqual(result["status"], [503])
+        self.assertEqual(result["calls"], 0)
+        self.assertEqual(result["available"], world.stream.EventStream.MAX_CLIENTS)
+
+    def test_full_admission_never_releases_an_unowned_slot(self):
+        result = controlled_handler("full")
+        self.assertEqual(result["status"], [503])
+        self.assertEqual(result["calls"], 0)
+        self.assertEqual(result["available"], 0)
+
+    def test_closed_feed_releases_its_slot_without_sending_another_frame(self):
+        result = controlled_handler("closed")
+        self.assertEqual(result["calls"], 1)
+        self.assertNotIn(b"event:", result["body"])
+        self.assertEqual(result["timeouts"], [5])
+        self.assertEqual(result["available"], world.stream.EventStream.MAX_CLIENTS)
+
+    def test_write_error_releases_its_slot_with_existing_write_timeout(self):
+        result = controlled_handler("write-error")
+        self.assertEqual(result["calls"], 1)
+        self.assertEqual(result["timeouts"], [5])
+        self.assertEqual(result["available"], world.stream.EventStream.MAX_CLIENTS)
 
 
 if __name__ == "__main__":

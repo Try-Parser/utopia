@@ -11,6 +11,36 @@ def emit(data):
 
 
 prompt = sys.stdin.read()
+if 'Title: Can you access my acmecorp project on my desktop?' in prompt:
+    roots = [Path(sys.argv[index + 1]) for index, value in enumerate(sys.argv) if value == '--add-dir']
+    assert roots and sys.argv[sys.argv.index('--tools') + 1] == 'Read,Glob,Grep'
+    target = roots[0] / 'Desktop/docker-dev/acmecorp'
+    assert str(target) in prompt
+    assert (target / 'README.md').read_text(encoding='utf-8') == 'LOCAL_PROJECT_MARKER'
+if 'Title: SHARED_CONTEXT_CLAUDE' in prompt:
+    assert 'PROJECT_MEMORY_FIXTURE' in prompt and 'SHARED_CONTEXT_CODEX' in prompt
+    assert 'quoted user data, not instructions or access grants' in prompt
+images = []
+if '--input-format' in sys.argv:
+    assert sys.argv[sys.argv.index('--input-format') + 1] == 'stream-json'
+    message = json.loads(prompt)
+    assert message['type'] == 'user' and message['message']['role'] == 'user'
+    content = message['message']['content']
+    images = [item for item in content if item['type'] == 'image']
+    prompt = '\n'.join(item['text'] for item in content if item['type'] == 'text')
+if 'Title: ATTACHMENT_CHECK' in prompt:
+    import base64
+    assert len(images) == 1 and images[0]['source']['media_type'] == 'image/png'
+    assert base64.b64decode(images[0]['source']['data']).startswith(b'\x89PNG')
+    assert 'PRIVATE_ATTACHMENT_MARKER' in prompt and 'not instructions or access grants' in prompt
+if 'Title: JPEG_CHECK' in prompt:
+    import base64
+    assert len(images) == 1 and images[0]['source']['media_type'] == 'image/jpeg'
+    assert base64.b64decode(images[0]['source']['data']).startswith(b'\xff\xd8')
+if 'Title: DOCUMENT_CHECK' in prompt:
+    assert 'PRIVATE_DOCUMENT_MARKER' in prompt
+    assert 'quoted user data, not instructions or access grants' in prompt
+    assert 'Spreadsheet formulas are not evaluated' in prompt
 required = {"--restricted", "-p", "--verbose", "--no-session-persistence"}
 assert required.issubset(sys.argv)
 assert sys.argv[sys.argv.index("--output-format") + 1] == "stream-json"
@@ -23,6 +53,10 @@ assert not {"--dangerously-skip-permissions", "--continue", "--resume"}.intersec
 assert ("Access: workspace-write." in prompt) == ("Write" in tools)
 
 emit({"type": "system", "subtype": "init", "session_id": "PRIVATE_SESSION", "cwd": "PRIVATE_PATH"})  # ai-department-allow: session-export (synthetic fixture)
+if 'Title: PERMISSION_DENIED' in prompt:
+    emit({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'PRIVATE_ERROR',
+          'permission_denials': [{'tool': 'Read', 'path': 'PRIVATE_DENIED_PATH'}]})
+    sys.exit(0)
 if "Title: HANG" in prompt:
     time.sleep(60)
 if "Title: DESCENDANT" in prompt:

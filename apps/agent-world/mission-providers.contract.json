@@ -1,11 +1,24 @@
 {
-  "version": 1,
-  "providerFields": ["id", "label", "installed", "available", "accessModes", "reason"],
-  "launchAdapters": ["codex", "claude"],
-  "accessModes": ["read-only", "workspace-write"],
+  "version": 2,
+  "providerFields": [
+    "id",
+    "label",
+    "installed",
+    "available",
+    "accessModes",
+    "reason"
+  ],
+  "launchAdapters": [
+    "codex",
+    "claude"
+  ],
+  "accessModes": [
+    "read-only",
+    "workspace-write"
+  ],
   "selection": {
     "oneAvailable": "select automatically",
-    "severalAvailable": "restore available saved choice, otherwise require a choice",
+    "severalAvailable": "chat defaults to automatic task routing; optional manual override uses selectionVectors",
     "noneAvailable": "disable launch and show detection state",
     "legacyRequestWithoutProvider": "resolve only when one launch adapter is available",
     "retry": "reconcile the original request and pinned provider before any new selection",
@@ -19,7 +32,14 @@
     "exposeExecutablePaths": false,
     "unsupportedInstalled": "show installed with adapter-needed reason; unavailable for mission launch"
   },
-  "normalizedEvents": ["started", "activity", "answer", "completed", "failed", "change"],
+  "normalizedEvents": [
+    "started",
+    "activity",
+    "answer",
+    "completed",
+    "failed",
+    "change"
+  ],
   "invariants": [
     "Launch commands are trusted server-side argument arrays with shell disabled, never browser-supplied commands",
     "Provider identity is pinned to a mission, persisted, included in idempotency and preserved in office employees",
@@ -32,14 +52,131 @@
     "Existing Codex-only history is migrated as Codex; unknown provider history is not relabeled as Codex"
   ],
   "selectionVectors": [
-    {"available": ["claude"], "saved": null, "selected": "claude"},
-    {"available": ["codex", "claude"], "saved": "claude", "selected": "claude"},
-    {"available": ["codex", "claude"], "saved": null, "selected": ""},
-    {"available": ["claude"], "saved": "codex", "selected": "claude"},
-    {"available": [], "saved": "codex", "selected": ""}
+    {
+      "available": [
+        "claude"
+      ],
+      "saved": null,
+      "selected": "claude"
+    },
+    {
+      "available": [
+        "codex",
+        "claude"
+      ],
+      "saved": "claude",
+      "selected": "claude"
+    },
+    {
+      "available": [
+        "codex",
+        "claude"
+      ],
+      "saved": null,
+      "selected": ""
+    },
+    {
+      "available": [
+        "claude"
+      ],
+      "saved": "codex",
+      "selected": "claude"
+    },
+    {
+      "available": [],
+      "saved": "codex",
+      "selected": ""
+    }
   ],
   "sources": {
     "claudeCli": "https://code.claude.com/docs/en/cli-reference",
     "claudePermissions": "https://code.claude.com/docs/en/permissions"
-  }
+  },
+  "automaticRouting": {
+    "model": "Use the selected provider configured default; never invent model availability",
+    "role": "Bounded local intent hints; the assigned assistant interprets the full request",
+    "access": "Never exceed explicit user access or server allowEdits; questions and inspections stay read-only",
+    "continuity": "Prefer a retained same-provider conversation when ready and compatible",
+    "policy": "Prefer Codex for coding/review/test/security; Claude for questions/design/planning; otherwise a ready compatible adapter",
+    "retry": "Resolve to concrete provider/role/access before LiveAgents pins the request; never reroute an uncertain or queued message"
+  },
+  "routingVectors": [
+    {
+      "message": "Why is the app slow?",
+      "role": "planner",
+      "provider": "claude",
+      "mode": "Question",
+      "access": "read-only"
+    },
+    {
+      "message": "Can you fix the bug?",
+      "role": "builder",
+      "provider": "codex",
+      "mode": "Task",
+      "access": "workspace-write"
+    },
+    {
+      "message": "Review the changes",
+      "role": "reviewer",
+      "provider": "codex",
+      "mode": "Review",
+      "access": "read-only"
+    },
+    {
+      "message": "Audit security",
+      "role": "security",
+      "provider": "codex",
+      "mode": "Security review",
+      "access": "read-only"
+    },
+    {
+      "message": "Run the tests",
+      "role": "qa",
+      "provider": "codex",
+      "mode": "Testing",
+      "access": "read-only"
+    },
+    {
+      "message": "Design a layout",
+      "role": "designer",
+      "provider": "claude",
+      "mode": "Design",
+      "access": "read-only"
+    },
+    {
+      "message": "Explain how to fix the code",
+      "role": "planner",
+      "provider": "claude",
+      "mode": "Question",
+      "access": "read-only"
+    },
+    {
+      "message": "Why is the sidebar broken? Please fix it.",
+      "role": "builder",
+      "provider": "codex",
+      "mode": "Task",
+      "access": "workspace-write"
+    },
+    {
+      "message": "Please explain this project",
+      "role": "planner",
+      "provider": "claude",
+      "mode": "Question",
+      "access": "read-only"
+    },
+    {
+      "message": "Can you please explain this project?",
+      "role": "planner",
+      "provider": "claude",
+      "mode": "Question",
+      "access": "read-only"
+    },
+    {
+      "message": "Explain this error and fix it",
+      "role": "builder",
+      "provider": "codex",
+      "mode": "Task",
+      "access": "workspace-write"
+    }
+  ]
 }

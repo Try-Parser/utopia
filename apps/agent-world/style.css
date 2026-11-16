@@ -49,7 +49,7 @@ body[data-mode=office] .game-hud,body[data-mode=office] .game-controls,body[data
 dialog{border:2px solid #829571;border-radius:5px;width:min(470px,calc(100% - 28px));max-height:calc(100dvh - 30px);overflow:auto;padding:24px;background:#f6f5e9;color:var(--ink);box-shadow:6px 6px 0 #38513c6e}dialog::backdrop{background:#263f2e80;backdrop-filter:blur(2px)}.dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.dialog-heading h2{font-size:22px}dialog p{font-size:12px;line-height:1.7}dialog label{display:block;font-size:11px;font-weight:650;margin:15px 0 7px}dialog input,dialog textarea,dialog select{width:100%;padding:10px 12px;border:1px solid #bac7ae;background:#fffdf1;font-size:12px;border-radius:3px}dialog textarea{resize:vertical}.dialog-note{color:var(--muted);font-size:10px}dialog .primary{width:100%;margin-top:10px}#game-dialog>button{width:100%;margin-top:10px}#talk-description{white-space:pre-line}
 @keyframes work{50%{transform:translateY(-2px) rotate(3deg)}}@keyframes idle{50%{transform:translateY(-1px)}}@keyframes walk{50%{transform:translateY(-3px) rotate(4deg)}}
 @media(max-width:850px){main{padding:0 10px 8px}.connection-health{font-size:10px}.toolbar{flex-wrap:wrap}.mode-switch button{font-size:11px;padding:8px 9px}.team-panel{width:270px}.office-hud{font-size:10px}.office-hud>span{display:none}}
-@media(max-width:560px){main{min-height:700px;gap:6px}.heading{gap:8px;padding-top:10px}.title-lockup{gap:8px}h1{font-size:16px}.world-logo{width:30px;height:30px;font-size:23px}.subtitle{font-size:9px}.header-actions{gap:7px}.connection-health{position:absolute;top:65px;right:15px;font-size:9px}#team-toggle{font-size:11px;min-height:40px}.heading .primary{font-size:10px;padding:10px}.mode-switch{padding-right:60px;gap:2px}.mode-switch button{font-size:10px;padding:7px 8px}.source-details summary{font-size:10px}.office-hud{font-size:9px;line-height:1.6}.workspace-grid{min-height:300px}.panel-heading{padding:9px}.scene-actions{gap:6px}#world-status{font-size:8px;max-width:120px}h2{font-size:11px}.pill{font-size:7px;padding:3px}.scene-actions button{font-size:9px}.world-footer{flex-wrap:wrap;padding:7px 9px;font-size:8px}.world-footer #clock{display:none}.team-panel{left:8px;right:8px;top:45px;bottom:30px;width:auto}.lower-grid{grid-template-columns:1fr;max-height:180px}.activity-panel{border-left:0;border-top:1px solid var(--line)}.tray-hint{font-size:9px}.page-footer{font-size:8px}.page-footer>span:first-child{display:none}.game-hud{gap:7px;font-size:9px;padding:7px}.game-hud .eyebrow{font-size:7px}#game-xp{font-size:8px}.game-hud button{font-size:9px;padding:8px}.game-controls p{font-size:8px}.game-controls>button{font-size:10px;padding:9px}.play-controls button{font-size:10px;padding:7px}.world.zoomed{width:1280px}}
+@media(max-width:560px){main{min-height:700px;gap:6px}.heading{gap:8px;padding-top:10px}.title-lockup{gap:8px}h1{font-size:16px}.world-logo{width:30px;height:30px;font-size:23px}.subtitle{font-size:9px}.header-actions{gap:7px}.connection-health{position:absolute;top:65px;right:15px;font-size:9px}#team-toggle{font-size:11px;min-height:40px}.heading .primary{font-size:10px;padding:10px}.mode-switch{padding-right:60px;gap:2px}.mode-switch button{font-size:10px;padding:7px 8px}.source-details summary{font-size:10px}.office-hud{font-size:9px;line-height:1.6}.workspace-grid{min-height:300px}.panel-heading{padding:9px}.scene-actions{gap:6px}#world-status{font-size:8px;max-width:120px}h2{font-size:11px}.pill{font-size:7px;padding:3px}.scene-actions button{font-size:9px}.world-footer{flex-wrap:wrap;padding:7px 9px;font-size:8px}.world-footer #clock{display:none}.team-panel{left:8px;right:8px;top:45px;bottom:30px;width:auto}.lower-grid{grid-template-columns:1fr;max-height:180px}.activity-panel{border-left:0;border-top:1px solid var(--line)}.tray-hint{font-size:9px}.page-footer{font-size:8px}.game-hud{gap:7px;font-size:9px;padding:7px}.game-hud .eyebrow{font-size:7px}#game-xp{font-size:8px}.game-hud button{font-size:9px;padding:8px}.game-controls p{font-size:8px}.game-controls>button{font-size:10px;padding:9px}.play-controls button{font-size:10px;padding:7px}.world.zoomed{width:1280px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}.office-walking .person{animation:none!important}}
 
 /* A cutaway office interior, with observable travel instead of stationary icons. */
@@ -265,8 +265,11 @@ dialog{background:#213c4a;border-color:#617b8b;color:#e6edf0;border-radius:11px;
 
 /* The live floor fills the window; controls and evidence open over it. */
 html,body{width:100%;height:100%;overflow:hidden}
-main{position:relative;width:100%;height:100dvh;min-height:0;max-width:none;margin:0;padding:0;gap:0;overflow:hidden}
-.rail,.topbar,.page-footer{display:none}
+main{--office-credits-space:calc(28px + env(safe-area-inset-bottom,0px));position:relative;width:100%;height:100dvh;min-height:0;max-width:none;margin:0;padding:0;gap:0;overflow:hidden}
+.rail,.topbar{display:none}
+.page-footer{position:absolute;left:8px;right:8px;bottom:max(2px,env(safe-area-inset-bottom,0px));z-index:12;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px 8px;width:auto;min-height:24px;max-width:none;margin:0;padding:2px 8px;border:0;background:linear-gradient(0deg,#101e35e6,transparent);color:#b7cbd1;font-size:10px;line-height:1.4;pointer-events:none}
+.page-footer a{color:#d6e9ee;text-decoration:underline;text-underline-offset:2px;pointer-events:auto}
+.page-footer a:focus-visible{outline:2px solid #f0ce91;outline-offset:3px;border-radius:2px}
 .workspace-grid{position:absolute;inset:0;display:block;min-height:0;gap:0}
 .world-panel{position:absolute;inset:0;border:0;border-radius:0;box-shadow:none}
 .world-scroll{width:100%;height:100%;min-height:0;background:radial-gradient(ellipse at 50% 38%,#344763 0%,#1e304c 48%,#101e35 100%)}
@@ -280,18 +283,18 @@ main{position:relative;width:100%;height:100dvh;min-height:0;max-width:none;marg
 .header-actions .connection-health{position:static;margin:0 7px 0 4px;white-space:nowrap;font-size:10px}
 #office-feed-toggle{display:inline-flex;align-items:center;width:auto;min-height:34px;padding:6px 10px;text-align:center}
 #mobile-flow-count{display:none}
-.toolbar{position:absolute;left:12px;bottom:12px;z-index:12;max-width:calc(100vw - 24px);padding:5px;border:1px solid #78909a99;border-radius:10px;background:#19323edb;box-shadow:0 6px 22px #071a2790;backdrop-filter:blur(10px)}
+.toolbar{position:absolute;left:12px;bottom:calc(12px + var(--office-credits-space));z-index:12;max-width:calc(100vw - 24px);padding:5px;border:1px solid #78909a99;border-radius:10px;background:#19323edb;box-shadow:0 6px 22px #071a2790;backdrop-filter:blur(10px)}
 .office-view{flex-wrap:nowrap;gap:5px;font-size:10px}
 .office-view label{display:none}.camera-hint{display:inline;color:#b7cbd1;white-space:nowrap}@media(max-width:800px){.camera-hint{display:none}}
 .office-view select{min-height:34px;padding:5px 7px;font-size:10px}
 .camera-orbit button{min-width:32px;min-height:32px}
 #conference-focus{min-height:34px;padding:5px 8px;font-size:10px}
 .office-hud{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.world-panel>.panel-heading{position:absolute;right:12px;bottom:12px;z-index:12;width:auto;padding:5px;border:1px solid #78909a99;border-radius:10px;background:#19323edb;box-shadow:0 6px 22px #071a2790;backdrop-filter:blur(10px)}
-.world-panel>.panel-heading h2,.world-panel>.panel-heading #world-status{display:none}
+.scene-control-panel{position:absolute;right:12px;bottom:calc(12px + var(--office-credits-space));z-index:12;width:auto;padding:5px;border:1px solid #78909a99;border-radius:10px;background:#19323edb;box-shadow:0 6px 22px #071a2790;backdrop-filter:blur(10px)}
+.scene-control-panel h2,.scene-control-panel #world-status{display:none}
 .world-panel .scene-actions{gap:5px}
 .world-panel .scene-actions button{min-height:32px;padding:5px 8px;font-size:10px}
-.world-footer{position:absolute;left:50%;bottom:13px;z-index:8;transform:translateX(-50%);padding:6px 10px;border:1px solid #78909a99;border-radius:8px;background:#19323edb;box-shadow:0 6px 22px #071a2790}
+.world-footer{position:absolute;left:50%;bottom:calc(13px + var(--office-credits-space));z-index:8;transform:translateX(-50%);padding:6px 10px;border:1px solid #78909a99;border-radius:8px;background:#19323edb;box-shadow:0 6px 22px #071a2790}
 .world-footer #game-prompt{display:none}
 .office-sidebar,.workspace-grid.inspector-open .team-panel{position:fixed;inset:0 0 0 auto;width:min(390px,100vw);min-width:0;max-width:none;height:100dvh;z-index:30;border:0;border-left:1px solid #67818d;border-radius:0;box-shadow:-18px 0 40px #071a2780}
 .office-sidebar{display:flex;transform:translateX(100%);visibility:hidden;transition:transform .24s ease,visibility .24s ease}
@@ -316,8 +319,8 @@ main{position:relative;width:100%;height:100dvh;min-height:0;max-width:none;marg
   .header-actions{margin-left:auto;gap:3px;padding:3px}
   .header-actions button,#office-feed-toggle{min-height:34px;padding:5px 7px;font-size:9px}
   .header-actions .connection-health{font-size:9px;margin:0 3px}
-  .world-panel>.panel-heading{right:8px;bottom:8px}
-  .toolbar{left:8px;bottom:60px;max-width:calc(100vw - 16px)}
+  .scene-control-panel{right:8px;bottom:calc(8px + var(--office-credits-space))}
+  .toolbar{left:8px;bottom:calc(60px + var(--office-credits-space));max-width:calc(100vw - 16px)}
   .world-footer{display:none}
 }
 @media(max-width:560px){
@@ -325,18 +328,19 @@ main{position:relative;width:100%;height:100dvh;min-height:0;max-width:none;marg
   .title-lockup{display:inline-flex}
   .header-actions{display:flex;flex-wrap:wrap;width:max-content;max-width:100%;margin:5px 0 0;overflow:visible}
   .header-actions .connection-health{width:12px;max-width:12px;overflow:visible;white-space:nowrap;font-size:0;margin:0 3px}
-  .toolbar{bottom:57px;padding:3px}
+  .toolbar{bottom:calc(57px + var(--office-credits-space));padding:3px}
   .office-view{gap:3px}.office-view select{max-width:103px}
   .camera-orbit button{min-width:30px;min-height:30px}
   .camera-orbit output{min-width:28px;font-size:9px}
   #conference-focus{font-size:9px;padding:4px 6px}
-  .world-panel>.panel-heading{left:8px;right:8px;bottom:8px;justify-content:center}
+  .scene-control-panel{left:8px;right:8px;bottom:calc(8px + var(--office-credits-space));justify-content:center}
   .world-panel .scene-actions{margin:auto;justify-content:center;flex-wrap:nowrap}
   .world-panel .scene-actions button{font-size:9px;padding:4px 6px}
 }
 
 /* Optional local music shares the compact header; its panel overlays the floor. */
 .office-music{position:relative;flex-shrink:0;color:#dce8ec;pointer-events:auto}
+.office-music[open]{z-index:1}
 .office-music summary{display:flex;align-items:center;gap:6px;min-height:34px;padding:6px 10px;box-sizing:border-box;border:1px solid #78909a99;border-radius:9px;background:#19323eeb;font-size:11px;cursor:pointer;list-style:none;box-shadow:0 6px 22px #071a2750}
 .office-music summary::-webkit-details-marker{display:none}
 .office-music summary:focus-visible{outline:2px solid #e9c58b;outline-offset:3px}
@@ -405,3 +409,29 @@ body[data-graphics-style=low-poly] .world:not(.webgl-office) svg.office [data-de
 .office-character[data-bubble=social] .worker-action{font-size:10px;white-space:normal}
 .office-character[data-bubble=social] .character-bubble[popover=manual]{width:174px;max-width:174px}
 @media(max-width:560px){.office-character[data-bubble=social] .character-bubble[popover=manual]{width:144px;max-width:144px;max-height:100px}}
+
+/* One flow owns the bottom controls, including after the office is dock-sized. */
+.office-controls{position:absolute;left:12px;right:12px;bottom:calc(12px + var(--office-credits-space));z-index:12;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;pointer-events:none}
+.office-controls>*{pointer-events:auto;min-width:0}
+.office-controls>.toolbar{position:static;width:max-content;max-width:100%;margin:0;flex:0 1 auto}
+.office-controls>.world-footer{position:static;transform:none;margin:0 auto;max-width:100%;overflow-wrap:anywhere;flex:0 1 auto}
+.office-controls>.scene-control-panel{position:static;inset:auto;width:max-content;max-width:100%;margin:0 0 0 auto;flex:0 1 auto}
+.office-controls .office-view,.office-controls .scene-actions{flex-wrap:wrap}
+.office-controls .camera-hint{white-space:normal}
+@media(max-width:800px){.office-controls{left:8px;right:8px;bottom:calc(8px + var(--office-credits-space));gap:6px}}
+@media(max-width:560px) and (max-height:560px){.heading{max-height:100px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;pointer-events:auto}}
+.office-controls>#halloween-toggle{position:static;min-height:40px;border:1px solid #ba916a;border-radius:20px;background:#50344e;color:#ffe2a8;padding:7px 13px;font-size:12px;flex:0 0 auto}
+.office-controls>#halloween-toggle[aria-pressed=false]{background:#263e4b;color:#cad8dc;border-color:#607681}
+body[data-halloween=true] .world-scroll{background:radial-gradient(ellipse at 50% 45%,#45324830,transparent 70%)}
+.project-floors{flex-wrap:wrap;gap:5px}
+#project-show-all{font-size:10px;min-height:27px;padding:4px 9px;border:1px solid #c6a577;border-radius:8px;background:#4a3a36;color:#ffe6bf}
+#project-show-all[hidden]{display:none}
+
+/* Optional holiday outfits belong to the coworker, never the camera overlay. */
+.halloween-costume{display:none;position:absolute;pointer-events:none;z-index:4;left:1px;top:-7px;width:30px;height:12px}
+body[data-halloween=true] .office-character .halloween-costume{display:block}
+body[data-halloween=true] .office-character[data-costume=witch] .halloween-costume{background:#493055;border-radius:50%;height:5px}
+body[data-halloween=true] .office-character[data-costume=witch] .halloween-costume:before{content:"";position:absolute;bottom:2px;left:5px;border-left:10px solid transparent;border-right:8px solid transparent;border-bottom:22px solid #54315e;transform:rotate(-10deg)}
+body[data-halloween=true] .office-character[data-costume=pumpkin] .halloween-costume{background:#e98732;border-radius:50%;box-shadow:inset 6px 0 #b95327,inset -6px 0 #cd672a;top:-8px}
+body[data-halloween=true] .office-character[data-costume=pumpkin] .halloween-costume:before{content:"";position:absolute;left:14px;top:-6px;width:4px;height:8px;background:#61734d;transform:rotate(12deg)}
+body[data-halloween=true] .office-character[data-costume=vampire] .halloween-costume{top:17px;background:#702c48;clip-path:polygon(0 0,50% 35%,100% 0,90% 100%,10% 100%);height:24px;z-index:1}

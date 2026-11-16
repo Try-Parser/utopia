@@ -39,6 +39,73 @@ class LiveTests(unittest.TestCase):
     def request(self, title="Mission", key="a", **options):
         return {"requestId": key * 32, "title": title, "brief": "User goal", "role": "builder", "access": "read-only", **options}
 
+    def test_message_intent_guidance_preserves_explicit_access_for_every_specialist(self):
+        # Offline prompt contract only: this does not grade real model decisions.
+        manager = self.manager()
+        for role in live.ROLES:
+            for message in ("Why is the sidebar narrow?", "Can you fix the sidebar?", "Change it"):
+                with self.subTest(role=role, message=message):
+                    prompt = manager._prompt(self.request(role=role, brief=message))
+                    self.assertIn("For a question, explanation, greeting or discussion, answer directly in chat", prompt)
+                    self.assertIn("including 'can you fix/build/update...'", prompt)
+                    self.assertIn("ask one concise clarification instead of guessing", prompt)
+                    self.assertIn("Never infer elevated access", prompt)
+                    self.assertIn("Access: read-only. In read-only mode, inspect and advise without editing.", prompt)
+                    self.assertIn("No commits, pushes, deployment, external messages", prompt)
+                    self.assertTrue(prompt.endswith(f"Brief: {message}\n"))
+
+    def test_followup_context_is_bounded_private_and_survives_restart(self):
+        manager = self.manager()
+        self.assertIs(manager.view()["conversationContext"], True)
+        parent = None
+        for index, key in enumerate("abcde"):
+            request = self.request(title=f"Turn {index}", brief=f"Message {index}", key=key, provider="codex",
+                                   **({"replyTo": parent} if parent else {}))
+            job = manager.submit(request)
+            self.wait(manager, job["id"])
+            parent = job["id"]
+        with manager.lock:
+            for job in manager.jobs:
+                job["result"] = "Answer " + "x" * 3000
+            manager._save()
+        current = manager.jobs[-1]
+        prompt = manager._prompt(current)
+        quoted = prompt.split("answers may be truncated):\n", 1)[1].split("\n", 1)[0]
+        context = json.loads(quoted)
+        self.assertEqual(len(context), 3)
+        self.assertEqual([item["user"] for item in context], ["Message 1", "Message 2", "Message 3"])
+        self.assertTrue(all(len(item["assistant"]) == 2000 for item in context))
+        self.assertNotIn('"brief"', json.dumps(manager.view()))
+        self.assertNotIn('"assistant"', json.dumps(manager.view()))
+        self.assertEqual(manager.submit(request)["id"], parent)
+        with self.assertRaises(live.LiveError) as error:
+            manager.submit({key: value for key, value in request.items() if key != "replyTo"})
+        self.assertEqual(error.exception.status, 409)
+        manager.close()
+        restored = self.manager()
+        self.assertEqual(restored.submit(request)["id"], parent)
+        self.assertEqual(restored._prompt(restored.jobs[-1]), prompt)
+
+    def test_followup_rejects_invalid_unknown_and_cross_provider_references(self):
+        manager = self.manager()
+        for value in (None, [], {}, "invalid", "A" * 32):
+            with self.subTest(reference=value), self.assertRaises(live.LiveError):
+                manager.submit(self.request(replyTo=value))
+        with self.assertRaises(live.LiveError) as error:
+            manager.submit(self.request(replyTo="f" * 32))
+        self.assertEqual(error.exception.status, 409)
+        first = manager.submit(self.request(key="b"))
+        self.wait(manager, first["id"])
+        # Exercise the queue boundary with two available offline adapters.
+        original = manager.providers.view
+        manager.providers.view = lambda: [{"id": "claude", "available": True}]
+        try:
+            with self.assertRaises(live.LiveError) as error:
+                manager.submit(self.request(key="c", provider="claude", replyTo=first["id"]))
+            self.assertEqual(error.exception.status, 409)
+        finally:
+            manager.providers.view = original
+
     def wait(self, manager, job_id, statuses=live.TERMINAL):
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
@@ -59,7 +126,7 @@ class LiveTests(unittest.TestCase):
         self.assertIn("Native fixture result", result["result"])
         self.assertNotIn("PRIVATE_", manager.history.read_text())
         self.assertNotIn("brief", manager.view()["jobs"][0])
-        self.assertTrue(any(e["text"] == "Running a command" for e in result["events"]))
+        self.assertTrue(any(e["text"] == "Using terminal" for e in result["events"]))
         self.assertEqual(len(manager.view()["jobs"]), 1)
         with self.assertRaises(live.LiveError) as error:
             manager.submit(self.request(title="Different"))
