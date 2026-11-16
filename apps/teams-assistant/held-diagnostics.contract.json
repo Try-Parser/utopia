@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "description": "Parent-only diagnostic evidence for an integrity-held native attempt; never completion, authority, delivery or replay admission.",
+  "limits": {"objects": 64, "observations": 64, "checks_per_observation": 5, "tool_errors": 16, "browser_failures": 16, "record_bytes": 262144, "records": 64},
+  "storage": "Authenticated private action-ledger row; request/run/object/content commitments use domain-separated private HMAC. Only the owner-private payload maps opaque references to safe object identities. No contents, credentials, raw commands, transcripts or unkeyed protected-content digests.",
+  "failure": "Unavailable, corrupt, invalid or truncated evidence remains incomplete and never changes the hold or permits effects.",
+  "vectors": [
+    {"id":"protected_file_and_config_delta","held":true,"diagnostics":"authenticated","completion":false},
+    {"id":"fresh_parent_assertion_with_independent_hold","held":true,"observations":"retained","completion":false},
+    {"id":"stale_parent_assertion","held":true,"assertion_fresh":false,"completion":false},
+    {"id":"missing_cli_result","held":true,"returncode":null,"completion":false},
+    {"id":"corrupt_or_cross_request_record","held":true,"diagnostics":"unavailable","completion":false},
+    {"id":"object_limit_exceeded","held":true,"diagnostics":"incomplete","completion":false},
+    {"id":"dirty_entry_with_unchanged_status","held":true,"entry_metadata":"retained","completion":false},
+    {"id":"equal_paths_in_two_repositories","held":true,"repository_and_sizes":"retained","completion":false},
+    {"id":"parent_tool_error_limit_exceeded","held":true,"diagnostics":"incomplete","completion":false},
+    {"id":"parent_browser_failure_limit_exceeded","held":true,"diagnostics":"incomplete","completion":false}
+  ]
+}

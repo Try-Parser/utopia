@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "config": {
+    "tenant_id": "11111111-1111-4111-8111-111111111111",
+    "trusted_work_tenants": [{"tenant_id":"22222222-2222-4222-8222-222222222222","email_domains":["company.example"]}]
+  },
+  "cases": [
+    {"name":"home member", "member":{"userId":"home","tenantId":"11111111-1111-4111-8111-111111111111"}, "allowed":true},
+    {"name":"approved company", "member":{"userId":"work","tenantId":"22222222-2222-4222-8222-222222222222","email":"worker@company.example"}, "allowed":true, "fixtureNote":"ai-department-allow: email (synthetic company identity)"},
+    {"name":"domain without tenant", "member":{"userId":"other","tenantId":"33333333-3333-4333-8333-333333333333","email":"worker@company.example"}, "allowed":false, "fixtureNote":"ai-department-allow: email (synthetic company identity)"},
+    {"name":"tenant without domain", "member":{"userId":"work","tenantId":"22222222-2222-4222-8222-222222222222","email":"worker@other.example"}, "allowed":false, "fixtureNote":"ai-department-allow: email (synthetic company identity)"},
+    {"name":"suffix lookalike", "member":{"userId":"work","tenantId":"22222222-2222-4222-8222-222222222222","email":"worker@company.example.other.example"}, "allowed":false, "fixtureNote":"ai-department-allow: email (synthetic company identity)"},
+    {"name":"guest", "member":{"userId":"home","tenantId":"11111111-1111-4111-8111-111111111111","roles":["guest"]}, "allowed":false},
+    {"name":"missing tenant", "member":{"userId":"unknown"}, "allowed":false}
+  ]
+}

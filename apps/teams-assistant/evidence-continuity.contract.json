@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "spec_version": 37,
+  "reference_implementation": "scripts/teams_assistant/evidence_continuity.py",
+  "rules": [
+    "Only trusted coordinator facts select a continuity state. Invalid inputs are restrictive.",
+    "A real owner mention can address the bot independently; it cannot erase an exact matched bot receipt when parent validation fails. Retain that source dependency and unknown state, never known empty.",
+    "Preserve available ancestor scope facts while marking incomplete ancestry restrictive. Current requester and unrelated scopes remain separate.",
+    "An established v2 memory registry requires its pending companion. A surviving target-bound registration witness requires both data files. Missing or corrupt evidence is not first use.",
+    "Only an explicit unregistered bootstrap, valid legacy migration or intact pre-witness pair adoption may initialize registration. Publish a bounded independent witness before the registry/pending pair, preserving all exclusions and active captures.",
+    "All memory readers and mutators share continuity classification. Preserve sticky Codex denial for pending loss, global denial for lost registry history, and never publish replacement empty evidence before denial succeeds.",
+    "No automatic trust reset. Complete erasure of all independent registration/history witnesses cannot be distinguished locally from first use without another surviving registration source. Do not claim that guarantee."
+  ],
+  "witness": {"max_bytes": 1024, "version": 1, "target_binding": "sha256 of normalized absolute registry path", "publish_first": true},
+  "parent_vectors": [
+    {"id":"ordinary_empty","facts":{"matched":false,"fresh":false,"ambiguous":false},"state":"empty"},
+    {"id":"matched_fresh","facts":{"matched":true,"fresh":true,"ambiguous":false},"state":"related"},
+    {"id":"matched_unavailable","facts":{"matched":true,"fresh":false,"ambiguous":false},"state":"unknown"},
+    {"id":"ambiguous_reference","facts":{"matched":false,"fresh":false,"ambiguous":true},"state":"unknown"},
+    {"id":"impossible_fresh_unmatched","facts":{"matched":false,"fresh":true,"ambiguous":false},"state":"unknown"},
+    {"id":"invalid_fact_type","facts":{"matched":"true","fresh":false,"ambiguous":false},"state":"unknown"}
+  ],
+  "memory_vectors": [
+    {"id":"new_bootstrap","registry":"absent","pending":"absent","witness":"absent","state":"bootstrap"},
+    {"id":"legacy_migration","registry":"legacy","pending":"absent","witness":"absent","state":"migrate"},
+    {"id":"intact_v2_adoption","registry":"v2","pending":"valid","witness":"absent","state":"preserve"},
+    {"id":"intact_legacy_adoption","registry":"legacy","pending":"valid","witness":"absent","state":"preserve"},
+    {"id":"established_pair","registry":"v2","pending":"valid","witness":"valid","state":"preserve"},
+    {"id":"established_legacy_pair","registry":"legacy","pending":"valid","witness":"valid","state":"preserve"},
+    {"id":"v2_pending_lost","registry":"v2","pending":"absent","witness":"absent","state":"restrict"},
+    {"id":"registered_pending_lost","registry":"v2","pending":"absent","witness":"valid","state":"restrict"},
+    {"id":"registered_registry_lost","registry":"absent","pending":"valid","witness":"valid","state":"restrict"},
+    {"id":"orphan_pending","registry":"absent","pending":"valid","witness":"absent","state":"restrict"},
+    {"id":"both_data_lost","registry":"absent","pending":"absent","witness":"valid","state":"restrict"},
+    {"id":"interrupted_legacy_publication","registry":"legacy","pending":"absent","witness":"valid","state":"restrict"},
+    {"id":"invalid_registry","registry":"invalid","pending":"valid","witness":"valid","state":"restrict"},
+    {"id":"invalid_pending","registry":"v2","pending":"invalid","witness":"valid","state":"restrict"},
+    {"id":"invalid_witness","registry":"v2","pending":"valid","witness":"invalid","state":"restrict"}
+  ]
+}

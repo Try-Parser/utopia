@@ -1,0 +1,136 @@
+{
+  "version": 2,
+  "scope": "Registration, exact current Store message key, authenticated sender and conversation; opaque references to public/projected receipts only. Quoted narration never supplies execution state.",
+  "admission": "Any other pending, held, failed or uncertain native/work/progress/delivery outcome in this scope requires technically read-only reconciliation. Missing, corrupt, unmapped or over-limit evidence also restricts. No negative remote GET clears an unknown POST.",
+  "first_use": "A positively recorded fresh Store may initialize its empty action ledger. Existing historical evidence unexpectedly missing never means empty. Preserve binding epoch and all old action rows.",
+  "read_only": "Skip action-capable native execution, cached native grants and final native deliveries. The model is tool-free; an application-controlled bounded loop dispatches only exact owned read handlers. Never reserve a write ActionSession, expose shell/browser/inherited MCP or release old holds. Existing final privacy and Teams send reconciliation remain mandatory.",
+  "vectors": [
+    {
+      "scenario": "verified_first_use_empty",
+      "read_only": false
+    },
+    {
+      "scenario": "same_sender_conversation_held_comment",
+      "read_only": true
+    },
+    {
+      "scenario": "completed_native_with_held_child_action",
+      "read_only": true
+    },
+    {
+      "scenario": "same_sender_different_conversation_held",
+      "read_only": false
+    },
+    {
+      "scenario": "same_conversation_different_sender_held",
+      "read_only": false
+    },
+    {
+      "scenario": "only_current_exact_request_pending",
+      "read_only": false
+    },
+    {
+      "scenario": "prior_native_proven_not_started",
+      "read_only": false
+    },
+    {
+      "scenario": "prior_completed_receipts_only",
+      "read_only": false
+    },
+    {
+      "scenario": "unknown_post_then_remote_get_absent",
+      "read_only": true
+    },
+    {
+      "scenario": "historical_action_database_missing",
+      "read_only": true
+    },
+    {
+      "scenario": "current_sender_binding_mismatch",
+      "read_only": true
+    },
+    {
+      "scenario": "prior_scan_overflow_or_unmapped_uncertainty",
+      "read_only": true
+    },
+    {
+      "scenario": "corrupt_or_unavailable_state",
+      "read_only": true
+    },
+    {
+      "scenario": "uncertain_progress_or_reply_send",
+      "read_only": true
+    }
+  ],
+  "read_tools": [
+    "list_workspaces",
+    "search_work",
+    "read_work_file",
+    "current_activity",
+    "search_connected_sources",
+    "search_work_browser",
+    "search_web",
+    "read_web_page",
+    "read_jira_issue_history",
+    "read_confluence_page",
+    "read_pull_request",
+    "read_owner_procedures",
+    "read_cloudwatch_log_groups",
+    "search_cloudwatch_logs",
+    "read_jenkins_job",
+    "read_jenkins_build"
+  ],
+  "invariants": [
+    "Read checks never release or rewrite prior attempts",
+    "Fresh coordinator barriers precede cached native reuse, native admission and every work write/delivery",
+    "Admission is serialized with action reservation; model text cannot grant permission",
+    "Existing holds remain held after read-only replies",
+    "Other healthy scoped conversations retain native work capability",
+    "Full bounded history/context remains available in read-only inference",
+    "Unknown tool or delivery proposals never execute",
+    "Verified completed Jenkins queue and requester-annotation receipts are recognized by semantic action kind; subsequent scoped messages do not become unreadable. Pending, held and failed effects retain the existing reconciliation-only rule.",
+    "Receipt references exposed to inference hash only the validated public projection of legacy secret-derived Jenkins receipts; immutable private originals and unrelated receipt identities stay intact."
+  ],
+  "jenkins_context_vectors": [
+    {
+      "kind": "jenkins",
+      "state": "completed",
+      "read_only": false
+    },
+    {
+      "kind": "jenkins",
+      "state": "pending",
+      "read_only": true
+    },
+    {
+      "kind": "jenkins",
+      "state": "held",
+      "read_only": true
+    },
+    {
+      "kind": "jenkins",
+      "state": "failed",
+      "read_only": true
+    },
+    {
+      "kind": "jenkins_annotation",
+      "state": "completed",
+      "read_only": false
+    },
+    {
+      "kind": "jenkins_annotation",
+      "state": "pending",
+      "read_only": true
+    },
+    {
+      "kind": "jenkins_annotation",
+      "state": "held",
+      "read_only": true
+    },
+    {
+      "kind": "jenkins_annotation",
+      "state": "failed",
+      "read_only": true
+    }
+  ]
+}

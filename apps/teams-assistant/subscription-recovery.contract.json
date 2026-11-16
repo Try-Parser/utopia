@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "reference_implementation": "scripts/teams_assistant/subscription_recovery.py",
+  "minimum_unknown_seconds": 600,
+  "maximum_observation_age_seconds": 30,
+  "rules": [
+    "A missing response remains unknown; absence observations do not prove historical failure or no prior effect.",
+    "Each exact old unconfirmed watch-creation attempt may release at most one fresh normal create after two distinct fresh complete owner-bound Graph lists show no target resource at any callback URL, at least ten minutes after that old attempted creation. A subsequent new unknown has its own ten-minute wait and new observations; this is not a lifetime veto on the configured resource.",
+    "Verify the exact registered account/app/profile and stable row, callback scope and current source eligibility. Malformed, partial, foreign-target, changed or ambiguous observations never release a create.",
+    "Atomically preserve the old unknown attempt and callback metadata in private durable evidence before a compare-and-swap releases the exact unchanged row. A crash or failed CAS cannot repost the old attempt.",
+    "The normal creation path owns the fresh request. No generic POST, global database reset, discarded witness, account grant or business action replay is introduced.",
+    "A recent or unresolved resource remains pending independently; it cannot tear down the new protected receiver/relay or prevent unrelated owned watches from rotating.",
+    "Keep each pending resource's original callback/outcome until reconciled. Do not replace its old binding with an unproved new one.",
+    "Connection status distinguishes working intake from degraded conversation coverage. Full rollout health still requires the declared coverage and recovery to be genuinely ready.",
+    "Catch up the recovered resource through the authenticated normal pipeline, retaining message identities, monitoring boundaries, source membership and delivery deduplication. No old message is blindly requeued.",
+    "Keep loopback/exclusive-port binding, callback challenge and client-state validation, relay executable/profile ownership and non-secret diagnostics unchanged."
+  ],
+  "base": {
+    "row": {
+      "state": "uncertain",
+      "id": null,
+      "expires": 0,
+      "attempted": 1000
+    },
+    "observations": [
+      {
+        "complete": true,
+        "owner_verified": true,
+        "target_matches": 0,
+        "at": 1999
+      },
+      {
+        "complete": true,
+        "owner_verified": true,
+        "target_matches": 0,
+        "at": 2000
+      }
+    ],
+    "now": 2000,
+    "binding_verified": true,
+    "scope_stable": true
+  },
+  "vectors": [
+    {
+      "id": "stale_unknown_two_complete_absences",
+      "replace": {},
+      "allowed": true
+    },
+    {
+      "id": "known_remote_id",
+      "row": {
+        "id": "known-subscription"
+      },
+      "allowed": false
+    },
+    {
+      "id": "recent_unknown",
+      "row": {
+        "attempted": 1500
+      },
+      "allowed": false
+    },
+    {
+      "id": "unknown_attempt_time",
+      "row": {
+        "attempted": 0
+      },
+      "allowed": false
+    },
+    {
+      "id": "retired_resource",
+      "row": {
+        "state": "retired"
+      },
+      "allowed": false
+    },
+    {
+      "id": "renewal_is_not_creation",
+      "row": {
+        "state": "renewing"
+      },
+      "allowed": false
+    },
+    {
+      "id": "one_observation",
+      "observation_count": 1,
+      "allowed": false
+    },
+    {
+      "id": "partial_catalog",
+      "observation": {
+        "complete": false
+      },
+      "allowed": false
+    },
+    {
+      "id": "unverified_owner",
+      "observation": {
+        "owner_verified": false
+      },
+      "allowed": false
+    },
+    {
+      "id": "target_at_any_callback",
+      "observation": {
+        "target_matches": 1
+      },
+      "allowed": false
+    },
+    {
+      "id": "stale_observation",
+      "observation": {
+        "at": 1600
+      },
+      "allowed": false
+    },
+    {
+      "id": "same_observation_reused",
+      "observation": {
+        "at": 2000
+      },
+      "allowed": false
+    },
+    {
+      "id": "binding_changed",
+      "replace": {
+        "binding_verified": false
+      },
+      "allowed": false
+    },
+    {
+      "id": "row_or_callback_changed",
+      "replace": {
+        "scope_stable": false
+      },
+      "allowed": false
+    }
+  ]
+}

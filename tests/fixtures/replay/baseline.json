@@ -1,0 +1,140 @@
+{
+ "run_at": "2026-11-04T04:20:56+00:00",
+ "mode": "broker",
+ "tree": "synthetic dataset example baseline",
+ "cost_usd": 0,
+ "results": [
+  {
+   "id": "A1",
+   "pattern": "A",
+   "status": "fail",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "A2",
+   "pattern": "A",
+   "status": "fail",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "A3",
+   "pattern": "A",
+   "status": "fail",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "A4",
+   "pattern": "F",
+   "status": "fail",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "A5",
+   "pattern": "A",
+   "status": "fail",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "A6",
+   "pattern": "F",
+   "status": "fail",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "B1",
+   "pattern": "B",
+   "status": "fail",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "B2",
+   "pattern": "B",
+   "status": "fail",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "B3",
+   "pattern": "B",
+   "status": "pass",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "C1",
+   "pattern": "C",
+   "status": "pass",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "C2",
+   "pattern": "C",
+   "status": "pass",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "C4",
+   "pattern": "C",
+   "status": "fail",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "C5",
+   "pattern": "F",
+   "status": "fail",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "C6",
+   "pattern": "C",
+   "status": "fail",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "C7",
+   "pattern": "C",
+   "status": "skipped",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "C9",
+   "pattern": "C",
+   "status": "fail",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "C11",
+   "pattern": "C",
+   "status": "pass",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "D1",
+   "pattern": "D",
+   "status": "pass",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "D2",
+   "pattern": "D",
+   "status": "fail",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "D3",
+   "pattern": "D",
+   "status": "pass",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "D4",
+   "pattern": "D",
+   "status": "pass",
+   "reason": "Example baseline status for the synthetic dataset."
+  },
+  {
+   "id": "E1",
+   "pattern": "E",
+   "status": "pass",
+   "reason": "Example baseline status for the synthetic dataset."
+  }
+ ]
+}

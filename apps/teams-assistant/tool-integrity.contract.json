@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "policy": "Only exact coordinator-owned utopia_work reads with a complete native turn can explain concurrent ordinary content/status changes. Unknown provenance and every attempted writer remain write-capable. Protected refs, configuration, missing roots and incomplete scans still hold.",
+  "tools": [
+    {"server": "utopia_work", "tool": "search_connected_sources", "write_capable": false},
+    {"server": "utopia_work", "tool": "read_jira_issue_history", "write_capable": false},
+    {"server": "foreign", "tool": "search_connected_sources", "write_capable": true},
+    {"tool": "search_connected_sources", "write_capable": true},
+    {"server": "utopia_work", "tool": "edit_work_file", "write_capable": true},
+    {"server": "utopia_work", "tool": "run_project_checks", "write_capable": true},
+    {"server": "utopia_work", "tool": "read_unknown", "write_capable": true},
+    {"server": "utopia_work__foreign", "tool": "read_work_file", "write_capable": true}
+  ],
+  "content_exemptions": [
+    {"kind": "content_changed", "complete": true, "writer": false, "exempt": true},
+    {"kind": "status_changed", "complete": true, "writer": false, "exempt": true},
+    {"kind": "entry_added", "after": {"kind": "file", "state": "1.M"}, "complete": true, "writer": false, "exempt": true},
+    {"kind": "entry_modified", "before": {"kind": "file", "state": "1.M"}, "after": {"kind": "file", "state": "1MM"}, "complete": true, "writer": false, "exempt": true},
+    {"kind": "entry_modified", "before": {"kind": "file", "state": "1.M"}, "after": {"kind": "missing", "state": "1.D"}, "complete": true, "writer": false, "exempt": false},
+    {"kind": "entry_modified", "before": {"kind": "file", "state": "1.M"}, "after": {"kind": "file", "state": "2R."}, "complete": true, "writer": false, "exempt": false},
+    {"kind": "entry_added", "after": {"kind": "file", "state": "uUU"}, "complete": true, "writer": false, "exempt": false},
+    {"kind": "entry_removed", "complete": true, "writer": false, "exempt": false},
+    {"kind": "refs_changed", "complete": true, "writer": false, "exempt": false},
+    {"kind": "root_removed", "complete": true, "writer": false, "exempt": false},
+    {"kind": "scan_truncated", "complete": true, "writer": false, "exempt": false},
+    {"kind": "content_changed", "complete": false, "writer": false, "exempt": false},
+    {"kind": "content_changed", "complete": true, "writer": true, "exempt": false}
+  ],
+  "invariants": ["identity cannot change for an invocation id", "failed and unfinished writes count", "unknown item types count as unknown writes", "overlong identity never aliases an allowed read", "held audit retains bounded hashes and completeness without arguments or output"]
+}

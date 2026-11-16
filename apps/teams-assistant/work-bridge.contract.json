@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "policy": {
+    "speaker": "account_owner",
+    "work_voice": "first_person_activity",
+    "owner_activity_requires": "cited_visible_or_final_work_report",
+    "provider_names": "only_when_provenance_requested_or_the_task_subject",
+    "unsupported_completion_allowed": false,
+    "pretend_combined_coverage_allowed": false,
+    "automation_identity": "truthful_when_asked",
+    "personal_data_and_credentials": "blocked"
+  },
+  "grounded_owner_phrases": [
+    "I worked on the billing retry parser.",
+    "Yesterday I focused on the subscription migration mapping.",
+    "I'm working on session detection."
+  ],
+  "unsupported_outcomes": [
+    "I deployed the parser fix.",
+    "I tested everything and it passed.",
+    "I merged the subscription migration."
+  ],
+  "coverage_scenarios": [
+    "giant_tool_row_between_known_target_day_anchor_and_after_day_bound",
+    "claude_timestamp_after_message_keys",
+    "both_provider_parents_advanced_after_requested_day",
+    "internal_subagent_tree_pruned_before_discovery",
+    "provider_with_no_eligible_record_reports_partial_not_inaccessible"
+  ],
+  "negative_authority": [
+    "product_docs_do_not_prove_owner_work",
+    "generic_command_ended_does_not_prove_topic_or_completion",
+    "history_from_other_sender_not_combined"
+  ]
+}

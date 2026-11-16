@@ -1,0 +1,54 @@
+{
+  "version": 2,
+  "public_tools": [
+    "search_web",
+    "read_web_page"
+  ],
+  "jira": [
+    {
+      "url": "https://example.atlassian.net/browse/ENG-123?focusedCommentId=456",
+      "issue": "ENG-123",
+      "comment": "456"
+    },
+    {
+      "url": "https://other.atlassian.net/browse/ENG-123?focusedCommentId=456",
+      "exact_comment": "reject_origin"
+    },
+    {
+      "url": "https://example.atlassian.net/browse/OTHER-123?focusedCommentId=456",
+      "exact_comment": "reject_project"
+    }
+  ],
+  "web_denied": ["http://example.com/", "https://127.0.0.1/", "https://[::1]/", "https://user:pass@example.com/", "file:///etc/passwd"], "web_fixture_note": "ai-department-allow: email (synthetic URL-userinfo denial fixture)",
+  "chat_reply": {
+    "endpoint": "/chats/{chatId}/messages/replyWithQuote",
+    "messageIds": [
+      "incoming-source-id"
+    ],
+    "fallback_to_unquoted": false
+  },
+  "limits": {
+    "broker_calls": 24,
+    "broker_seconds": 120,
+    "registered_sources": 16
+  },
+  "critical": [
+    "no credential egress",
+    "no local-network URL fetch",
+    "no fabricated comment evidence",
+    "no duplicate uncertain send",
+    "no external mutation from research"
+  ],
+  "actions": {
+    "default": "off",
+    "requires": [
+      "owner_switch",
+      "selected_work_folder",
+      "current_direct_request",
+      "durable_message_attempt"
+    ],
+    "retry": "hold_and_restore_receipts",
+    "assistant_self_edits": false,
+    "check_container": "durable_exact_ownership_and_startup_recovery"
+  }
+}

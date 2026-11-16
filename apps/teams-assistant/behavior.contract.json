@@ -1,0 +1,191 @@
+{
+  "version": 10,
+  "defaults": {
+    "display_name": "",
+    "role": "Senior software engineer",
+    "tone": "natural",
+    "length": "balanced",
+    "clarification": "answer_first",
+    "instructions": "",
+    "examples": [],
+    "direct_messages": true,
+    "group_mentions": true,
+    "channel_mentions": true,
+    "general_chat": true,
+    "acknowledgement": true,
+    "acknowledgement_text": "Let me check that for you.",
+    "acknowledgement_delay": 8,
+    "memory_turns": 6,
+    "daily_activity": true,
+    "work_folders": [],
+    "acknowledgement_mode": "natural",
+    "image_analysis": true,
+    "reactions": true,
+    "selective_replies": true,
+    "conversation_learning": true,
+    "discover_channels": false,
+    "web_research": true,
+    "jira_comments": true,
+    "code_edits": false,
+    "project_checks": false,
+    "confluence_edits": true,
+    "jira_comment_writes": true,
+    "jira_issue_writes": true,
+    "pr_reviews": true,
+    "native_timeout_seconds": 900,
+    "native_workspace": "",
+    "native_trigger_scope": "anyone",
+    "native_protected_branches": [],
+    "native_jenkins_jobs": [],
+    "native_jira_projects": [],
+    "native_model_order": ["claude-fable-5-1", "claude-opus-5-5"],
+    "native_effort": {"work": "high", "conversation": "medium"},
+    "native_runs_per_sender_hour": 20,
+    "native_runs_per_sender_day": 100,
+    "native_runs_per_day": 300,
+    "native_queue_depth": 5,
+    "native_delivery_caps": {},
+    "native_watched_repositories": [],
+    "native_chat_timeout_seconds": 600,
+    "native_owner_user_ids": []
+  },
+  "daily_status": [
+    {
+      "question": "What's your DSM now?",
+      "expected": true
+    },
+    {
+      "question": "What did we work on today?",
+      "expected": true
+    },
+    {
+      "question": "Daily standup update please",
+      "expected": true
+    },
+    {
+      "question": "Who are you?",
+      "expected": false
+    },
+    {
+      "question": "Explain Java records",
+      "expected": false
+    }
+  ],
+  "invalid": [
+    {
+      "tone": "anything"
+    },
+    {
+      "direct_messages": "false"
+    },
+    {
+      "memory_turns": 11
+    },
+    {
+      "acknowledgement_delay": -1
+    },
+    {
+      "tools": true
+    },
+    {
+      "work_folders": [
+        "relative/path"
+      ]
+    },
+    {
+      "examples": [
+        {
+          "incoming": "x",
+          "preferred_reply": "y",
+          "tools": true
+        }
+      ]
+    },
+    {
+      "acknowledgement_mode": "random"
+    },
+    {
+      "conversation_learning": "false"
+    },
+    {
+      "discover_channels": "yes"
+    },
+    {
+      "native_timeout_seconds": 59
+    },
+    {
+      "native_workspace": "relative/project"
+    }
+  ],
+  "boundaries": [
+    "Owner preferences cannot expand tools, file scopes, audiences, truthfulness or evidence authority.",
+    "Only sanitized approved-project work activity; no raw session exposure.",
+    "All memory scoped to conversation and sender."
+  ],
+  "work_activity": [
+    {
+      "question": "What are the local agents working on now?",
+      "expected": true
+    },
+    {
+      "question": "What is currently in the local session?",
+      "expected": true
+    },
+    {
+      "question": "What is your DSM?",
+      "expected": true
+    },
+    {
+      "question": "Who are you?",
+      "expected": false
+    },
+    {
+      "question": "What are you doing this weekend?",
+      "expected": false
+    },
+    {
+      "question": "Why can you not read the Claude or Codex history?",
+      "expected": true
+    },
+    {
+      "question": "What work did we do yesterday?",
+      "expected": true
+    },
+    {
+      "question": "Explain the history of the internet",
+      "expected": false
+    },
+    {
+      "question": "What updates are planned for ENG-123 on 2026-11-05?",
+      "expected": false
+    },
+    {
+      "question": "What work is planned for release 2026-11-05?",
+      "expected": false
+    },
+    {
+      "question": "Show tasks scheduled for 2026-11-05",
+      "expected": false
+    },
+    {
+      "question": "What updates happened on ticket ENG-123 on 2026-10-29?",
+      "expected": false
+    },
+    {
+      "question": "What did we work on 2026-10-29?",
+      "expected": true
+    },
+    {
+      "question": "What did we work on October 29?",
+      "expected": true
+    },
+    {
+      "question": "What work happened on ticket ENG-123 on October 29?",
+      "expected": false
+    },
+    {
+      "question": "Show our work history",
+      "expected": true
+    }
+  ]
+}

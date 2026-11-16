@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "rule": "An edit marker is not itself a request failure. Use authenticated identity, latest eligible text and a fresh source snapshot; no stale or duplicate delivery.",
+  "cases": [
+    {
+      "name": "unedited_same_text",
+      "edited": false,
+      "same_text": true,
+      "allowed": true
+    },
+    {
+      "name": "edited_same_text",
+      "edited": true,
+      "same_text": true,
+      "allowed": true
+    },
+    {
+      "name": "deleted",
+      "deleted": true,
+      "same_text": true,
+      "allowed": false
+    },
+    {
+      "name": "sender_changed",
+      "same_sender": false,
+      "same_text": true,
+      "allowed": false
+    },
+    {
+      "name": "identity_changed",
+      "same_id": false,
+      "same_text": true,
+      "allowed": false
+    },
+    {
+      "name": "text_changed_during_inference",
+      "same_text": false,
+      "allowed": false
+    },
+    {
+      "name": "visual_edit_changed_during_inference",
+      "visual": true,
+      "revision_changed": true,
+      "same_text": true,
+      "allowed": false
+    }
+  ],
+  "recovery": {
+    "eligible": "Only undelivered source-change skips on a fresh authenticated eligible re-observation",
+    "held": "Never revive sent, uncertain, sending, draft, manual-reply skips, engagement ignores, membership/scope refusal or unknown progress outcomes"
+  }
+}

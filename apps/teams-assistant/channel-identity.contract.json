@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "rule": "Preserve legacy message key and immutable destination; qualify a colliding reply ID by parent only when both destinations belong to the same team and channel.",
+  "cases": [
+    {
+      "name": "different_parent_same_reply_id",
+      "first_parent": "parent-a",
+      "second_parent": "parent-b",
+      "distinct": true
+    },
+    {
+      "name": "same_parent_same_reply_id",
+      "first_parent": "parent-a",
+      "second_parent": "parent-a",
+      "distinct": false
+    }
+  ],
+  "held": [
+    "sent",
+    "uncertain",
+    "sending",
+    "draft",
+    "manual intervention"
+  ],
+  "migration": "No schema change or reassociation of an existing key; rescans and restart retain both thread identities.",
+  "automated_response_ids": "When guarding owner intervention, both final and progress response IDs are scoped to the exact source destination/parent thread; legacy unfiltered API remains available."
+}

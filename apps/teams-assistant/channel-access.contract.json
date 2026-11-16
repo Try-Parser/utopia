@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "limits": {"teams": 20, "channels": 80, "members": 200, "cache_seconds": 300},
+  "access": [
+    {"name": "missing_channel_login", "channel_signed_in": false, "expected": "permission_required"},
+    {"name": "missing_scope", "omit_scope": "ChannelMessage.Send", "expected": "permission_required"},
+    {"name": "wrong_account", "different_owner": true, "expected": "wrong_account"},
+    {"name": "same_owner_and_grants", "expected": "ready"}
+  ],
+  "rosters": [
+    {"name": "trusted_owner_present", "owner_present": true, "trusted": true, "allowed": true},
+    {"name": "owner_absent", "owner_present": false, "trusted": true, "allowed": false},
+    {"name": "unapproved_participant", "owner_present": true, "trusted": false, "allowed": false}
+  ],
+  "isolation": "Optional channel auth and resource errors never revoke ordinary chat access. All channel reads and writes require the same authenticated owner and current trusted membership.",
+  "recovery": "Use bounded same-resource $top/$expand reply-chain windows. Exhaust all continuations needed to establish the modified-time boundary; otherwise retain the cursor."
+}

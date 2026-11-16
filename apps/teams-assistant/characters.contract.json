@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "default": "3d",
+  "poses": [
+    "idle",
+    "relax",
+    "poke"
+  ],
+  "characters": [
+    {
+      "id": "3d",
+      "name": "Kai",
+      "kind": "Developer",
+      "legacy": true
+    },
+    {
+      "id": "classic",
+      "name": "Kai",
+      "kind": "Classic",
+      "legacy": true
+    },
+    {
+      "id": "nova",
+      "name": "Nova",
+      "kind": "Fox",
+      "file": "chibi-nova-sheet.png",
+      "columns": 3,
+      "size": [
+        1536,
+        1024
+      ],
+      "source_regions": [
+        [
+          0,
+          0,
+          512,
+          1024
+        ],
+        [
+          512,
+          0,
+          523,
+          1024
+        ],
+        [
+          1035,
+          0,
+          501,
+          1024
+        ]
+      ]
+    },
+    {
+      "id": "mochi",
+      "name": "Mochi",
+      "kind": "Robot",
+      "file": "chibi-mochi-sheet.png",
+      "columns": 3,
+      "size": [
+        1536,
+        1024
+      ]
+    }
+  ],
+  "vectors": [
+    {
+      "config": {},
+      "selected": "3d"
+    },
+    {
+      "config": {
+        "companion_style": "classic"
+      },
+      "selected": "classic"
+    },
+    {
+      "config": {
+        "companion_style": "nova"
+      },
+      "selected": "nova"
+    },
+    {
+      "config": {
+        "companion_style": "mochi"
+      },
+      "selected": "mochi"
+    },
+    {
+      "config": {
+        "companion_style": "../outside.png"
+      },
+      "selected": "3d",
+      "save_allowed": false
+    }
+  ]
+}

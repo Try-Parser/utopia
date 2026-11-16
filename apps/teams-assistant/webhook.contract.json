@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "description": "Synthetic Graph resource routing. Subscription authentication is separately required before routing.",
+  "cases": [
+    {"resource": "chats('chat-a')/messages('100')", "subscription": "/chats/chat-a/messages", "destination": {"kind": "chat", "chat_id": "chat-a"}, "message_id": "100"},
+    {"resource": "/chats/chat-a/messages/100", "subscription": "/chats/chat-a/messages", "destination": {"kind": "chat", "chat_id": "chat-a"}, "message_id": "100"},
+    {"resource": "teams('team-a')/channels('channel-a')/messages('100')/replies('101')", "subscription": "/teams/team-a/channels/channel-a/messages", "destination": {"kind": "channel", "team_id": "team-a", "channel_id": "channel-a", "parent_id": "100"}, "message_id": "101"},
+    {"resource": "/teams/team-a/channels/channel-a/messages/100", "subscription": "/teams/team-a/channels/channel-a/messages", "destination": {"kind": "channel", "team_id": "team-a", "channel_id": "channel-a", "parent_id": "100"}, "message_id": "100"},
+    {"resource": "chats('new-chat')", "subscription": "/users/user-a/chats", "destination": {"kind": "discovery", "chat_id": "new-chat"}, "message_id": ""},
+    {"resource": "/users/user-a/chats/new-chat", "subscription": "/users/user-a/chats", "destination": {"kind": "discovery", "chat_id": "new-chat"}, "message_id": ""},
+    {"resource": "/chats/chat-b/messages/100", "subscription": "/chats/chat-a/messages", "reject": true},
+    {"resource": "https://foreign.example/chats/chat-a/messages/100", "subscription": "/chats/chat-a/messages", "reject": true},
+    {"resource": "/chats/chat-a/messages%2F100", "subscription": "/chats/chat-a/messages", "reject": true},
+    {"resource": "/chats/chat-a/messages/../100", "subscription": "/chats/chat-a/messages", "reject": true},
+    {"resource": "/chats/chat-a/messages/100?run=command", "subscription": "/chats/chat-a/messages", "reject": true},
+    {"resource": "/teams/team-a/channels/channel-b/messages/100", "subscription": "/teams/team-a/channels/channel-a/messages", "reject": true}
+  ]
+}

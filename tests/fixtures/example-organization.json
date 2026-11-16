@@ -1,0 +1,63 @@
+{
+  "atlassian": {
+    "base_url": "https://example.atlassian.net",
+    "projects": ["ENG"],
+    "spaces": ["WEB"],
+    "bitbucket_workspace": "example-org",
+    "owner_account_ids": ["557058:0b1c2d3e-0000-4000-8000-000000000001", "557058:0b1c2d3e-0000-4000-8000-000000000002"],
+    "default_team_id": "0b1c2d3e-0000-4000-8000-00000000a001",
+    "new_ticket_mentions": [
+      {"account_id": "557058:0b1c2d3e-0000-4000-8000-000000000003", "name": "Jordan Lee"},
+      {"account_id": "557058:0b1c2d3e-0000-4000-8000-000000000004", "name": "Sam Patel"}
+    ],
+    "fields": {
+      "testing_instructions": "customfield_10031",
+      "affected_pages": "customfield_10032",
+      "rc_ready_prs": "customfield_10033",
+      "team": "customfield_10034",
+      "story_points": "customfield_10035",
+      "test_environment": "customfield_10036",
+      "monitoring_source": "customfield_10037",
+      "sprint": "customfield_10038"
+    },
+    "workflow_rule_memories": ["tickets-stop-at-waiting-for-qa", "never-assign-tasks-to-owner", "jira-workflow"]
+  },
+  "jenkins": {"url": "https://ci.example.test"},
+  "connections": {
+    "oauth_servers": {"example-mcp": {}},
+    "bot_aliases": {"example-mcp": "example-mcp-bot"}
+  },
+  "organization": {
+    "product_name": "WEB",
+    "owner": {
+      "display_names": ["Alex Rivera"],
+      "aliases": ["Alex"],
+      "credential_files": ["~/Desktop/tools-app/.env"],
+      "delivery_credentials": "~/Desktop/work-access.txt"
+    },
+    "hosts": {"console": ["console.example.test"], "auth": "api.example.test"},
+    "environments": {
+      "staging_prefix": "stage",
+      "staging_host_template": "stage{n}.example.test",
+      "release_candidate_aliases": ["release-candidate"]
+    },
+    "accounts": {
+      "web": {"description": "WEB API/MCP account work", "connection": "example-mcp"},
+      "aws": {"description": "AWS/CloudWatch account work", "connection": "cloudwatch"}
+    },
+    "memory": {
+      "operational_procedures": ["do-it-yourself-auth-steps", "console-login-otp-via-outlook", "retry-on-disconnect",
+                                 "console-real-login-drive-recipe", "mcp-project-key-drive-letter-case", "native-mcp-endpoint",
+                                 "staging-e2e-journey", "chrome-close-tabs-after-use"]
+    },
+    "work_collection": "~/Desktop/projects",
+    "consent": {
+      "resource_path": "/workspace/mcp",
+      "scopes": [
+        {"scope": "mcp:access", "label": "Read workspace flows"},
+        {"scope": "mcp:write", "label": "Change workspace flows", "tag": "Live"},
+        {"scope": "mcp:tooling", "label": "Manage tools and knowledge", "tag": "Live Audited", "off_by_default": true}
+      ]
+    }
+  }
+}

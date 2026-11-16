@@ -1,0 +1,691 @@
+{
+  "version": 1,
+  "spec_version": 38,
+  "reference_implementation": "scripts/teams_assistant/model_proposals.py:decision",
+  "scope": "one admitted processing attempt; existing separate engine attempts/quotas remain unchanged and recorded",
+  "rules": [
+    "Origin-typed errors only; generic unknown/invalid_answer labels never authorize recovery.",
+    "At most one recovery token across proposal calls, with original monotonic deadline unchanged.",
+    "Transport repetition requires actual empty-native-tools identity and positive owned-tree/pipe cleanup; identical input/model/schema; no dispatcher or opaque job retry.",
+    "Format correction requires a positively final readonly candidate; final-only, immutable observations/current source registry, fresh coordinator evidence and no further reads/effects.",
+    "Hard privacy/evidence/tool/identity/coordinator/ownership/cleanup/unknown faults take precedence; retain every failed attempt as bounded fixed metadata."
+  ],
+  "vectors": [
+    {
+      "name": "transport_timeout",
+      "input": {
+        "kind": "transport",
+        "code": "transport_timeout",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "repeat_same_inference"
+    },
+    {
+      "name": "transport_start",
+      "input": {
+        "kind": "transport",
+        "code": "transport_start",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "repeat_same_inference"
+    },
+    {
+      "name": "transport_stdin",
+      "input": {
+        "kind": "transport",
+        "code": "transport_stdin",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "repeat_same_inference"
+    },
+    {
+      "name": "transport_read",
+      "input": {
+        "kind": "transport",
+        "code": "transport_read",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "repeat_same_inference"
+    },
+    {
+      "name": "transport_thread_start",
+      "input": {
+        "kind": "transport",
+        "code": "transport_thread_start",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "repeat_same_inference"
+    },
+    {
+      "name": "final_json",
+      "input": {
+        "kind": "readonly_final",
+        "code": "final_json",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": false,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "final_only_correction"
+    },
+    {
+      "name": "final_shape",
+      "input": {
+        "kind": "readonly_final",
+        "code": "final_shape",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": false,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "final_only_correction"
+    },
+    {
+      "name": "final_reply_empty",
+      "input": {
+        "kind": "readonly_final",
+        "code": "final_reply_empty",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": false,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "final_only_correction"
+    },
+    {
+      "name": "final_reply_length",
+      "input": {
+        "kind": "readonly_final",
+        "code": "final_reply_length",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": false,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "final_only_correction"
+    },
+    {
+      "name": "final_sources_shape",
+      "input": {
+        "kind": "readonly_final",
+        "code": "final_sources_shape",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": false,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "final_only_correction"
+    },
+    {
+      "name": "transport_transport_ownership",
+      "input": {
+        "kind": "transport",
+        "code": "transport_ownership",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "readonly_final_transport_ownership",
+      "input": {
+        "kind": "readonly_final",
+        "code": "transport_ownership",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "transport_transport_cleanup",
+      "input": {
+        "kind": "transport",
+        "code": "transport_cleanup",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "readonly_final_transport_cleanup",
+      "input": {
+        "kind": "readonly_final",
+        "code": "transport_cleanup",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "transport_output_bounds",
+      "input": {
+        "kind": "transport",
+        "code": "output_bounds",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "readonly_final_output_bounds",
+      "input": {
+        "kind": "readonly_final",
+        "code": "output_bounds",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "transport_invalid_event",
+      "input": {
+        "kind": "transport",
+        "code": "invalid_event",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "readonly_final_invalid_event",
+      "input": {
+        "kind": "readonly_final",
+        "code": "invalid_event",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "transport_forbidden_tool",
+      "input": {
+        "kind": "transport",
+        "code": "forbidden_tool",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "readonly_final_forbidden_tool",
+      "input": {
+        "kind": "readonly_final",
+        "code": "forbidden_tool",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "transport_provider_unavailable",
+      "input": {
+        "kind": "transport",
+        "code": "provider_unavailable",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "readonly_final_provider_unavailable",
+      "input": {
+        "kind": "readonly_final",
+        "code": "provider_unavailable",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "transport_protected_final",
+      "input": {
+        "kind": "transport",
+        "code": "protected_final",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "readonly_final_protected_final",
+      "input": {
+        "kind": "readonly_final",
+        "code": "protected_final",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "transport_unknown_evidence",
+      "input": {
+        "kind": "transport",
+        "code": "unknown_evidence",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "readonly_final_unknown_evidence",
+      "input": {
+        "kind": "readonly_final",
+        "code": "unknown_evidence",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "transport_missing_evidence",
+      "input": {
+        "kind": "transport",
+        "code": "missing_evidence",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "readonly_final_missing_evidence",
+      "input": {
+        "kind": "readonly_final",
+        "code": "missing_evidence",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "transport_invalid_source_semantics",
+      "input": {
+        "kind": "transport",
+        "code": "invalid_source_semantics",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "readonly_final_invalid_source_semantics",
+      "input": {
+        "kind": "readonly_final",
+        "code": "invalid_source_semantics",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "transport_coordinator_unavailable",
+      "input": {
+        "kind": "transport",
+        "code": "coordinator_unavailable",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "readonly_final_coordinator_unavailable",
+      "input": {
+        "kind": "readonly_final",
+        "code": "coordinator_unavailable",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "transport_identity_changed",
+      "input": {
+        "kind": "transport",
+        "code": "identity_changed",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "readonly_final_identity_changed",
+      "input": {
+        "kind": "readonly_final",
+        "code": "identity_changed",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "transport_unknown",
+      "input": {
+        "kind": "transport",
+        "code": "unknown",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "readonly_final_unknown",
+      "input": {
+        "kind": "readonly_final",
+        "code": "unknown",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "proof_missing",
+      "input": {
+        "kind": "transport",
+        "code": "transport_timeout",
+        "used": 0,
+        "verified_empty_tools": false,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "cleanup_missing",
+      "input": {
+        "kind": "transport",
+        "code": "transport_timeout",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": false,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "used",
+      "input": {
+        "kind": "transport",
+        "code": "transport_timeout",
+        "used": 1,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "overflow_used",
+      "input": {
+        "kind": "transport",
+        "code": "transport_timeout",
+        "used": 2,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "boolean_used",
+      "input": {
+        "kind": "transport",
+        "code": "transport_timeout",
+        "used": false,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "string_used",
+      "input": {
+        "kind": "transport",
+        "code": "transport_timeout",
+        "used": "0",
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "expired",
+      "input": {
+        "kind": "transport",
+        "code": "transport_timeout",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 0
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "negative",
+      "input": {
+        "kind": "transport",
+        "code": "transport_timeout",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": -1
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "boolean_clock",
+      "input": {
+        "kind": "transport",
+        "code": "transport_timeout",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": true
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "string_clock",
+      "input": {
+        "kind": "transport",
+        "code": "transport_timeout",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": "30"
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "opaque_native",
+      "input": {
+        "kind": "native_execution",
+        "code": "transport_timeout",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "unknown_code",
+      "input": {
+        "kind": "transport",
+        "code": "new_error",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "wrong_kind",
+      "input": {
+        "kind": "readonly_final",
+        "code": "transport_timeout",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "format_without_final",
+      "input": {
+        "kind": "readonly_final",
+        "code": "final_json",
+        "used": 0,
+        "verified_empty_tools": true,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "format_with_no_proof",
+      "input": {
+        "kind": "readonly_final",
+        "code": "final_json",
+        "used": 0,
+        "verified_empty_tools": false,
+        "cleanup_complete": true,
+        "final_candidate": true,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    },
+    {
+      "name": "non_boolean_proof",
+      "input": {
+        "kind": "transport",
+        "code": "transport_timeout",
+        "used": 0,
+        "verified_empty_tools": 1,
+        "cleanup_complete": true,
+        "final_candidate": false,
+        "remaining_seconds": 30
+      },
+      "expected": "fail"
+    }
+  ]
+}

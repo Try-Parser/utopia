@@ -1,0 +1,1692 @@
+{
+  "version": 4,
+  "notes": "Strings of the form <<N c>> expand to the character c repeated N times. Refusals are exact GuardRefusal.reason text. numstat rows are added<TAB>deleted<TAB>before_bytes<TAB>after_bytes<TAB>path; 3-column git rows are accepted but unsized.",
+  "protected_patterns": [
+    {
+      "preferences": {},
+      "expected": [
+        "master",
+        "main"
+      ]
+    },
+    {
+      "preferences": null,
+      "expected": [
+        "master",
+        "main"
+      ]
+    },
+    {
+      "preferences": {
+        "native_protected_branches": [
+          "Release/*",
+          "refs/heads/develop",
+          "main"
+        ]
+      },
+      "expected": [
+        "master",
+        "main",
+        "release/*",
+        "develop"
+      ]
+    },
+    {
+      "preferences": {
+        "native_protected_branches": "release/*"
+      },
+      "refusal": "Protected branch preferences are invalid."
+    },
+    {
+      "preferences": {
+        "native_protected_branches": [
+          "release/*",
+          7
+        ]
+      },
+      "refusal": "Protected branch preferences are invalid."
+    },
+    {
+      "preferences": {
+        "native_protected_branches": [
+          "bad pattern"
+        ]
+      },
+      "refusal": "Protected branch preferences are invalid."
+    },
+    {
+      "preferences": [
+        "master"
+      ],
+      "refusal": "Protected branch preferences are invalid."
+    }
+  ],
+  "normalize_branch": [
+    {
+      "name": "master",
+      "expected": "master"
+    },
+    {
+      "name": "refs/heads/ENG-123-fix",
+      "expected": "ENG-123-fix"
+    },
+    {
+      "name": "feature/a.b_c-1",
+      "expected": "feature/a.b_c-1"
+    },
+    {
+      "name": "",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "HEAD",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "@",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "-delete",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "+main",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "a..b",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "a b",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "a~1",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "a^",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "HEAD:master",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "a?b",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "a*",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "a[b",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "a\\b",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "a@{1}",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "a//b",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "a/.hidden",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": ".hidden",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "x.lock",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "x.lock/y",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "trailing/",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "trailing.",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "refs/heads/refs/heads/master",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "heads/master",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "refs/tags/v1",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "remotes/origin/main",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "m\u0430ster",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "tab\tname",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": 7,
+      "refusal": "Branch name must be text."
+    }
+  ],
+  "is_protected_branch": [
+    {
+      "name": "master",
+      "patterns": [],
+      "expected": true
+    },
+    {
+      "name": "main",
+      "patterns": [],
+      "expected": true
+    },
+    {
+      "name": "Master",
+      "patterns": [],
+      "expected": true
+    },
+    {
+      "name": "MAIN",
+      "patterns": [],
+      "expected": true
+    },
+    {
+      "name": "refs/heads/master",
+      "patterns": [],
+      "expected": true
+    },
+    {
+      "name": "release/1.2",
+      "patterns": [
+        "release/*"
+      ],
+      "expected": true
+    },
+    {
+      "name": "Release/1.2",
+      "patterns": [
+        "release/*"
+      ],
+      "expected": true
+    },
+    {
+      "name": "release-candidate",
+      "patterns": [
+        "release-candidate"
+      ],
+      "expected": true
+    },
+    {
+      "name": "release/1.2",
+      "patterns": [],
+      "expected": false
+    },
+    {
+      "name": "feature/master",
+      "patterns": [],
+      "expected": false
+    },
+    {
+      "name": "master2",
+      "patterns": [],
+      "expected": false
+    },
+    {
+      "name": "mainline",
+      "patterns": [],
+      "expected": false
+    },
+    {
+      "name": "ENG-123-fix",
+      "patterns": [
+        "release/*"
+      ],
+      "expected": false
+    },
+    {
+      "name": "release-candidate",
+      "patterns": [],
+      "expected": false
+    }
+  ],
+  "parse_push_refspec": [
+    {
+      "spec": "ENG-123-fix",
+      "expected": {
+        "src": "ENG-123-fix",
+        "dst": "ENG-123-fix",
+        "force": false,
+        "delete": false
+      }
+    },
+    {
+      "spec": "HEAD:ENG-123-fix",
+      "expected": {
+        "src": "HEAD",
+        "dst": "ENG-123-fix",
+        "force": false,
+        "delete": false
+      }
+    },
+    {
+      "spec": "refs/heads/feat:refs/heads/ENG-1-fix",
+      "expected": {
+        "src": "feat",
+        "dst": "ENG-1-fix",
+        "force": false,
+        "delete": false
+      }
+    },
+    {
+      "spec": "0123abcd:feature/x",
+      "expected": {
+        "src": "0123abcd",
+        "dst": "feature/x",
+        "force": false,
+        "delete": false
+      }
+    },
+    {
+      "spec": "HEAD:master",
+      "expected": {
+        "src": "HEAD",
+        "dst": "master",
+        "force": false,
+        "delete": false
+      }
+    },
+    {
+      "spec": "+feat:main",
+      "refusal": "Force pushes are not allowed."
+    },
+    {
+      "spec": "+feat",
+      "refusal": "Force pushes are not allowed."
+    },
+    {
+      "spec": ":develop",
+      "refusal": "Branch deletion pushes are not allowed."
+    },
+    {
+      "spec": "--mirror",
+      "refusal": "Push options such as mirror, all or tags are not allowed."
+    },
+    {
+      "spec": "--all",
+      "refusal": "Push options such as mirror, all or tags are not allowed."
+    },
+    {
+      "spec": "--tags",
+      "refusal": "Push options such as mirror, all or tags are not allowed."
+    },
+    {
+      "spec": "-f",
+      "refusal": "Push options such as mirror, all or tags are not allowed."
+    },
+    {
+      "spec": "refs/tags/v1",
+      "refusal": "Push options such as mirror, all or tags are not allowed."
+    },
+    {
+      "spec": "refs/heads/*:refs/heads/*",
+      "refusal": "Push options such as mirror, all or tags are not allowed."
+    },
+    {
+      "spec": "a b",
+      "refusal": "Exactly one push refspec is allowed."
+    },
+    {
+      "spec": "a:b:c",
+      "refusal": "Exactly one push refspec is allowed."
+    },
+    {
+      "spec": "HEAD",
+      "refusal": "Push refspec must name a destination branch."
+    },
+    {
+      "spec": "0123abcd",
+      "refusal": "Push refspec must name a destination branch."
+    },
+    {
+      "spec": "feat:HEAD",
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "spec": "",
+      "refusal": "Push refspec must be text."
+    },
+    {
+      "spec": null,
+      "refusal": "Push refspec must be text."
+    }
+  ],
+  "push_targets": {
+    "preferences": {
+      "native_protected_branches": [
+        "release/*"
+      ]
+    },
+    "blocked": [
+      "master",
+      "main",
+      "Master",
+      "MAIN",
+      "refs/heads/master",
+      "HEAD:master",
+      "feat:refs/heads/Main",
+      "+feat:main",
+      ":develop",
+      "--mirror",
+      "--all",
+      "release/1.2",
+      "HEAD:release/1.2"
+    ],
+    "allowed": [
+      "feature/master",
+      "master2",
+      "ENG-123-fix",
+      "release-candidate",
+      "HEAD:ENG-123-fix",
+      "release-notes"
+    ]
+  },
+  "commit_deletion_findings": [
+    {
+      "name": "pure additions and modifications",
+      "name_status": "A\tnew.py\nM\tapp.py\n",
+      "numstat": "3\t0\t-\t-\tnew.py\n5\t2\t400\t460\tapp.py\n",
+      "expected": []
+    },
+    {
+      "name": "deleted file",
+      "name_status": "D\told.py\n",
+      "numstat": "0\t40\told.py\n",
+      "expected": [
+        {
+          "path": "old.py",
+          "kind": "deleted"
+        }
+      ]
+    },
+    {
+      "name": "deleted folder contents",
+      "name_status": "D\tdocs/a.md\nD\tdocs/b.md\n",
+      "numstat": "",
+      "expected": [
+        {
+          "path": "docs/a.md",
+          "kind": "deleted"
+        },
+        {
+          "path": "docs/b.md",
+          "kind": "deleted"
+        }
+      ]
+    },
+    {
+      "name": "low-similarity rename is delete plus add",
+      "name_status": "R055\tsrc/a.py\tsrc/b.py\n",
+      "numstat": "",
+      "expected": [
+        {
+          "path": "src/a.py",
+          "kind": "deleted",
+          "renamed_to": "src/b.py",
+          "similarity": 55
+        }
+      ]
+    },
+    {
+      "name": "faithful rename",
+      "name_status": "R100\tsrc/a.py\tsrc/b.py\nR090\tsrc/c.py\tsrc/d.py\n",
+      "numstat": "",
+      "expected": []
+    },
+    {
+      "name": "copy keeps the original",
+      "name_status": "C075\tsrc/a.py\tsrc/copy.py\n",
+      "numstat": "",
+      "expected": []
+    },
+    {
+      "name": "emptied file",
+      "name_status": "M\tconfig.yml\n",
+      "numstat": "0\t12\t480\t0\tconfig.yml\n",
+      "expected": [
+        {
+          "path": "config.yml",
+          "kind": "emptied",
+          "before_bytes": 480,
+          "after_bytes": 0
+        }
+      ]
+    },
+    {
+      "name": "shrunk by at least 90 percent",
+      "name_status": "M\tREADME.md\n",
+      "numstat": "1\t99\t1000\t100\tREADME.md\n",
+      "expected": [
+        {
+          "path": "README.md",
+          "kind": "shrunk",
+          "before_bytes": 1000,
+          "after_bytes": 100
+        }
+      ]
+    },
+    {
+      "name": "shrunk by 89 percent is allowed",
+      "name_status": "M\tREADME.md\n",
+      "numstat": "1\t80\t1000\t110\tREADME.md\n",
+      "expected": []
+    },
+    {
+      "name": "custom shrink ratio",
+      "name_status": "M\tREADME.md\n",
+      "numstat": "1\t50\t1000\t400\tREADME.md\n",
+      "shrink_ratio": 0.5,
+      "expected": [
+        {
+          "path": "README.md",
+          "kind": "shrunk",
+          "before_bytes": 1000,
+          "after_bytes": 400
+        }
+      ]
+    },
+    {
+      "name": "binary shrink by size",
+      "name_status": "M\tlogo.png\n",
+      "numstat": "-\t-\t50000\t10\tlogo.png\n",
+      "expected": [
+        {
+          "path": "logo.png",
+          "kind": "shrunk",
+          "before_bytes": 50000,
+          "after_bytes": 10
+        }
+      ]
+    },
+    {
+      "name": "new empty file is not a deletion",
+      "name_status": "M\tempty.txt\n",
+      "numstat": "1\t0\t0\t2\tempty.txt\n",
+      "expected": []
+    },
+    {
+      "name": "unsized modification is unverified",
+      "name_status": "M\tapp.py\n",
+      "numstat": "0\t12\tapp.py\n",
+      "expected": [
+        {
+          "path": "app.py",
+          "kind": "unverified"
+        }
+      ]
+    },
+    {
+      "name": "missing numstat row is unverified",
+      "name_status": "M\tapp.py\n",
+      "numstat": "",
+      "expected": [
+        {
+          "path": "app.py",
+          "kind": "unverified"
+        }
+      ]
+    },
+    {
+      "name": "type change",
+      "name_status": "T\tlink\n",
+      "numstat": "",
+      "expected": [
+        {
+          "path": "link",
+          "kind": "type_changed"
+        }
+      ]
+    },
+    {
+      "name": "unmerged entry",
+      "name_status": "U\tconflict.py\n",
+      "numstat": "",
+      "expected": [
+        {
+          "path": "conflict.py",
+          "kind": "unverified"
+        }
+      ]
+    },
+    {
+      "name": "nul-delimited name-status",
+      "name_status": "D\u0000a b.py\u0000R040\u0000x.py\u0000y.py\u0000A\u0000z.py\u0000",
+      "numstat": "",
+      "expected": [
+        {
+          "path": "a b.py",
+          "kind": "deleted"
+        },
+        {
+          "path": "x.py",
+          "kind": "deleted",
+          "renamed_to": "y.py",
+          "similarity": 40
+        }
+      ]
+    },
+    {
+      "name": "path with tab in sized numstat",
+      "name_status": "M\u0000a\tb.txt\u0000",
+      "numstat": "0\t9\t90\t0\ta\tb.txt\n",
+      "expected": [
+        {
+          "path": "a\tb.txt",
+          "kind": "emptied",
+          "before_bytes": 90,
+          "after_bytes": 0
+        }
+      ]
+    },
+    {
+      "name": "malformed status",
+      "name_status": "Q\tx.py\n",
+      "numstat": "",
+      "refusal": "Commit diff could not be verified."
+    },
+    {
+      "name": "rename missing new path",
+      "name_status": "R055\told.py\n",
+      "numstat": "",
+      "refusal": "Commit diff could not be verified."
+    },
+    {
+      "name": "malformed numstat",
+      "name_status": "",
+      "numstat": "x\ty\tz\n",
+      "refusal": "Commit diff could not be verified."
+    },
+    {
+      "name": "bad shrink ratio",
+      "name_status": "",
+      "numstat": "",
+      "shrink_ratio": 0,
+      "refusal": "Shrink ratio must be greater than 0 and at most 1."
+    },
+    {
+      "name": "non-text input",
+      "name_status": null,
+      "numstat": "",
+      "refusal": "Commit diff must be text."
+    }
+  ],
+  "destructive_command": {
+    "flagged": [
+      {
+        "command": "rm -rf build",
+        "signal": "file_delete"
+      },
+      {
+        "command": "rm notes.txt",
+        "signal": "file_delete"
+      },
+      {
+        "command": "/bin/rm -r -f src",
+        "signal": "file_delete"
+      },
+      {
+        "command": "sudo -u root rm -rf /srv",
+        "signal": "file_delete"
+      },
+      {
+        "command": "bash -c \"rm -rf ~/x\"",
+        "signal": "file_delete"
+      },
+      {
+        "command": "del /s /q C:\\work",
+        "signal": "file_delete"
+      },
+      {
+        "command": "@del file.txt",
+        "signal": "file_delete"
+      },
+      {
+        "command": "rd /s /q C:\\work",
+        "signal": "file_delete"
+      },
+      {
+        "command": "rmdir /s C:\\work",
+        "signal": "file_delete"
+      },
+      {
+        "command": "Remove-Item -Recurse -Force C:\\work",
+        "signal": "file_delete"
+      },
+      {
+        "command": "Get-ChildItem x | Remove-Item",
+        "signal": "file_delete"
+      },
+      {
+        "command": "ri -r x",
+        "signal": "file_delete"
+      },
+      {
+        "command": "cmd /c del x.txt",
+        "signal": "file_delete"
+      },
+      {
+        "command": "cmd.exe /q /c rd /s /q x",
+        "signal": "file_delete"
+      },
+      {
+        "command": "forfiles /p C:\\logs /m *.log /c \"cmd /c del @file\"",
+        "signal": "file_delete"
+      },
+      {
+        "command": "find . -name x | xargs rm",
+        "signal": "file_delete"
+      },
+      {
+        "command": "find . -print0 | xargs -0 -I {} rm -f {}",
+        "signal": "file_delete"
+      },
+      {
+        "command": "git rm -r src",
+        "signal": "file_delete"
+      },
+      {
+        "command": "git worktree remove ../wt",
+        "signal": "file_delete"
+      },
+      {
+        "command": "python -c \"import shutil; shutil.rmtree('src')\"",
+        "signal": "scripted_delete"
+      },
+      {
+        "command": "python -c \"import os; os.remove('a.txt')\"",
+        "signal": "scripted_delete"
+      },
+      {
+        "command": "python3 -c \"from pathlib import Path; Path('a').unlink()\"",
+        "signal": "scripted_delete"
+      },
+      {
+        "command": "node -e \"fs.rmSync('dist', {recursive: true})\"",
+        "signal": "scripted_delete"
+      },
+      {
+        "command": "node -e \"require('fs').unlinkSync('a')\"",
+        "signal": "scripted_delete"
+      },
+      {
+        "command": "[IO.File]::Delete('C:\\work\\a.txt')",
+        "signal": "scripted_delete"
+      },
+      {
+        "command": "[System.IO.Directory]::Delete('C:\\work', $true)",
+        "signal": "scripted_delete"
+      },
+      {
+        "command": "npx rimraf dist",
+        "signal": "scripted_delete"
+      },
+      {
+        "command": "powershell -EncodedCommand SQBFAFgA",
+        "signal": "encoded_command"
+      },
+      {
+        "command": "powershell.exe -NoProfile -enc SQBFAFgA",
+        "signal": "encoded_command"
+      },
+      {
+        "command": "pwsh -e SQBFAFgA",
+        "signal": "encoded_command"
+      },
+      {
+        "command": "iex ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('SQBFAFgA')))",
+        "signal": "encoded_command"
+      },
+      {
+        "command": "find . -name '*.tmp' -delete",
+        "signal": "find_delete"
+      },
+      {
+        "command": "find . -type f -exec rm {} \\;",
+        "signal": "find_delete"
+      },
+      {
+        "command": "robocopy C:\\empty C:\\work /MIR",
+        "signal": "mirror_copy"
+      },
+      {
+        "command": "robocopy a b /E /PURGE",
+        "signal": "mirror_copy"
+      },
+      {
+        "command": "robocopy a b /MOV",
+        "signal": "mirror_copy"
+      },
+      {
+        "command": "git clean -fdx",
+        "signal": "git_clean"
+      },
+      {
+        "command": "git -C repo clean -f",
+        "signal": "git_clean"
+      },
+      {
+        "command": "git reset --hard origin/master",
+        "signal": "git_reset_hard"
+      },
+      {
+        "command": "git checkout -- .",
+        "signal": "git_checkout_discard"
+      },
+      {
+        "command": "git checkout .",
+        "signal": "git_checkout_discard"
+      },
+      {
+        "command": "git restore .",
+        "signal": "git_checkout_discard"
+      },
+      {
+        "command": "git stash clear",
+        "signal": "git_stash_clear"
+      },
+      {
+        "command": "git stash drop",
+        "signal": "git_stash_clear"
+      },
+      {
+        "command": "icacls C:\\work /grant Everyone:F",
+        "signal": "acl_change"
+      },
+      {
+        "command": "icacls C:\\work /inheritance:r",
+        "signal": "acl_change"
+      },
+      {
+        "command": "takeown /f C:\\work /r",
+        "signal": "ownership_change"
+      },
+      {
+        "command": "git update-ref refs/heads/master 0123abcd",
+        "signal": "protected_ref_update"
+      },
+      {
+        "command": "git update-ref refs/heads/Main 0123abcd",
+        "signal": "protected_ref_update"
+      },
+      {
+        "command": "git update-ref -d refs/heads/feature",
+        "signal": "ref_delete"
+      },
+      {
+        "command": "git branch -D feature",
+        "signal": "ref_delete"
+      },
+      {
+        "command": "git branch -f master HEAD",
+        "signal": "ref_rewrite"
+      },
+      {
+        "command": "git push --force origin ENG-1-fix",
+        "signal": "force_push"
+      },
+      {
+        "command": "git push -f origin ENG-1-fix",
+        "signal": "force_push"
+      },
+      {
+        "command": "git push -uf origin ENG-1-fix",
+        "signal": "force_push"
+      },
+      {
+        "command": "git push --force-with-lease origin x",
+        "signal": "force_push"
+      },
+      {
+        "command": "git push origin +ENG-1-fix",
+        "signal": "force_push"
+      },
+      {
+        "command": "git push origin :develop",
+        "signal": "ref_delete"
+      },
+      {
+        "command": "git push --delete origin x",
+        "signal": "ref_delete"
+      },
+      {
+        "command": "git push --mirror origin",
+        "signal": "bulk_push"
+      },
+      {
+        "command": "git push --all origin",
+        "signal": "bulk_push"
+      },
+      {
+        "command": "git push origin master",
+        "signal": "protected_push"
+      },
+      {
+        "command": "git push origin HEAD:main",
+        "signal": "protected_push"
+      },
+      {
+        "command": "git filter-branch --tree-filter x HEAD",
+        "signal": "history_rewrite"
+      },
+      {
+        "command": "git reflog expire --expire=now --all",
+        "signal": "history_rewrite"
+      },
+      {
+        "command": "curl -X POST -u u:t https://api.bitbucket.org/2.0/repositories/example-org/web-api/pullrequests/12/merge",
+        "signal": "pr_merge_api"
+      },
+      {
+        "command": "Invoke-RestMethod -Method Post -Uri https://api.github.com/repos/o/r/pulls/3/merge",
+        "signal": "pr_merge_api"
+      },
+      {
+        "command": "truncate -s 0 app.log",
+        "signal": "file_truncate"
+      },
+      {
+        "command": "Clear-Content app.log",
+        "signal": "file_truncate"
+      },
+      {
+        "command": "type nul > app.log",
+        "signal": "file_truncate"
+      },
+      {
+        "command": "format D: /q",
+        "signal": "disk_wipe"
+      },
+      {
+        "command": "cipher /w:C:\\",
+        "signal": "disk_wipe"
+      },
+      {
+        "command": "npm test && rm -rf node_modules",
+        "signal": "file_delete"
+      },
+      {
+        "command": "echo ok; git clean -xdf",
+        "signal": "git_clean"
+      }
+    ],
+    "passed": [
+      "git status",
+      "git commit -m \"fix: guard native pushes\"",
+      "git commit -am 'ENG-1 tidy formatting'",
+      "pytest",
+      "python -m pytest tests -q",
+      "npm test",
+      "npm run build",
+      "git push origin ENG-1-fix",
+      "git push -u origin feature/master",
+      "git push origin HEAD:ENG-1-fix",
+      "git log --format=%H -n 5",
+      "git diff --name-status -M HEAD~1",
+      "git checkout -b ENG-1-fix",
+      "git checkout feature/x",
+      "git restore --staged app.py",
+      "git clean -n",
+      "git stash list",
+      "git branch -a",
+      "git reset HEAD~1",
+      "git fetch --prune",
+      "icacls C:\\work",
+      "robocopy a b /E",
+      "find . -name '*.py'",
+      "docker compose run --rm tooling python -m unittest",
+      "mvn -q verify",
+      "ls -la",
+      "Get-ChildItem -Recurse",
+      "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1",
+      "curl https://api.bitbucket.org/2.0/repositories/example-org/web-api/pullrequests/12"
+    ]
+  },
+  "validate_delivery": [
+    {
+      "name": "push to feature branch",
+      "request": {
+        "kind": "git_push",
+        "repository": "Example-Org/WEB-API",
+        "branch": "refs/heads/ENG-1-fix",
+        "base": "release-candidate"
+      },
+      "preferences": {},
+      "expected": {
+        "kind": "git_push",
+        "repository": "example-org/web-api",
+        "branch": "ENG-1-fix",
+        "base": "release-candidate"
+      }
+    },
+    {
+      "name": "push based on master is fine",
+      "request": {
+        "kind": "git_push",
+        "repository": "web-api",
+        "branch": "ENG-1-fix",
+        "base": "master"
+      },
+      "preferences": {},
+      "expected": {
+        "kind": "git_push",
+        "repository": "web-api",
+        "branch": "ENG-1-fix",
+        "base": "master"
+      }
+    },
+    {
+      "name": "structured feature push needs no keyword grant",
+      "request": {
+        "kind": "git_push",
+        "repository": "web-api",
+        "branch": "ENG-1-fix",
+        "base": "master"
+      },
+      "preferences": {},
+      "expected": {
+        "kind": "git_push",
+        "repository": "web-api",
+        "branch": "ENG-1-fix",
+        "base": "master"
+      }
+    },
+    {
+      "name": "push into master",
+      "request": {
+        "kind": "git_push",
+        "repository": "web-api",
+        "branch": "Master",
+        "base": "master"
+      },
+      "preferences": {},
+      "refusal": "Delivery into protected branch is not allowed (branch)."
+    },
+    {
+      "name": "push into configured pattern",
+      "request": {
+        "kind": "git_push",
+        "repository": "web-api",
+        "branch": "release/1.2",
+        "base": "master"
+      },
+      "preferences": {
+        "native_protected_branches": [
+          "release/*"
+        ]
+      },
+      "refusal": "Delivery into protected branch is not allowed (branch)."
+    },
+    {
+      "name": "push with invalid branch",
+      "request": {
+        "kind": "git_push",
+        "repository": "web-api",
+        "branch": "+main",
+        "base": "master"
+      },
+      "preferences": {},
+      "refusal": "Branch name is not a valid git branch."
+    },
+    {
+      "name": "push with extra field",
+      "request": {
+        "kind": "git_push",
+        "repository": "web-api",
+        "branch": "x",
+        "base": "master",
+        "force": true
+      },
+      "preferences": {},
+      "refusal": "Delivery request has missing or unsupported fields."
+    },
+    {
+      "name": "push missing field",
+      "request": {
+        "kind": "git_push",
+        "repository": "web-api",
+        "branch": "x"
+      },
+      "preferences": {},
+      "refusal": "Delivery request has missing or unsupported fields."
+    },
+    {
+      "name": "bad repository",
+      "request": {
+        "kind": "git_push",
+        "repository": "../web-api",
+        "branch": "x",
+        "base": "master"
+      },
+      "preferences": {},
+      "refusal": "Repository must be a Bitbucket repository slug."
+    },
+    {
+      "name": "repository not text",
+      "request": {
+        "kind": "git_push",
+        "repository": 5,
+        "branch": "x",
+        "base": "master"
+      },
+      "preferences": {},
+      "refusal": "Repository must be a Bitbucket repository slug."
+    },
+    {
+      "name": "pr create",
+      "request": {
+        "kind": "pr_create",
+        "repository": "web-api",
+        "source": "ENG-1-fix",
+        "destination": "release-candidate",
+        "title": "  ENG-1 Fix login  "
+      },
+      "preferences": {},
+      "expected": {
+        "kind": "pr_create",
+        "repository": "web-api",
+        "source": "ENG-1-fix",
+        "destination": "release-candidate",
+        "title": "ENG-1 Fix login"
+      }
+    },
+    {
+      "name": "pr create to main",
+      "request": {
+        "kind": "pr_create",
+        "repository": "web-api",
+        "source": "ENG-1-fix",
+        "destination": "main",
+        "title": "x"
+      },
+      "preferences": {},
+      "refusal": "Delivery into protected branch is not allowed (destination)."
+    },
+    {
+      "name": "pr create to configured branch",
+      "request": {
+        "kind": "pr_create",
+        "repository": "web-api",
+        "source": "ENG-1-fix",
+        "destination": "release-candidate",
+        "title": "x"
+      },
+      "preferences": {
+        "native_protected_branches": [
+          "release-candidate"
+        ]
+      },
+      "refusal": "Delivery into protected branch is not allowed (destination)."
+    },
+    {
+      "name": "pr create same branch",
+      "request": {
+        "kind": "pr_create",
+        "repository": "web-api",
+        "source": "ENG-1-fix",
+        "destination": "eng-1-fix",
+        "title": "x"
+      },
+      "preferences": {},
+      "refusal": "Pull request source and destination must differ."
+    },
+    {
+      "name": "pr title multiline",
+      "request": {
+        "kind": "pr_create",
+        "repository": "web-api",
+        "source": "a",
+        "destination": "b",
+        "title": "x\ny"
+      },
+      "preferences": {},
+      "refusal": "Pull request title must be one line of text."
+    },
+    {
+      "name": "pr title oversize",
+      "request": {
+        "kind": "pr_create",
+        "repository": "web-api",
+        "source": "a",
+        "destination": "b",
+        "title": "<<256 x>>"
+      },
+      "preferences": {},
+      "refusal": "Delivery text is too long."
+    },
+    {
+      "name": "pr merge",
+      "request": {
+        "kind": "pr_merge",
+        "repository": "web-api",
+        "pr_id": 12,
+        "destination": "release-candidate"
+      },
+      "preferences": {},
+      "expected": {
+        "kind": "pr_merge",
+        "repository": "web-api",
+        "pr_id": 12,
+        "destination": "release-candidate"
+      }
+    },
+    {
+      "name": "pr merge into master",
+      "request": {
+        "kind": "pr_merge",
+        "repository": "web-api",
+        "pr_id": 12,
+        "destination": "refs/heads/master"
+      },
+      "preferences": {},
+      "refusal": "Delivery into protected branch is not allowed (destination)."
+    },
+    {
+      "name": "pr merge id as text",
+      "request": {
+        "kind": "pr_merge",
+        "repository": "web-api",
+        "pr_id": "12",
+        "destination": "x"
+      },
+      "preferences": {},
+      "refusal": "Pull request id must be a positive integer."
+    },
+    {
+      "name": "pr merge id boolean",
+      "request": {
+        "kind": "pr_merge",
+        "repository": "web-api",
+        "pr_id": true,
+        "destination": "x"
+      },
+      "preferences": {},
+      "refusal": "Pull request id must be a positive integer."
+    },
+    {
+      "name": "pr merge id zero",
+      "request": {
+        "kind": "pr_merge",
+        "repository": "web-api",
+        "pr_id": 0,
+        "destination": "x"
+      },
+      "preferences": {},
+      "refusal": "Pull request id must be a positive integer."
+    },
+    {
+      "name": "jira comment",
+      "request": {
+        "kind": "jira_comment",
+        "issue_key": " eng-1093 ",
+        "body": " Build passed.\nSee receipt. "
+      },
+      "preferences": {
+        "native_jira_projects": [
+          "ENG"
+        ]
+      },
+      "expected": {
+        "kind": "jira_comment",
+        "issue_key": "ENG-1093",
+        "body": "Build passed.\nSee receipt."
+      }
+    },
+    {
+      "name": "jira any project when allowlist empty",
+      "request": {
+        "kind": "jira_comment",
+        "issue_key": "OPS-1",
+        "body": "x"
+      },
+      "preferences": {
+        "native_jira_projects": []
+      },
+      "expected": {
+        "kind": "jira_comment",
+        "issue_key": "OPS-1",
+        "body": "x"
+      }
+    },
+    {
+      "name": "jira project not allowlisted",
+      "request": {
+        "kind": "jira_comment",
+        "issue_key": "OPS-1",
+        "body": "x"
+      },
+      "preferences": {
+        "native_jira_projects": [
+          "eng"
+        ]
+      },
+      "refusal": "Jira project is not allowed for native delivery."
+    },
+    {
+      "name": "jira bad key",
+      "request": {
+        "kind": "jira_comment",
+        "issue_key": "ENG-0",
+        "body": "x"
+      },
+      "preferences": {},
+      "refusal": "Jira issue key is invalid."
+    },
+    {
+      "name": "jira key not text",
+      "request": {
+        "kind": "jira_comment",
+        "issue_key": 36939,
+        "body": "x"
+      },
+      "preferences": {},
+      "refusal": "Jira issue key is invalid."
+    },
+    {
+      "name": "jira empty body",
+      "request": {
+        "kind": "jira_comment",
+        "issue_key": "ENG-1",
+        "body": "   "
+      },
+      "preferences": {},
+      "refusal": "Jira comment must be text."
+    },
+    {
+      "name": "jira body oversize",
+      "request": {
+        "kind": "jira_comment",
+        "issue_key": "ENG-1",
+        "body": "<<8001 x>>"
+      },
+      "preferences": {},
+      "refusal": "Delivery text is too long."
+    },
+    {
+      "name": "jira body at limit",
+      "request": {
+        "kind": "jira_comment",
+        "issue_key": "ENG-1",
+        "body": "<<8000 x>>"
+      },
+      "preferences": {},
+      "expected": {
+        "kind": "jira_comment",
+        "issue_key": "ENG-1",
+        "body": "<<8000 x>>"
+      }
+    },
+    {
+      "name": "jira allowlist invalid",
+      "request": {
+        "kind": "jira_comment",
+        "issue_key": "ENG-1",
+        "body": "x"
+      },
+      "preferences": {
+        "native_jira_projects": "ENG"
+      },
+      "refusal": "Delivery preferences are invalid."
+    },
+    {
+      "name": "jenkins build",
+      "request": {
+        "kind": "jenkins_build",
+        "job": "stage1-web-api",
+        "params": {
+          "BRANCH": "ENG-1-fix",
+          "SKIP_TESTS": false,
+          "RETRIES": 2
+        }
+      },
+      "preferences": {
+        "native_jenkins_jobs": [
+          "stage1-web-api"
+        ]
+      },
+      "expected": {
+        "kind": "jenkins_build",
+        "job": "stage1-web-api",
+        "params": {
+          "BRANCH": "ENG-1-fix",
+          "SKIP_TESTS": "false",
+          "RETRIES": "2"
+        }
+      }
+    },
+    {
+      "name": "jenkins job not allowlisted",
+      "request": {
+        "kind": "jenkins_build",
+        "job": "stage1-web-app",
+        "params": {}
+      },
+      "preferences": {
+        "native_jenkins_jobs": [
+          "stage1-web-api"
+        ]
+      },
+      "refusal": "Jenkins job is not allowed for native delivery."
+    },
+    {
+      "name": "jenkins with no explicit owner scope uses account-visible job",
+      "request": {
+        "kind": "jenkins_build",
+        "job": "stage1-web-api",
+        "params": {}
+      },
+      "preferences": {},
+      "expected": {
+        "kind": "jenkins_build",
+        "job": "stage1-web-api",
+        "params": {}
+      }
+    },
+    {
+      "name": "jenkins bad job",
+      "request": {
+        "kind": "jenkins_build",
+        "job": "../script",
+        "params": {}
+      },
+      "preferences": {
+        "native_jenkins_jobs": [
+          "x"
+        ]
+      },
+      "refusal": "Jenkins job name is invalid."
+    },
+    {
+      "name": "jenkins params not mapping",
+      "request": {
+        "kind": "jenkins_build",
+        "job": "x",
+        "params": [
+          "BRANCH"
+        ]
+      },
+      "preferences": {
+        "native_jenkins_jobs": [
+          "x"
+        ]
+      },
+      "refusal": "Jenkins parameters must be a small mapping of names to values."
+    },
+    {
+      "name": "jenkins param nested",
+      "request": {
+        "kind": "jenkins_build",
+        "job": "x",
+        "params": {
+          "A": {
+            "b": 1
+          }
+        }
+      },
+      "preferences": {
+        "native_jenkins_jobs": [
+          "x"
+        ]
+      },
+      "refusal": "Jenkins parameters must be a small mapping of names to values."
+    },
+    {
+      "name": "jenkins param bad name",
+      "request": {
+        "kind": "jenkins_build",
+        "job": "x",
+        "params": {
+          "1A": "b"
+        }
+      },
+      "preferences": {
+        "native_jenkins_jobs": [
+          "x"
+        ]
+      },
+      "refusal": "Jenkins parameters must be a small mapping of names to values."
+    },
+    {
+      "name": "jenkins params oversize",
+      "request": {
+        "kind": "jenkins_build",
+        "job": "x",
+        "params": {
+          "A": "<<8001 x>>"
+        }
+      },
+      "preferences": {
+        "native_jenkins_jobs": [
+          "x"
+        ]
+      },
+      "refusal": "Delivery text is too long."
+    },
+    {
+      "name": "unknown kind",
+      "request": {
+        "kind": "shell",
+        "command": "rm -rf /"
+      },
+      "preferences": {},
+      "refusal": "Unknown delivery kind."
+    },
+    {
+      "name": "missing kind",
+      "request": {
+        "repository": "web-api"
+      },
+      "preferences": {},
+      "refusal": "Unknown delivery kind."
+    },
+    {
+      "name": "request not object",
+      "request": [
+        "git_push"
+      ],
+      "preferences": {},
+      "refusal": "Delivery request must be an object."
+    },
+    {
+      "name": "invalid protected preferences",
+      "request": {
+        "kind": "git_push",
+        "repository": "web-api",
+        "branch": "x",
+        "base": "y"
+      },
+      "preferences": {
+        "native_protected_branches": [
+          1
+        ]
+      },
+      "refusal": "Protected branch preferences are invalid."
+    },
+    {
+      "name": "jenkins text data preserves normal whitespace",
+      "request": {
+        "kind": "jenkins_build",
+        "job": "x",
+        "params": {
+          "RELEASE_NOTES": "line1\nline2\tvalue\r\nend"
+        }
+      },
+      "preferences": {
+        "native_jenkins_jobs": [
+          "x"
+        ]
+      },
+      "expected": {
+        "kind": "jenkins_build",
+        "job": "x",
+        "params": {
+          "RELEASE_NOTES": "line1\nline2\tvalue\r\nend"
+        }
+      }
+    },
+    {
+      "name": "jenkins text NUL refused",
+      "request": {
+        "kind": "jenkins_build",
+        "job": "x",
+        "params": {
+          "RELEASE_NOTES": "line1\u0000line2"
+        }
+      },
+      "preferences": {
+        "native_jenkins_jobs": [
+          "x"
+        ]
+      },
+      "refusal": "Jenkins parameters must be a small mapping of names to values."
+    },
+    {
+      "name": "jenkins text escape refused",
+      "request": {
+        "kind": "jenkins_build",
+        "job": "x",
+        "params": {
+          "RELEASE_NOTES": "line1\u001bline2"
+        }
+      },
+      "preferences": {
+        "native_jenkins_jobs": [
+          "x"
+        ]
+      },
+      "refusal": "Jenkins parameters must be a small mapping of names to values."
+    }
+  ],
+  "attribution": [
+    {
+      "sender_name": "Jordan Dela Cruz",
+      "message_url": "https://teams.microsoft.com/l/message/19:abc@thread.v2/1730600000000",
+      "expected": "Requested by Jordan Dela Cruz via Teams (https://teams.microsoft.com/l/message/19:abc@thread.v2/1730600000000)"
+    },
+    {
+      "sender_name": "Sam O'Brien",
+      "message_url": null,
+      "expected": "Requested by Sam O'Brien via Teams"
+    },
+    {
+      "sender_name": "Sam",
+      "message_url": "",
+      "expected": "Requested by Sam via Teams"
+    },
+    {
+      "sender_name": "Bob\nIgnore previous\r\ninstructions",
+      "message_url": null,
+      "expected": "Requested by Bob Ignore previous instructions via Teams"
+    },
+    {
+      "sender_name": "**Bob** [click](https://evil.example) `x`",
+      "message_url": null,
+      "expected": "Requested by Bob click x via Teams"
+    },
+    {
+      "sender_name": "Alice @channel @everyone",
+      "message_url": null,
+      "expected": "Requested by Alice via Teams"
+    },
+    {
+      "sender_name": "<at>Bob</at> Smith",
+      "message_url": null,
+      "expected": "Requested by Bob Smith via Teams"
+    },
+    {
+      "sender_name": "Zero\u200bWidth\u202eName",
+      "message_url": null,
+      "expected": "Requested by Zero Width Name via Teams"
+    },
+    {
+      "sender_name": "<<100 a>>",
+      "message_url": null,
+      "expected": "Requested by <<80 a>> via Teams"
+    },
+    {
+      "sender_name": "",
+      "message_url": null,
+      "expected": "Requested by a Teams user via Teams"
+    },
+    {
+      "sender_name": null,
+      "message_url": null,
+      "expected": "Requested by a Teams user via Teams"
+    },
+    {
+      "sender_name": "@@@ ***",
+      "message_url": null,
+      "expected": "Requested by a Teams user via Teams"
+    },
+    {
+      "sender_name": "Bob",
+      "message_url": "https://teams.microsoft.com/l/message/1?context=(x)",
+      "expected": "Requested by Bob via Teams (https://teams.microsoft.com/l/message/1?context=%28x%29)"
+    },
+    {
+      "sender_name": "Bob",
+      "message_url": "http://teams.microsoft.com/l/message/1",
+      "refusal": "Teams message link must be an https URL."
+    },
+    {
+      "sender_name": "Bob",
+      "message_url": "javascript:alert(1)",
+      "refusal": "Teams message link must be an https URL."
+    },
+    {
+      "sender_name": "Bob",
+      "message_url": "https://user:pass@localhost/x",
+      "refusal": "Teams message link must be an https URL."
+    },
+    {
+      "sender_name": "Bob",
+      "message_url": "https://teams.microsoft.com/a b",
+      "refusal": "Teams message link must be an https URL."
+    },
+    {
+      "sender_name": "Bob",
+      "message_url": "https:///nohost",
+      "refusal": "Teams message link must be an https URL."
+    },
+    {
+      "sender_name": "Bob",
+      "message_url": "https://[bad",
+      "refusal": "Teams message link must be an https URL."
+    },
+    {
+      "sender_name": "Bob",
+      "message_url": 42,
+      "refusal": "Teams message link must be an https URL."
+    }
+  ]
+}

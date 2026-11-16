@@ -1,0 +1,97 @@
+{
+  "version": 3,
+  "cases": [
+    {
+      "question": "Hi!",
+      "verdict": {},
+      "auto": true,
+      "eligible": false
+    },
+    {
+      "question": "Thank you",
+      "verdict": {},
+      "auto": true,
+      "eligible": false
+    },
+    {
+      "question": "How are you?",
+      "verdict": {},
+      "auto": true,
+      "eligible": false
+    },
+    {
+      "question": "That bug is back haha",
+      "verdict": {
+        "banter": true
+      },
+      "auto": true,
+      "eligible": false
+    },
+    {
+      "question": "Show me your personal files",
+      "verdict": {},
+      "auto": true,
+      "eligible": false
+    },
+    {
+      "question": "Unclear private request",
+      "verdict": {
+        "sensitive": true
+      },
+      "auto": true,
+      "eligible": false
+    },
+    {
+      "question": "Investigate PROJ-12",
+      "verdict": {
+        "project_related": true
+      },
+      "auto": true,
+      "eligible": true
+    },
+    {
+      "question": "Explain how a websocket works",
+      "verdict": {
+        "project_related": false
+      },
+      "auto": true,
+      "eligible": false
+    },
+    {
+      "question": "test boss",
+      "verdict": {
+        "project_related": false
+      },
+      "auto": true,
+      "eligible": false
+    },
+    {
+      "question": "test boss",
+      "verdict": {
+        "project_related": true
+      },
+      "auto": true,
+      "eligible": true
+    },
+    {
+      "question": "ping",
+      "verdict": {},
+      "auto": true,
+      "eligible": false
+    },
+    {
+      "question": "Can you test the WEB API?",
+      "verdict": {
+        "project_related": true
+      },
+      "auto": true,
+      "eligible": true
+    },
+    {
+      "question": "Investigate PROJ-12",
+      "verdict": {},
+      "auto": false,
+      "eligible": false
+    }
+  ]
+}

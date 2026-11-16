@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "policy": {
+    "member_cache_entries": 256,
+    "member_cache_seconds": 120,
+    "diagnostic_entries": 256,
+    "sent_id_candidates": 1000,
+    "retention_maintenance_seconds": 3600,
+    "log_max_bytes": 1048576,
+    "log_backups": 1,
+    "git_output_bytes": 2097152,
+    "durable_delivery_identities_expire": false,
+    "unresolved_sends_expire": false
+  },
+  "invariants": [
+    "Read-only desktop database connections close on success and failure without waiting for garbage collection.",
+    "Completed child sign-ins retain no parent log handles; each live child owns only its inherited streams.",
+    "Disposable caches expire and evict entries without weakening fresh membership checks.",
+    "Removed channel cache entries do not erase durable first-monitoring boundaries or unknown-send holds.",
+    "Pre-send identity lookup is restricted to the bounded fetched message IDs, including progress replies and thread-scoped destinations.",
+    "Retention scrubs expired content at a scheduled cadence and skips already-scrubbed payloads; compact identity records remain.",
+    "SQLite reuses freed pages; no blocking full database rewrite runs in a reply loop.",
+    "Fixed app-owned logs retain bounded recent diagnostics, including during a long-running child process.",
+    "Git stdout is bounded while reading, not after an unbounded subprocess capture.",
+    "Temporary resources, HTTP receivers, child processes, pipes, threads and native GUI resources are released on failure and repeated lifecycle transitions."
+  ]
+}

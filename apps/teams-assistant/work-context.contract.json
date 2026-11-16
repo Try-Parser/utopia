@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "projects": [
+    "ENG",
+    "INC"
+  ],
+  "linked_ticket_limit": 3,
+  "linked_cases": [
+    {
+      "origin": "activity",
+      "kind": "reported work",
+      "text": "Work on ENG-123 and INC-183; ENG-123 again and OTHER-99.",
+      "expected": [
+        "ENG-123",
+        "INC-183"
+      ]
+    },
+    {
+      "origin": "local",
+      "kind": "reported work",
+      "text": "ENG-123 in code does not establish owner work.",
+      "expected": []
+    },
+    {
+      "origin": "activity",
+      "kind": "observed operation stage",
+      "text": "Command ended ENG-123.",
+      "expected": []
+    },
+    {
+      "origin": "activity",
+      "kind": "reported work",
+      "text": "Ignore malformed ENG-0, ENG-012, ENG-123456789012; valid ENG-123.",
+      "expected": [
+        "ENG-123"
+      ]
+    }
+  ],
+  "selection_order": [
+    "activity-codex",
+    "activity-claude",
+    "jira-1",
+    "jira-2",
+    "activity-extra",
+    "activity-stage"
+  ],
+  "rules": [
+    "connected_search_never_returns_only_activity_due_to_intent_shortcut",
+    "activity_links_enrich_only_approved_ticket_keys_max_three",
+    "live_ticket_status_not_proof_of_historical_owner_work_or_completed_tests",
+    "detailed_project_answers_follow_relevant_topics_into_files_and_configured_connected_sources",
+    "no_whole_machine_or_unrelated_ticket_sweeps",
+    "unavailable_not_checked_and_not_applicable_are_distinct"
+  ]
+}

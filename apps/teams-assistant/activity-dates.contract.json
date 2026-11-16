@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "clock": "2026-10-30T00:30:00+08:00",
+  "cases": [
+    {
+      "question": "Could you share the DSM updates from yesterday?",
+      "expected": "2026-10-29"
+    },
+    {
+      "question": "What did we work on 2026-10-29?",
+      "expected": "2026-10-29"
+    },
+    {
+      "question": "What did we work on October 29?",
+      "expected": "2026-10-29"
+    },
+    {
+      "question": "Today DSM please",
+      "expected": "2026-10-30"
+    },
+    {
+      "question": "What are we working on right now?",
+      "history": [
+        {
+          "role": "user",
+          "content": "DSM yesterday please"
+        }
+      ],
+      "expected": null
+    },
+    {
+      "question": "Why can you not read the Claude or Codex history?",
+      "history": [
+        {
+          "role": "user",
+          "content": "DSM yesterday please"
+        }
+      ],
+      "expected": "2026-10-29"
+    },
+    {
+      "question": "Compare yesterday and today work",
+      "expected": null
+    },
+    {
+      "question": "Can you access the session history?",
+      "history": [
+        {
+          "role": "user",
+          "content": "DSM yesterday please"
+        },
+        {
+          "role": "user",
+          "content": "What are we working on right now?"
+        }
+      ],
+      "expected": null
+    }
+  ],
+  "invalid_days": [
+    "2026-10-31",
+    "2026-02-30",
+    "../private",
+    "2026-1-1"
+  ]
+}

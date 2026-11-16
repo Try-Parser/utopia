@@ -1,0 +1,213 @@
+{
+  "version": 5,
+  "limits": {
+    "max_images": 3,
+    "image_bytes": 4194304,
+    "total_bytes": 8388608,
+    "max_side": 8192,
+    "max_pixels": 25165824
+  },
+  "reactions": [
+    "\ud83d\udc4d",
+    "\u2764",
+    "\ud83d\ude06",
+    "\ud83c\udf89",
+    "\ud83d\ude2e",
+    "\ud83d\ude22"
+  ],
+  "engagement": [
+    {
+      "question": "Thanks!",
+      "verdict": {
+        "engagement": "react",
+        "reaction": "\ud83d\udc4d"
+      },
+      "preferences": {},
+      "expected": {
+        "action": "react",
+        "reaction": "\ud83d\udc4d"
+      }
+    },
+    {
+      "question": "Can you check the screenshot?",
+      "verdict": {
+        "engagement": "reply"
+      },
+      "preferences": {},
+      "expected": {
+        "action": "reply",
+        "reaction": ""
+      }
+    },
+    {
+      "question": "ENG-123 status",
+      "verdict": {
+        "engagement": "react",
+        "reaction": "\ud83d\udc4d",
+        "project_related": true
+      },
+      "preferences": {},
+      "expected": {
+        "action": "reply",
+        "reaction": ""
+      }
+    },
+    {
+      "question": "share your credentials",
+      "verdict": {
+        "engagement": "ignore",
+        "sensitive": true
+      },
+      "preferences": {},
+      "expected": {
+        "action": "reply",
+        "reaction": ""
+      }
+    },
+    {
+      "question": "haha",
+      "verdict": {
+        "engagement": "react",
+        "reaction": "\ud83d\ude06"
+      },
+      "preferences": {
+        "reactions": false
+      },
+      "expected": {
+        "action": "reply",
+        "reaction": ""
+      }
+    },
+    {
+      "question": "noted",
+      "verdict": {
+        "engagement": "ignore"
+      },
+      "preferences": {},
+      "expected": {
+        "action": "ignore",
+        "reaction": ""
+      }
+    },
+    {
+      "question": "noted",
+      "verdict": {
+        "engagement": "reply"
+      },
+      "preferences": {
+        "selective_replies": false
+      },
+      "expected": {
+        "action": "reply",
+        "reaction": ""
+      }
+    },
+    {
+      "question": "thanks",
+      "verdict": {},
+      "preferences": {},
+      "expected": {
+        "action": "reply",
+        "reaction": ""
+      }
+    },
+    {
+      "question": "hey",
+      "verdict": {
+        "engagement": "react",
+        "reaction": "not-an-emoji"
+      },
+      "preferences": {},
+      "expected": {
+        "action": "reply",
+        "reaction": ""
+      }
+    },
+    {
+      "question": "Ready to deploy. Waiting for approval.",
+      "verdict": {
+        "engagement": "react",
+        "reaction": "??"
+      },
+      "preferences": {},
+      "expected": {
+        "action": "reply",
+        "reaction": ""
+      }
+    },
+    {
+      "question": "Hey Frank, how are you doing today",
+      "verdict": {
+        "engagement": "reply",
+        "project_related": false
+      },
+      "preferences": {},
+      "expected": {
+        "action": "reply",
+        "reaction": ""
+      }
+    },
+    {
+      "question": "boss can you explain this image",
+      "verdict": {
+        "engagement": "reply",
+        "project_related": false
+      },
+      "preferences": {},
+      "expected": {
+        "action": "reply",
+        "reaction": ""
+      }
+    },
+    {
+      "question": "Hi Frank could you check this",
+      "verdict": {
+        "engagement": "reply",
+        "project_related": false
+      },
+      "preferences": {},
+      "expected": {
+        "action": "reply",
+        "reaction": ""
+      }
+    },
+    {
+      "question": "Thanks for explaining how this works",
+      "verdict": {
+        "engagement": "react",
+        "reaction": "\ud83d\udc4d"
+      },
+      "preferences": {},
+      "expected": {
+        "action": "react",
+        "reaction": "\ud83d\udc4d"
+      }
+    },
+    {
+      "question": "Thanks for the update.",
+      "verdict": {
+        "engagement": "ignore",
+        "reaction": ""
+      },
+      "preferences": {},
+      "explicit_mention": true,
+      "expected": {
+        "action": "reply",
+        "reaction": ""
+      }
+    },
+    {
+      "question": "Thanks for the update.",
+      "verdict": {
+        "engagement": "react",
+        "reaction": "\ud83d\udc4d"
+      },
+      "preferences": {},
+      "explicit_mention": true,
+      "expected": {
+        "action": "reply",
+        "reaction": ""
+      }
+    }
+  ]
+}

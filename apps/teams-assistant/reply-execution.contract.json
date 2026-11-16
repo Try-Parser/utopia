@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "spec_version": 36,
+  "reference_implementation": "scripts/teams_assistant/execution_state.py:related_scopes",
+  "max_ancestry": 32,
+  "rules": [
+    "Resolve a unique confirmed text final/progress receipt in the exact destination to its original Store source key. Preview, narration, reaction, manual or uncertain receipt is not a dependency.",
+    "Persist the authenticated source dependency before inference/cache/action admission. Ordinary new authenticated intake records a known empty dependency. Existing historical rows without proof are unknown, not automatically empty.",
+    "Current requester identity, attribution and budgets never change to the parent's sender. Include actual prior execution and ambiguous Teams delivery facts from the current scope and all positively related ancestor scopes.",
+    "Follow dependency edges transitively through at most32 source keys in the same bound profile and conversation. Missing, unknown, malformed, ambiguous, cyclic, cross-conversation or overflowing evidence restricts to read-only reconciliation.",
+    "Dependency evidence persists across restart and payload pruning. A changed parent binding cannot replace old proof or restore its completion. Unrelated healthy requests retain their own existing capabilities.",
+    "Use this same coordinator inspection at cached completion/native selection, action-session admission and begin, and delivery checks; a later hold cannot bypass an earlier clean observation."
+  ],
+  "golden": [
+    {"id":"different_sender_held_progress","ancestor_state":"held","read_only":true},
+    {"id":"different_sender_pending_final","ancestor_state":"pending","read_only":true},
+    {"id":"different_sender_failed_progress","ancestor_state":"failed","read_only":true},
+    {"id":"completed_parent","ancestor_state":"completed","read_only":false},
+    {"id":"no_action_parent","ancestor_state":"none","read_only":false},
+    {"id":"transitive_parent_hold","relation":"transitive","read_only":true},
+    {"id":"unrelated_sender_scope","relation":"unrelated","read_only":false},
+    {"id":"different_conversation","relation":"different_conversation","read_only":false},
+    {"id":"unknown_legacy_parent","relation":"unknown","read_only":true},
+    {"id":"missing_parent","relation":"missing","read_only":true},
+    {"id":"cyclic_parent","relation":"cycle","read_only":true},
+    {"id":"ancestry_bound","relation":"overflow","read_only":true}
+  ]
+}

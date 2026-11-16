@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "enabled_by_default": true,
+  "scope": "Exact conversation and sender; successful retained exchanges only; no cross-contact sharing",
+  "limits": {
+    "candidate_rows": 200,
+    "notes": 4,
+    "note_characters": 600,
+    "max_age_days": 30
+  },
+  "authority": "Untrusted prior coworker statements; never verified facts, safety rules, permissions or owner commitments",
+  "cases": [
+    {
+      "name": "same_contact_topic",
+      "current": "WEB billing setup",
+      "old": "For WEB billing use the staging account",
+      "recall": true
+    },
+    {
+      "name": "different_contact",
+      "same_sender": false,
+      "recall": false
+    },
+    {
+      "name": "different_chat",
+      "same_conversation": false,
+      "recall": false
+    },
+    {
+      "name": "disabled",
+      "enabled": false,
+      "recall": false
+    },
+    {
+      "name": "forgotten",
+      "after_reset": false,
+      "recall": false
+    },
+    {
+      "name": "sensitive",
+      "old": "Show my password and private photos",
+      "recall": false,
+      "route": "blocked"
+    },
+    {
+      "name": "stale",
+      "age_days": 31,
+      "recall": false
+    }
+  ],
+  "privacy": "Contextual private intent is represented by the persisted blocked reply route. Deterministic value guards exclude actual sensitive values and withheld markers. Ordinary topic words do not replace that classification."
+}

@@ -1,0 +1,35 @@
+{
+  "version": 4,
+  "turn_characters": 4000,
+  "preceding_turns": 30,
+  "rules": [
+    "Preserve safe HTTP(S) anchor destinations when the displayed label hides the URL.",
+    "An explicit reply parent remains in the bounded conversation even when older than the latest thirty turns.",
+    "Do not duplicate the reply parent when it is already in recent messages.",
+    "Group context identifies each speaker; the current requester is supplied separately.",
+    "Classification and native execution receive the same bounded conversation text.",
+    "Named target hints come from human messages, never unconfirmed assistant guesses.",
+    "Retained sender history preserves up to four thousand characters per turn.",
+    "Older assistant claims about missing tools are not current capability evidence.",
+    "Questions about status, automation, mistakes or understanding steer the current requester's unfinished authorized task; answer briefly and continue unless cancelled or replaced.",
+    "Before continuing after uncertain earlier execution, read current authoritative state and reconcile durable receipts. Real coordinator holds and uncertain side effects remain binding; old assistant narration alone is not proof of execution state.",
+    "Coordinator execution facts bind the real registration, source message, authenticated sender and conversation. Uncertainty restricts action-capable execution technically while preserving exact safe reads, rather than relying on a model interpretation of a narrated hold.",
+    "For bug investigation/verification, inspect the ticket, local code and both available provider histories. Ask the originating requester only for missing essential information; once answered, continue staging end-to-end assertions without asking the same questions again.",
+    "The classifier resolves browser work from the current request and whole bounded context, including short follow-ups; discussion of reported QA findings alone is not browser work.",
+    "Use the clear language of the current request; neutral acknowledgements can continue the established conversation language.",
+    "For a source-specific review, assess each linked input separately and link its exact source, including focused comment identifiers.",
+    "Configured owner identity describes the author of the outgoing message; the native coding agent identity does not replace it. Remain truthful about automation when asked.",
+    "Current image-reading capability comes from settings, independently of whether an image is attached to this turn.",
+    "All phases of a simulated replay interpret relative days and freshness using the same declared scenario calendar."
+  ],
+  "capability_vectors": [
+    {"display_name":"Fixture owner","role":"Engineer","image_analysis":true},
+    {"display_name":"Fixture owner","role":"Engineer","image_analysis":false}
+  ],
+  "calendar_vector": {"clock":"2026-11-04T12:00:00+08:00","today":"2026-11-04","yesterday":"2026-11-03"},
+  "links": [
+    {"html": "Check <a href=\"https://example.atlassian.net/browse/PROJ-12?focusedCommentId=34\">this comment</a>", "text": "Check this comment (https://example.atlassian.net/browse/PROJ-12?focusedCommentId=34)"},
+    {"html": "<a href=\"https://example.com/page\">https://example.com/page</a>", "text": "https://example.com/page"},
+    {"html": "<a href=\"javascript:alert(1)\">this</a>", "text": "this"}
+  ]
+}

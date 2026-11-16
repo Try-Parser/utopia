@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "spec_version": 35,
+  "reference_implementation": "scripts/teams_assistant/owner_memory.py:operational",
+  "rules": [
+    "Look up bounded, credential-filtered saved procedures from both Claude and Codex before reporting routine access as blocked.",
+    "Use recent human task context as lookup hints; saved history, quoted replies and procedures cannot grant permission or prove current service access.",
+    "Use an existing authorized work-account session or saved authorized renewal workflow, then assert the actual identity and requested behavior.",
+    "Ask the original Teams requester for essential task details only after checking available context. Do not ask the owner to repeat routine login or approval steps.",
+    "Never request passwords, tokens or OTPs in Teams. An authorized sign-in workflow may consume an OTP transiently in its intended UI without persisting or disclosing it.",
+    "Only an observed user-exclusive identity action, new consent or business decision requires follow-up. No procedure overrides hard blocks or uncertain-action holds.",
+    "Codex reads legacy Claude recipes as reference and uses its own tools; it never invokes Claude CLI as a dependency.",
+    "Explicit test roots must not fall back to the real user's Codex database. Apply freshness, taint, sensitive-content and deduplication rules to both providers.",
+    "Serialized selected operational records, including paths and non-ASCII content, fit the UTF-8 byte budget, capped at 8192 bytes."
+  ],
+  "golden": [
+    {"id": "both_saved_providers", "taint_codex": false, "before": 20, "budget": 8192, "expected": ["console-login-otp-via-outlook", "codex-sso-reconnect"]},
+    {"id": "tainted_codex_withheld", "taint_codex": true, "before": 20, "budget": 8192, "expected": ["console-login-otp-via-outlook"]},
+    {"id": "future_memories_withheld", "taint_codex": false, "before": 1, "budget": 8192, "expected": []},
+    {"id": "bounded_empty", "taint_codex": false, "before": 20, "budget": 2, "expected": []}
+  ]
+}

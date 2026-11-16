@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "disposition": "retired_unknown",
+  "description": "Local-owner retirement preserves historical uncertainty and exact no-replay identities while allowing genuinely fresh authorized work. It is not completion, no-effect proof or permission to resume old effects.",
+  "cases": [
+    {"id":"unrecovered_hold","retired":false,"current":"fresh","read_only":true},
+    {"id":"fresh_after_valid_recovery","retired":true,"current":"fresh","read_only":false},
+    {"id":"original_retired_request","retired":true,"current":"original","read_only":true},
+    {"id":"existing_request_before_boundary","retired":true,"current":"before_boundary","read_only":true},
+    {"id":"reply_to_retired_request","retired":true,"current":"retired_dependency","read_only":true},
+    {"id":"new_independent_hold","retired":true,"current":"new_hold","read_only":true},
+    {"id":"uncertain_teams_send","retired":true,"current":"uncertain_send","read_only":true},
+    {"id":"uncertain_progress","retired":true,"current":"uncertain_progress","read_only":true},
+    {"id":"new_controlled_hold","retired":true,"current":"controlled_hold","read_only":true},
+    {"id":"corrupt_recovery_witness","retired":true,"current":"corrupt_witness","read_only":true},
+    {"id":"changed_historical_action","retired":true,"current":"changed_action","read_only":true},
+    {"id":"changed_registration","retired":true,"current":"changed_registration","read_only":true},
+    {"id":"missing_recovery_table","retired":true,"current":"missing_witness","read_only":true},
+    {"id":"different_sender_isolation","retired":true,"current":"other_sender","read_only":false},
+    {"id":"different_chat_isolation","retired":true,"current":"other_chat","read_only":false}
+  ],
+  "operator_requirements": [
+    "Both actual global desktop and worker locks held; independently verified app/native-process quiescence",
+    "Current registration/profile and immutable request scopes validated; no AI tool or MCP administrative entry point",
+    "Exact selected native-held attempt/action fingerprints compared in one transaction; no pending controlled action or uncertain related Teams send hidden",
+    "Private SQLite backups and an authenticated append-only retirement witness; original attempts/actions/messages unchanged",
+    "Stable request_scopes ingestion boundary; current retired IDs and explicit retired ancestry remain blocked",
+    "Durable insert/update/delete fences prevent reuse or rewriting of retired action/attempt identities",
+    "Coordinator states outcomes unknown and old effects must not resume; current fresh authorization supplies the task",
+    "Duplicate recovery application is idempotent without advancing the original boundary"
+  ]
+}

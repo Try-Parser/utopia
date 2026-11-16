@@ -53,3 +53,6 @@ Thumbs.db
 *.mov
 *.wmv
 
+
+# Private local replay datasets (real conversations); see UTOPIA_REPLAY_DATASET
+tests/fixtures/replay-private/

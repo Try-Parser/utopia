@@ -1,0 +1,441 @@
+{
+  "version": 1,
+  "pointer_bytes": 8,
+  "wchar_bytes": 2,
+  "layouts": {
+    "BitmapHeader": {
+      "size": 40,
+      "alignment": 4,
+      "fields": {
+        "size": {
+          "offset": 0,
+          "size": 4
+        },
+        "width": {
+          "offset": 4,
+          "size": 4
+        },
+        "height": {
+          "offset": 8,
+          "size": 4
+        },
+        "planes": {
+          "offset": 12,
+          "size": 2
+        },
+        "bits": {
+          "offset": 14,
+          "size": 2
+        },
+        "compression": {
+          "offset": 16,
+          "size": 4
+        },
+        "image_size": {
+          "offset": 20,
+          "size": 4
+        },
+        "xppm": {
+          "offset": 24,
+          "size": 4
+        },
+        "yppm": {
+          "offset": 28,
+          "size": 4
+        },
+        "used": {
+          "offset": 32,
+          "size": 4
+        },
+        "important": {
+          "offset": 36,
+          "size": 4
+        }
+      }
+    },
+    "Blend": {
+      "size": 4,
+      "alignment": 1,
+      "fields": {
+        "operation": {
+          "offset": 0,
+          "size": 1
+        },
+        "flags": {
+          "offset": 1,
+          "size": 1
+        },
+        "constant_alpha": {
+          "offset": 2,
+          "size": 1
+        },
+        "alpha_format": {
+          "offset": 3,
+          "size": 1
+        }
+      }
+    },
+    "DataBlob": {
+      "size": 16,
+      "alignment": 8,
+      "fields": {
+        "size": {
+          "offset": 0,
+          "size": 4
+        },
+        "data": {
+          "offset": 8,
+          "size": 8
+        }
+      }
+    },
+    "JobBasic": {
+      "size": 64,
+      "alignment": 8,
+      "fields": {
+        "per_process": {
+          "offset": 0,
+          "size": 8
+        },
+        "per_job": {
+          "offset": 8,
+          "size": 8
+        },
+        "flags": {
+          "offset": 16,
+          "size": 4
+        },
+        "minimum": {
+          "offset": 24,
+          "size": 8
+        },
+        "maximum": {
+          "offset": 32,
+          "size": 8
+        },
+        "active": {
+          "offset": 40,
+          "size": 4
+        },
+        "affinity": {
+          "offset": 48,
+          "size": 8
+        },
+        "priority": {
+          "offset": 56,
+          "size": 4
+        },
+        "scheduling": {
+          "offset": 60,
+          "size": 4
+        }
+      }
+    },
+    "JobExtended": {
+      "size": 144,
+      "alignment": 8,
+      "fields": {
+        "basic": {
+          "offset": 0,
+          "size": 64
+        },
+        "io": {
+          "offset": 64,
+          "size": 48
+        },
+        "process_memory": {
+          "offset": 112,
+          "size": 8
+        },
+        "job_memory": {
+          "offset": 120,
+          "size": 8
+        },
+        "peak_process": {
+          "offset": 128,
+          "size": 8
+        },
+        "peak_job": {
+          "offset": 136,
+          "size": 8
+        }
+      }
+    },
+    "JobIO": {
+      "size": 48,
+      "alignment": 8,
+      "fields": {
+        "read": {
+          "offset": 0,
+          "size": 8
+        },
+        "write": {
+          "offset": 8,
+          "size": 8
+        },
+        "other": {
+          "offset": 16,
+          "size": 8
+        },
+        "readbytes": {
+          "offset": 24,
+          "size": 8
+        },
+        "writebytes": {
+          "offset": 32,
+          "size": 8
+        },
+        "otherbytes": {
+          "offset": 40,
+          "size": 8
+        }
+      }
+    },
+    "MonitorInfo": {
+      "size": 40,
+      "alignment": 4,
+      "fields": {
+        "size": {
+          "offset": 0,
+          "size": 4
+        },
+        "monitor": {
+          "offset": 4,
+          "size": 16
+        },
+        "work": {
+          "offset": 20,
+          "size": 16
+        },
+        "flags": {
+          "offset": 36,
+          "size": 4
+        }
+      }
+    },
+    "Point": {
+      "size": 8,
+      "alignment": 4,
+      "fields": {
+        "x": {
+          "offset": 0,
+          "size": 4
+        },
+        "y": {
+          "offset": 4,
+          "size": 4
+        }
+      }
+    },
+    "Rect": {
+      "size": 16,
+      "alignment": 4,
+      "fields": {
+        "left": {
+          "offset": 0,
+          "size": 4
+        },
+        "top": {
+          "offset": 4,
+          "size": 4
+        },
+        "right": {
+          "offset": 8,
+          "size": 4
+        },
+        "bottom": {
+          "offset": 12,
+          "size": 4
+        }
+      }
+    },
+    "Size": {
+      "size": 8,
+      "alignment": 4,
+      "fields": {
+        "cx": {
+          "offset": 0,
+          "size": 4
+        },
+        "cy": {
+          "offset": 4,
+          "size": 4
+        }
+      }
+    },
+    "StartupInput": {
+      "size": 24,
+      "alignment": 8,
+      "fields": {
+        "version": {
+          "offset": 0,
+          "size": 4
+        },
+        "callback": {
+          "offset": 8,
+          "size": 8
+        },
+        "suppress_thread": {
+          "offset": 16,
+          "size": 4
+        },
+        "suppress_codecs": {
+          "offset": 20,
+          "size": 4
+        }
+      }
+    },
+    "ThreadEntry": {
+      "size": 28,
+      "alignment": 4,
+      "fields": {
+        "size": {
+          "offset": 0,
+          "size": 4
+        },
+        "usage": {
+          "offset": 4,
+          "size": 4
+        },
+        "tid": {
+          "offset": 8,
+          "size": 4
+        },
+        "pid": {
+          "offset": 12,
+          "size": 4
+        },
+        "base": {
+          "offset": 16,
+          "size": 4
+        },
+        "delta": {
+          "offset": 20,
+          "size": 4
+        },
+        "flags": {
+          "offset": 24,
+          "size": 4
+        }
+      }
+    },
+    "TrayIconData": {
+      "size": 976,
+      "alignment": 8,
+      "fields": {
+        "size": {
+          "offset": 0,
+          "size": 4
+        },
+        "window": {
+          "offset": 8,
+          "size": 8
+        },
+        "id": {
+          "offset": 16,
+          "size": 4
+        },
+        "flags": {
+          "offset": 20,
+          "size": 4
+        },
+        "callback": {
+          "offset": 24,
+          "size": 4
+        },
+        "icon": {
+          "offset": 32,
+          "size": 8
+        },
+        "tip": {
+          "offset": 40,
+          "size": 256
+        },
+        "state": {
+          "offset": 296,
+          "size": 4
+        },
+        "state_mask": {
+          "offset": 300,
+          "size": 4
+        },
+        "info": {
+          "offset": 304,
+          "size": 512
+        },
+        "timeout": {
+          "offset": 816,
+          "size": 4
+        },
+        "info_title": {
+          "offset": 820,
+          "size": 128
+        },
+        "info_flags": {
+          "offset": 948,
+          "size": 4
+        },
+        "guid": {
+          "offset": 952,
+          "size": 16
+        },
+        "balloon_icon": {
+          "offset": 968,
+          "size": 8
+        }
+      }
+    },
+    "TrayWindowClass": {
+      "size": 72,
+      "alignment": 8,
+      "fields": {
+        "style": {
+          "offset": 0,
+          "size": 4
+        },
+        "procedure": {
+          "offset": 8,
+          "size": 8
+        },
+        "class_extra": {
+          "offset": 16,
+          "size": 4
+        },
+        "window_extra": {
+          "offset": 20,
+          "size": 4
+        },
+        "instance": {
+          "offset": 24,
+          "size": 8
+        },
+        "icon": {
+          "offset": 32,
+          "size": 8
+        },
+        "cursor": {
+          "offset": 40,
+          "size": 8
+        },
+        "background": {
+          "offset": 48,
+          "size": 8
+        },
+        "menu_name": {
+          "offset": 56,
+          "size": 8
+        },
+        "class_name": {
+          "offset": 64,
+          "size": 8
+        }
+      }
+    }
+  },
+  "source": "Existing actual Windows64 ABI, captured before shared-boundary refactor",
+  "rules": {
+    "module_scoped_types_only": true,
+    "shared_mutable_instances": false,
+    "cache_clearing_allowed": false
+  }
+}

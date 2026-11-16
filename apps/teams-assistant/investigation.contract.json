@@ -1,0 +1,47 @@
+{
+  "version": 6,
+  "tools": ["list_workspaces","search_work","read_work_file","current_activity","search_connected_sources","search_work_browser","read_cloudwatch_log_groups","search_cloudwatch_logs","read_jenkins_job","read_jenkins_build","search_web","read_web_page","read_jira_issue_history","edit_work_file","run_project_checks","read_confluence_page","update_confluence_page","create_confluence_page","add_jira_comment","update_jira_issue","transition_jira_issue","create_jira_issue","move_jira_issue_sprint","read_owner_procedures","read_pull_request","comment_pull_request","approve_pull_request","start_jenkins_build","annotate_jenkins_build"],
+  "limits": {
+    "calls": 24,
+    "seconds": 120,
+    "request_bytes": 16384,
+    "file_bytes": 131072,
+    "response_bytes": 32000
+  },
+  "vectors": [
+    {"name":"traversal","path":"../private.txt","allowed":false},
+    {"name":"credential","path":".env","allowed":false},
+    {"name":"source","path":"src/service.py","allowed":true},
+    {"name":"unknown_tool","tool":"shell","allowed":false}
+  ],
+  "browser": {
+    "meaning": "Recent visited approved work-page metadata; not live page contents or identity proof",
+    "max_profiles": 8,
+    "max_rows": 200,
+    "max_sources": 4,
+    "days": 30,
+    "urls": "HTTPS exact approved hosts only; no userinfo, query or fragment; strict bounded UTF-8 decoding rejects residual percent escapes, controls, backslashes and dot segments",
+    "private_stores": "Never read cookies, passwords, login data, profile preferences or personal history",
+    "vectors": [
+      {"name":"work_page_query_stripped","url":"https://bitbucket.org/team/repo/pull-requests/12?tab=files#diff","hosts":["bitbucket.org"],"safe":"https://bitbucket.org/team/repo/pull-requests/12"},
+      {"name":"personal_site","url":"https://mail.example.com/inbox","hosts":["bitbucket.org"],"safe":""},
+      {"name":"lookalike_host","url":"https://bitbucket.org.evil.invalid/team/repo","hosts":["bitbucket.org"],"safe":""},
+      {"name":"embedded_credentials","url":"https://user:pass@bitbucket.org/team/repo","fixture_note":"ai-department-allow: email (synthetic URL-userinfo denial fixture)","hosts":["bitbucket.org"],"safe":""},
+      {"name":"sensitive_route","url":"https://bitbucket.org/account/settings","hosts":["bitbucket.org"],"safe":""},
+      {"name":"encoded_sensitive_route","url":"https://bitbucket.org/%70assword/reset","hosts":["bitbucket.org"],"safe":""},
+      {"name":"non_https","url":"http://bitbucket.org/team/repo","hosts":["bitbucket.org"],"safe":""},
+      {"name":"nonstandard_port","url":"https://bitbucket.org:8443/team/repo","hosts":["bitbucket.org"],"safe":""},
+      {"name":"triple_encoded_private_route","url":"https://bitbucket.org/team/%252561ccount/private","hosts":["bitbucket.org"],"safe":""},
+      {"name":"triple_encoded_email_route","url":"https://bitbucket.org/team/person%252540example.com/private","hosts":["bitbucket.org"],"safe":""},
+      {"name":"encoded_backslash","url":"https://bitbucket.org/team/%255caccount/private","hosts":["bitbucket.org"],"safe":""},
+      {"name":"encoded_control","url":"https://bitbucket.org/team/%257fprivate","hosts":["bitbucket.org"],"safe":""},
+      {"name":"ambiguous_percent","url":"https://bitbucket.org/team/private%ZZ","hosts":["bitbucket.org"],"safe":""},
+      {"name":"invalid_encoded_utf8","url":"https://bitbucket.org/team/%ffprivate","hosts":["bitbucket.org"],"safe":""},
+      {"name":"encoded_dot_segment","url":"https://bitbucket.org/team/%252e%252e/private","hosts":["bitbucket.org"],"safe":""},
+      {"name":"normal_encoded_work_path","url":"https://bitbucket.org/team/repo/caf%C3%A9","hosts":["bitbucket.org"],"safe":"https://bitbucket.org/team/repo/caf%C3%A9"}
+    ],
+    "bitbucket_scope": "Exact configured local repository origin workspaces only; includes/unsafe Git indirections ignored",
+    "snapshot": "Immutable read-only main database checkpoint; ignore WAL and report partial, never live",
+    "max_database_bytes": 67108864
+  }
+}

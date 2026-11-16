@@ -37,3 +37,48 @@ ADRs describe rationale and intended design. Applicable project instructions and
 | [0024](0024-faithful-reference-reconstruction.md) | Faithful reference reconstruction | Accepted direction |
 | [0025](0025-resource-driven-office-art.md) | Resource-driven office art | Accepted direction |
 | [0026](0026-provider-aware-missions.md) | Automatic local mission provider detection and selection | Accepted direction |
+| [0027](0027-chat-attachments.md) | Bounded files in local chat messages | Accepted direction |
+| [0028](0028-document-attachment-reader.md) | Bounded document text in local chat attachments | Accepted direction |
+| [0029](0029-shared-project-workspace.md) | Office and chat with private shared project context | Accepted direction |
+| [0030](0030-local-folder-access.md) | Local file reads and legacy conversation continuity | Accepted direction |
+| [0031](0031-local-teams-project-assistant.md) | Local Teams project replies with scoped evidence and durable delivery | Accepted direction |
+| [0032](0032-teams-desktop-webhooks.md) | Native Teams companion and webhook delivery | Accepted direction |
+| [0033](0033-teams-automatic-relay-profiles.md) | Automatic Teams relay and registration profiles | Accepted direction |
+
+| [0034](0034-teams-supervised-recovery.md) | Supervised Teams recovery and safe desktop diagnostics | Accepted direction |
+
+| [0035](0035-teams-behavior-work-context.md) | Owner-taught replies and bounded local work context | Accepted direction |
+
+- [0036: Teams local investigation](0036-teams-local-investigation.md)
+
+- [0037: Teams meeting mentions and optional channel access](0037-teams-all-mention-sources.md)
+
+- [0038: Teams resource lifecycle](0038-teams-resource-lifecycle.md)
+
+- [0039: Teams native ABI ownership](0039-teams-native-abi.md)
+
+- [0040: Teams research and owner-selected work permissions](0040-teams-research-capabilities.md)
+
+- [0041: Teams native local AI execution and conversation learning](0041-teams-native-local-agent.md)
+
+- [0042: Guarded native coworker execution](0042-guarded-native-coworker-execution.md)
+
+- [0043: Contextual response privacy](0043-contextual-response-privacy.md)
+
+- [0044: Share the native work-tool session](0044-native-work-tool-session.md)
+
+- [0045: Preserve conversation context and isolate replay actions](0045-context-faithful-isolated-replay.md)
+
+- [0046: Bind task continuation to durable execution outcomes](0046-execution-aware-task-continuation.md)
+
+- [0047: Authenticate follow-ups to delivered bot messages](0047-authenticated-bot-reply-followups.md)
+
+- [0048: Carry execution barriers through authenticated reply dependencies](0048-related-request-execution-barriers.md)
+
+- [0049: Preserve procedure provenance across native runs](0049-saved-memory-provenance.md)
+
+- [0050: Distinguish known absence from unavailable evidence](0050-explicit-evidence-continuity-states.md)
+
+- [0051: Recover checked model proposals without repeating work](0051-checked-model-proposals.md)
+
+- [0052: Recover historical runs and use an owned work browser](0052-owner-recovery-and-owned-work-browser.md)

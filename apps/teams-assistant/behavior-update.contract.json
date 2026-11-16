@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "live_save": {
+    "changed_keys": [
+      "reply_behavior",
+      "reply_behavior_revision"
+    ],
+    "preserved_keys": [
+      "client_id",
+      "tenant_id",
+      "provider",
+      "send_mode",
+      "webhook",
+      "repositories",
+      "atlassian",
+      "trusted_work_tenants",
+      "unknown"
+    ],
+    "apply_boundary": "before_next_message",
+    "in_flight_reply": "uses_original_snapshot",
+    "connection_restart": false,
+    "new_worker": false,
+    "config_lock_order": [
+      "worker_for_full_settings_only",
+      "config_edit_lock"
+    ]
+  },
+  "save_button_cases": [
+    {
+      "dirty": false,
+      "active": true,
+      "login": false,
+      "saving": false,
+      "enabled": false
+    },
+    {
+      "dirty": true,
+      "active": true,
+      "login": false,
+      "saving": false,
+      "enabled": true
+    },
+    {
+      "dirty": true,
+      "active": false,
+      "login": false,
+      "saving": false,
+      "enabled": true
+    },
+    {
+      "dirty": true,
+      "active": true,
+      "login": true,
+      "saving": false,
+      "enabled": false
+    },
+    {
+      "dirty": true,
+      "active": true,
+      "login": false,
+      "saving": true,
+      "enabled": false
+    }
+  ],
+  "lengths": [
+    "short",
+    "balanced",
+    "detailed"
+  ],
+  "invalid_update_keeps_last_good": true,
+  "identity_changes_are_not_hot_reloaded": true
+}

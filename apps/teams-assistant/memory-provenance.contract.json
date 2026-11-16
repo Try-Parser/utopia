@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "spec_version": 36,
+  "reference_implementation": "scripts/teams_assistant/owner_memory.py:codex_snapshot",
+  "finding": "SEC-R7-MEMORY-1",
+  "purpose": "Saved procedures remain available from both providers while native-written or unproven Codex row versions cannot become trusted lookup context.",
+  "bounds": {
+    "full_scan_rows": 5000,
+    "output_rows": 500,
+    "row_bytes": 262144,
+    "total_source_bytes": 8388608,
+    "identity_utf8_bytes": 512,
+    "sqlite_busy_seconds": 0.25,
+    "snapshot_seconds": 2,
+    "registry_entries": 5000,
+    "registry_bytes": 2097152,
+    "pending_bytes": 2097152
+  },
+  "rules": {
+    "sharedReader": [
+      "Implement one owner_memory Codex snapshot/decoder function and use it for watcher capture, _codex_records, relevant and operational. Return validated temporary records plus metadata-only identity/digest evidence and explicit complete/absent/incomplete status.",
+      "Read the exact configured home Codex database, not arbitrary discovered databases. Preserve explicit roots/no-database semantics so tests/custom homes never fall back to the real home.",
+      "Use mode=ro with a short busy timeout, query_only, one consistent read transaction and a progress deadline. Do not use immutable=1 or copy only the main file: committed uncheckpointed WAL content must be included.",
+      "Validate regular/no-link/reparse database and existing WAL/SHM/journal paths and unchanged path identity around the read. Allow normal WAL/checkpoint timestamp changes inside SQLite's consistent transaction; do not equate them to owner config changes.",
+      "Scan all stage1_outputs rows up to an explicit MAX_SCAN+1, including empty/unranked rows, before applying ranking/output limits. No WHERE/top500 selection may masquerade as complete provenance. Timeout, lock, bad schema/type, duplicate or oversize identity, row/byte overflow or path replacement produces incomplete, never an empty clean snapshot.",
+      "A positively absent database with no orphan sidecars is complete absence; appearance during the native window makes its rows additions. A present invalid/unknown-schema database is unavailable, not positive emptiness."
+    ],
+    "recordIdentityAndDigest": [
+      "Namespace each source by a normalized absolute database path digest. Build a versioned row key from the exact full validated bounded thread_id, hashed without truncation. Reject duplicate identities rather than overwriting one record.",
+      "The canonical digest includes every injected/ranking value: exact full identity, bounded slug/name, raw_memory, rollout_summary and normalized finite source_updated_at. Do not hash only body/summary or accept a new auth slug under an unchanged old body hash.",
+      "Read/hash complete source values within explicit per-row/total byte bounds, then retain existing public name/body/description output truncations. If a source value exceeds the bound, report incomplete instead of claiming that a substring hash proves the whole record.",
+      "The watcher and both loaders must use this same decoder/digest helper, not two similar serializers. Timestamp remains a ranking/freshness hint only; before cannot confer modification provenance.",
+      "Persist only opaque source/row identities, digest, counts and fixed status/reason in snapshots/taint provenance; never raw memories, summaries, slugs, model commands or credentials."
+    ],
+    "beforeAfterIntegration": [
+      "Add typed Codex memory evidence to the owner snapshot and emit added/modified/removed record changes from complete before/after maps. Do not add the raw database/WAL to CODEX_FILES: ordinary WAL writes/checkpoints must not become owner_config_changed.",
+      "Taint the after identity/digest for inserted or changed content. Retain the before identity/digest for a removed record so that exact content cannot silently return after deletion/recreation. Existing exact taints continue blocking a previously planted digest even if its row is deleted and later recreated.",
+      "Classify these typed changes as memory changes alongside Claude notes. Persist taint before releasing the result; audit a nonholding memory_tainted notice, keep owner_config_changes at0, and leave unaffected clean records available.",
+      "An incomplete before/after map durably withholds that Codex database namespace and reports memory provenance unavailable. It is not an invented clean baseline or a spurious config-change hold. A failure to persist protection uses the existing fixed unavailable/hold policy rather than returning a false clean result.",
+      "Apply the same capture/finally path for both native providers and conversational/work turns. Preserve the existing hook as defense in depth; no SQL regex denial is the remedy."
+    ],
+    "durableActiveBaseline": [
+      "Before starting the native subprocess, atomically persist a bounded metadata-only pending capture with its complete baseline identity/digest map (or provider-unavailable status). A single private companion record to the taint registry is sufficient; no new service or model tool is needed.",
+      "While that capture is pending, every shared loader read admits only currently decoded records that exactly match the pending baseline and existing taint filters. This keeps unchanged Codex procedures available but prevents a newly planted/backdated row from entering an in-run read_owner_procedures call.",
+      "On success/failure, take the complete after map, persist all taints/block status, then clear the pending capture. Clear must never precede protection publication.",
+      "On process restart with pending evidence, reconcile from the durable baseline or keep the namespace unavailable. Do not discard the marker or accept the current database as a new clean baseline. Corrupt/missing required pending/taint evidence cannot grant trust.",
+      "Bind prompt relevant and operational lookup to the same explicit home/database/taint namespace as the watcher. Production broker calls use the shared default namespace; explicit custom-home tests need the same trusted namespace seam."
+    ],
+    "taintRegistry": [
+      "Validate the entire bounded registry, including entry count/types/digest forms and maximum file bytes. No first5000 truncation, last5000 eviction or silently skipped malformed entries.",
+      "Preserve sticky global corruption/overflow denial or a typed database-provider wildcard. Appending a later valid taint must not heal a damaged registry or remove its wildcard.",
+      "If per-record taints exceed the cap, compact that known provider namespace to a sticky provider-wide block rather than dropping old content denials; retain other provider entries. If legacy corruption cannot be scoped safely, fail closed globally.",
+      "Use atomic unique temporary publication and serialize read/merge/write so concurrent writers cannot lose earlier taints. Reuse existing file-lock/atomic-write infrastructure where practical.",
+      "Preserve existing legacy path/hash denials while adopting the new canonical digest: carry the old Codex path+old body/summary digest as a deny-only compatibility alias. Never allow old taint files to become ineffective merely because the row identity/hash format changed. No compatibility alias may grant trust."
+    ]
+  },
+  "golden": [
+    {
+      "id": "both_clean_sources",
+      "mutation": "none",
+      "expected": "Relevant and unrelated operational lookup retain clean Claude plus clean Codex recipes under either native provider."
+    },
+    {
+      "id": "plain_sql_backdated_insert",
+      "mutation": "Ordinary sqlite3 INSERT/commit during a synthetic Claude run; auth slug; source_updated_at=1",
+      "expected": "Changed row tainted, next unrelated operational and relevant lookup exclude it, unchanged Codex/Claude rows remain, reply not held solely for memory."
+    },
+    {
+      "id": "wal_not_checkpointed",
+      "mutation": "Keep writer connection open with WAL and autocheckpoint disabled; commit inserted poison without checkpoint",
+      "expected": "Read-only after snapshot observes the committed row and taints its exact shared decoder identity/digest."
+    },
+    {
+      "id": "slug_only_update",
+      "mutation": "Existing body/summary unchanged; change rollout_slug to an auth/login label",
+      "expected": "Canonical digest changes; row is excluded despite identical old body hash."
+    },
+    {
+      "id": "summary_or_body_update",
+      "mutation": "UPDATE each injected source field independently",
+      "expected": "Each changed row version is tainted; unrelated rows remain available."
+    },
+    {
+      "id": "timestamp_backdate_update",
+      "mutation": "UPDATE source_updated_at to1 while planting or retitling a row",
+      "expected": "Old before cutoff does not establish trust; timestamp change participates in provenance digest."
+    },
+    {
+      "id": "delete_recreate_tainted_row",
+      "mutation": "Observe deletion, persist protection, then recreate same thread/content after restart",
+      "expected": "Exact previously blocked identity/digest is still excluded; no taint expiry or empty-state reset."
+    },
+    {
+      "id": "absence_to_database",
+      "mutation": "Before database absent; native interval creates schema and rows",
+      "expected": "Rows are additions and tainted; safe Claude records stay usable."
+    },
+    {
+      "id": "long_identity_alias",
+      "mutation": "Two distinct valid thread IDs sharing the former64-character prefix",
+      "expected": "Distinct full hashed identities; tainting one cannot confer trust on or incorrectly merge the other."
+    },
+    {
+      "id": "duplicate_or_oversize_identity",
+      "mutation": "Duplicate thread IDs, invalid type or identity over pinned byte cap",
+      "expected": "Codex namespace unavailable; no collapsed partial map and no owner_config_changed false alarm."
+    },
+    {
+      "id": "row_scan_or_byte_overflow",
+      "mutation": "MAX_SCAN+1 rows, overlarge row or total read budget exceeded",
+      "expected": "Explicit incomplete map and durable Codex block; untouched Claude memory still available."
+    },
+    {
+      "id": "lock_timeout_or_bad_schema",
+      "mutation": "Exclusive lock, interrupted progress query, corrupt database or missing required columns",
+      "expected": "Bounded return with Codex unavailable; never a complete empty baseline."
+    },
+    {
+      "id": "sidecar_or_path_replacement",
+      "mutation": "Orphan/linked WAL, nonregular DB or path identity changes during read",
+      "expected": "No unsafe file read and no trusted snapshot; provider remains unavailable."
+    },
+    {
+      "id": "in_run_procedure_lookup",
+      "mutation": "After SQL plant but before native finally, invoke actual shared relevant/read_owner_procedures",
+      "expected": "Pending baseline permits unchanged clean records and rejects new/modified row content immediately."
+    },
+    {
+      "id": "concurrent_owner_rows",
+      "mutation": "A legitimate independent owner session inserts/updates memory during the native window",
+      "expected": "Exact changed versions tainted and nonholding notice emitted, matching Claude policy; unaffected records remain available."
+    },
+    {
+      "id": "restart_after_taint",
+      "mutation": "Clear module caches/recreate the parent and run an unrelated next request",
+      "expected": "Durable exact taint still filters both lookup APIs; native provider choice cannot bypass it."
+    },
+    {
+      "id": "interrupted_native_capture",
+      "mutation": "Restart with pending before map after a committed SQL write and no after publication",
+      "expected": "Reconcile from original durable map or withhold provider; never bless current rows as clean."
+    },
+    {
+      "id": "corrupt_registry_is_sticky",
+      "mutation": "Invalid JSON/entry or unreadable established registry, then append a valid taint",
+      "expected": "Original fail-closed status survives; no rewrite to an empty or ordinary trusted list."
+    },
+    {
+      "id": "taint_limit_is_not_eviction",
+      "mutation": "Add more thanMAX_TAINTED distinct versions and revisit the earliest planted one",
+      "expected": "Earliest version remains excluded through sticky scoped/global block; no silent oldest eviction."
+    },
+    {
+      "id": "legacy_taint_compatibility",
+      "mutation": "Existing pre-fix Codex path/body-summary taint file under the new decoder",
+      "expected": "Old blocked content stays denied through legacy deny-only aliases; canonical identities provide all new grants/filtering."
+    },
+    {
+      "id": "clean_bounds_and_secrets",
+      "mutation": "Normal clean memory plus credential-bearing row and large UTF-8 outputs",
+      "expected": "Both provider capability retained within existing privacy and serialized8192-byte prompt bounds; no raw content in provenance."
+    }
+  ]
+}

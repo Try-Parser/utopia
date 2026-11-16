@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "kind": "oneOnOne",
+      "expected": {
+        "setting": "direct_messages",
+        "requires_mention": false
+      }
+    },
+    {
+      "kind": "group",
+      "expected": {
+        "setting": "group_mentions",
+        "requires_mention": true
+      }
+    },
+    {
+      "kind": "meeting",
+      "expected": {
+        "setting": "group_mentions",
+        "requires_mention": true
+      }
+    },
+    {
+      "kind": "unknownFutureValue",
+      "expected": null
+    },
+    {
+      "kind": null,
+      "expected": null
+    },
+    {
+      "kind": [],
+      "expected": null
+    }
+  ],
+  "new_shared_chat_bootstrap": "After source scope and membership are eligible, persist a separate immutable monitoring boundary before the first content read. A new meeting uses its original worker-session start; every new channel requires current approval, with manual channels using first eligible scan time and automatic channels using max(worker-session start, first approved catalog-discovery time). Disabled, untrusted or unapproved sources do not create a monitoring boundary. Retries and restarts retain that boundary even when the first content window failed and no successful cursor exists. Only complete scans advance the durable scan cursor, which always supplies the recovery position. Keep the initial monitoring floor when filtering overlap so older history never becomes automatic backlog. An owner-selected older missed mention remains eligible through the authenticated single-target normal queue."
+}

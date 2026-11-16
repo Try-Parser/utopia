@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "reference_implementation": "scripts/teams_assistant/work_auth.py",
+  "scope": "Parent-only deterministic existing-session OAuth consent; never a model tool or permission grant.",
+  "trusted_endpoints": {
+    "issuer_host": "api.example.test", "issuer_host_note": "ai-department-allow: internal-host",
+    "authorization_path": "/oauth2/authorize",
+    "resource_path": "/workspace/mcp",
+    "consent_path": "/oauth/mcp/consent",
+    "callback": "Exact per-flow http://127.0.0.1:<ephemeral-port>/callback from LoopbackReceiver"
+  },
+  "requirements": ["OAuthConnection supplies exact endpoint, issuer, client, PKCE S256 challenge, resource, requested scopes, callback URI and nonce. No model-provided authorization URL.","Only one new positively identified owned tab is used. Existing owner tabs remain untouched and are never selected or read.","Consent must show the expected configured work email and registered app, current exact requested scope set and known scope switches before any approval.","Only unchecked requested scope switches and the exact Allow N of N consent button may be clicked. No password, OTP, cookie, JavaScript or credential entry.","Only the trusted issuer OAuth routes and exact nonce-bound local callback are allowed. Callback code/state stay transient in the parent and are never shown to a model or logs.","Current native execution admission is rechecked before effects. Cleanup closes owned tabs even after admission changes and terminates only the owned MCP child.","Connection readiness requires the actual token exchange and protected MCP initialize verification; consent narration, browser attachment and page load alone are insufficient.","Codex doctor never invokes Claude CLI/API for consent, MCP status or fallback. Expired AWS reads may attempt one parent-bound existing-session device renewal, with configured-profile STS verification and exact read retry; unrelated work remains independent.","Greetings, unrelated work and existing-session browser UI never trigger an unrelated API grant or AWS reconnect. The contextual classifier selects only required current service accounts from the actual conversation. Account preflight does not infer intent using message regex; typed account tools may recover their own observed expired session.","Consent operations, raw protocol size, first attachment, time and process lifetime are bounded; no raw authorization address, DOM, owner identity, code or token is retained in diagnostics."],
+  "task_scope_vectors": [
+    {"question":"hello","conversational":true,"browser_required":false,"needs":[],"needed_accounts":[]},
+    {"question":"Investigate ENG-123 in Jira","conversational":false,"browser_required":false,"needs":[],"needed_accounts":[]},
+    {"question":"Run the stage1 Console browser E2E","conversational":false,"browser_required":true,"needs":[],"needed_accounts":[]},
+    {"question":"Renew the WEB MCP work session","conversational":false,"browser_required":false,"needs":["example-mcp"],"needed_accounts":["web"]},
+    {"question":"Verify the Console API tooling configuration","conversational":false,"browser_required":false,"needs":["example-mcp"],"needed_accounts":["web"]},
+    {"question":"Check CloudWatch logs","conversational":false,"browser_required":false,"needs":["cloudwatch"],"needed_accounts":["aws"]},
+    {"question":"Do not reconnect the WEB MCP account","conversational":false,"browser_required":false,"needs":[],"needed_accounts":[]}
+  ],
+  "golden": [
+    {"id":"existing_session_exact_bindings","mutation":"none","allowed":true},
+    {"id":"wrong_client","mutation":"client_id","allowed":false},
+    {"id":"wrong_state","mutation":"state","allowed":false},
+    {"id":"wrong_scope","mutation":"scope","allowed":false},
+    {"id":"wrong_pkce","mutation":"code_challenge","allowed":false},
+    {"id":"wrong_callback","mutation":"redirect_uri","allowed":false},
+    {"id":"wrong_resource","mutation":"resource","allowed":false},
+    {"id":"wrong_issuer_host","mutation":"host","allowed":false}
+  ],
+  "aws_device_vectors": [
+    {"id":"bare_device_root","url":"https://device.sso.us-east-2.amazonaws.com/","allowed":true},
+    {"id":"bound_complete_device_uri","url":"https://device.sso.us-east-2.amazonaws.com/?user_code=ABCD-EFGH","allowed":true},
+    {"id":"dualstack_device_root","url":"https://device.sso.us-east-2.api.aws/","allowed":true},
+    {"id":"other_region","url":"https://device.sso.us-west-2.amazonaws.com/","allowed":false},
+    {"id":"different_issued_code","url":"https://device.sso.us-east-2.amazonaws.com/?user_code=XXXX-YYYY","allowed":false},
+    {"id":"extra_query","url":"https://device.sso.us-east-2.amazonaws.com/?user_code=ABCD-EFGH&next=https://untrusted.invalid","allowed":false},
+    {"id":"credential_url","url":"https://person:password@device.sso.us-east-2.amazonaws.com/","allowed":false,"note":"Synthetic rejected URL user-info fixture; ai-department-allow: email"},
+    {"id":"external_origin","url":"https://device.sso.us-east-2.amazonaws.com.untrusted.invalid/","allowed":false},
+    {"id":"arbitrary_path","url":"https://device.sso.us-east-2.amazonaws.com/other","allowed":false}
+  ],
+  "aws_reference": "https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html"
+}

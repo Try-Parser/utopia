@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "reference_implementation": "scripts/teams_assistant/jenkins_parameters.py",
+  "upstream_reference": "https://javadoc.jenkins.io/hudson/model/TextParameterDefinition.html",
+  "rules": [
+    "Validate parameter defaults and submitted values by their authoritative Jenkins type. Text values preserve normal LF, CRLF and tab; names, paths and single-line metadata keep their existing separate validation.",
+    "The generic delivery envelope accepts bounded normal text whitespace as data; the one authoritative ServiceWorkflows path, also used by NativeDelivery, checks the actual declared Text versus String type. Never pass inert placeholder values through validation in place of the submitted values.",
+    "Never replace a real protected server default with a public masking marker. Omitted protected parameters remain omitted from the build POST.",
+    "Protected defaults and choices remain parent-only, including derivations. Public fingerprints/targets/receipts must not expose unkeyed dictionary-checkable hashes of protected definitions.",
+    "Use the existing private registered execution binding key when present; an allowed standalone parent session needs an equally private stable key in its existing private state, with no model setting, public salt or fixed fallback. Do not introduce another database or account grant.",
+    "Bind the opaque identity to the validated controller/job as well as definitions and private account/profile key; keep it stable across requests/restarts so equivalent builds cannot be duplicated after the queue expires.",
+    "Retain the current durable queue/build receipt, original requester provenance, unknown-outcome hold and admission limits. Do not expose either the key or a parallel unkeyed digest in sources, audit, errors, receipts or retained tool replay."
+  ],
+  "text_vectors": [
+    {
+      "id": "text_lf",
+      "value": "line1\nline2",
+      "multiline": true,
+      "allowed": true
+    },
+    {
+      "id": "text_crlf",
+      "value": "line1\r\nline2",
+      "multiline": true,
+      "allowed": true
+    },
+    {
+      "id": "text_tab",
+      "value": "col1\tcol2",
+      "multiline": true,
+      "allowed": true
+    },
+    {
+      "id": "singleline",
+      "value": "release-42",
+      "multiline": false,
+      "allowed": true
+    },
+    {
+      "id": "string_lf",
+      "value": "line1\nline2",
+      "multiline": false,
+      "allowed": false
+    },
+    {
+      "id": "nul",
+      "value": "line1\u0000line2",
+      "multiline": true,
+      "allowed": false
+    },
+    {
+      "id": "escape",
+      "value": "line1\u001bline2",
+      "multiline": true,
+      "allowed": false
+    },
+    {
+      "id": "del",
+      "value": "line1\u007fline2",
+      "multiline": true,
+      "allowed": false
+    },
+    {
+      "id": "over_limit",
+      "value": "123456",
+      "limit": 5,
+      "multiline": true,
+      "allowed": false
+    }
+  ],
+  "fingerprint_vector": {
+    "synthetic_public_test_key_hex": "1111111111111111111111111111111111111111111111111111111111111111",
+    "scope": "https://jenkins.example.test/job/staging",
+    "definitions": {
+      "DEPLOY_TOKEN": {
+        "type": "StringParameterDefinition",
+        "default": "synthetic-default",
+        "choices": []
+      }
+    },
+    "expected": "353bcdb7b85de6947d6393793cf0d8dacdaf081efc74946237a8637f083c9d46",
+    "properties": [
+      "same key/scope/definitions stays stable",
+      "mapping-key order has no effect",
+      "different key/scope/protected-default changes identity",
+      "weak-default candidate unkeyed hashes do not match the public token",
+      "no raw protected values or unkeyed digest appear in emitted build evidence"
+    ]
+  }
+}

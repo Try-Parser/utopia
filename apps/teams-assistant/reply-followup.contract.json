@@ -1,0 +1,330 @@
+{
+  "version": 1,
+  "spec_version": 34,
+  "reference_implementation": "scripts/teams_assistant/reply_followup.py",
+  "purpose": "Admit an authenticated reply to a positively correlated automated message, not unrelated shared conversation traffic.",
+  "structural_evidence": "reply-followup-live-audit-r1.json: actual Graph messageReference attachment with messageId/messagePreview/messageSender; fresh parent owner identity and exact bot response correlation verified; one real unmentioned meeting follow-up was never ingested.",
+  "supported_references": [
+    "chat_replyToId",
+    "messageReference"
+  ],
+  "excluded_references": [
+    "forwardedMessageReference",
+    "unstructured_text",
+    "image_itemid",
+    "teams_reply_quote",
+    "channel_root_only"
+  ],
+  "rules": {
+    "file": "apps/teams-assistant/reply-followup.contract.json",
+    "version": 1,
+    "status": "accepted_for_implementation",
+    "referenceImplementation": "One pure routing predicate plus one bounded structural reference extractor, called by a shared authenticated addressing resolver. No model output controls this predicate.",
+    "scopePolicy": "Keep chat-routing.contract.json v1 kind-to-setting mapping unchanged. A shared conversation requires an authenticated owner mention OR a positively verified direct reply to a sent automated final/progress message. An ordinary one-on-one message retains its existing admission policy.",
+    "targetExtraction": [
+      "Only exact chat replyToId and attachment contentType=messageReference/content.messageId are supported. Bound body/attachment/ID/JSON depth and parse no model or quoted-preview authority.",
+      "A channel generic replyToId/parent_id is thread routing only. A messageReference must name the actual bot final/progress inside the same thread.",
+      "Require one unambiguous candidate; agreeing duplicate representations may collapse. Conflicts cannot grant reply admission. Forwarded messages, arbitrary URLs/text/itemids and unobserved quote formats never grant it."
+    ],
+    "addressingResolver": [
+      "Validate current incoming message identity/type/sender and enabled known destination using existing membership/privacy/baseline boundaries.",
+      "Preserve an existing real owner mention as an independent valid addressing route.",
+      "Otherwise extract a bounded direct target, positively correlate the ID to a confirmed automated final/progress receipt in the exact destination, then fetch and validate the owner-authored parent through the existing fixed Graph path.",
+      "Return separate explicit_mention and explicit_reply facts plus the authenticated canonical parent; never falsify mention metadata to force engagement.",
+      "Reuse the same resolver at intake, before context/inference and immediately before progress/final/reaction handling. An earlier cached proof does not authorize a changed reference or parent."
+    ],
+    "contextAndRevision": [
+      "Use canonical Graph parent text, not the copied quoted preview, as the reply_parent context. Keep preview text distinct from the new human-authored message so old quoted directives do not become a fresh instruction or override the current question's language. Keep existing speaker, privacy, length, image and 30-turn limits, retaining this one parent even in a busy chat.",
+      "Include direct-reference identity in the incoming content revision; persist source_guard for both the incoming source and the actually consumed canonical parent even for text-only replies.",
+      "Revalidate parent ID, owner author, destination, content revision and availability before all outbound stages. A deleted/edited/replaced parent or changed direct reference with unchanged visible question withholds the old inference.",
+      "Reaction-only lastModifiedDateTime changes remain non-content changes. Existing edited-source re-observation may recover only undelivered eligible work; never revive sent/sending/uncertain or manual-takeover rows."
+    ],
+    "engagement": "A separately verified explicit_reply forces the normal written-answer route just as an authenticated mention does, including DM follow-ups. Preserve general-chat/scope/privacy/manual-reply/draft/unknown-delivery controls and truthful refusal behavior. Convert only an unattempted retained reaction; do not override an existing manual reaction or uncertain POST.",
+    "permissionBoundary": "This establishes who is being addressed, not permission to repeat actions. Existing execution_state scope, unknown POST holds, native authorization, work-write and delivery rules stay unchanged."
+  },
+  "golden": {
+    "format": "Merge each overrides object into defaults, feed only trusted coordinator facts to the reference predicate, and assert route and written_reply exactly. These are proposed executable vectors, not executed tests.",
+    "defaults": {
+      "kind": "group",
+      "scope_enabled": true,
+      "source_valid": true,
+      "sender_enabled": true,
+      "sender_current_member": true,
+      "owner_current_member": true,
+      "owner_mention": false,
+      "reference": "chat_replyToId",
+      "reference_unambiguous": true,
+      "correlation": "sent_final_reply",
+      "same_destination": true,
+      "parent_fresh_accessible": true,
+      "parent_owner_authored": true,
+      "parent_normal_nondeleted": true,
+      "parent_precedes_source": true
+    },
+    "cases": [
+      {
+        "id": "group_sent_final_direct_reply",
+        "overrides": {},
+        "route": "bot_reply",
+        "written_reply": true
+      },
+      {
+        "id": "meeting_sent_progress_quote",
+        "overrides": {
+          "kind": "meeting",
+          "reference": "messageReference",
+          "correlation": "sent_progress"
+        },
+        "route": "bot_reply",
+        "written_reply": true
+      },
+      {
+        "id": "channel_exact_sibling_quote",
+        "overrides": {
+          "kind": "channel",
+          "reference": "messageReference"
+        },
+        "route": "bot_reply",
+        "written_reply": true
+      },
+      {
+        "id": "channel_progress_quote",
+        "overrides": {
+          "kind": "channel",
+          "reference": "messageReference",
+          "correlation": "sent_progress"
+        },
+        "route": "bot_reply",
+        "written_reply": true
+      },
+      {
+        "id": "dm_direct_bot_reply",
+        "overrides": {
+          "kind": "oneOnOne"
+        },
+        "route": "bot_reply",
+        "written_reply": true
+      },
+      {
+        "id": "dm_ordinary_stays_selective",
+        "overrides": {
+          "kind": "oneOnOne",
+          "reference": "none",
+          "correlation": "none"
+        },
+        "route": "ordinary",
+        "written_reply": false
+      },
+      {
+        "id": "ordinary_group_still_denied",
+        "overrides": {
+          "reference": "none",
+          "correlation": "none"
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "ordinary_meeting_still_denied",
+        "overrides": {
+          "kind": "meeting",
+          "reference": "none",
+          "correlation": "none"
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "visible_at_text_not_mention",
+        "overrides": {
+          "reference": "unstructured_text",
+          "correlation": "none"
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "arbitrary_image_itemid",
+        "overrides": {
+          "reference": "image_itemid"
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "uncorrelated_quote",
+        "overrides": {
+          "correlation": "none"
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "manual_owner_reply_not_bot",
+        "overrides": {
+          "correlation": "manual_owner_message"
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "uncertain_delivery_not_positive_proof",
+        "overrides": {
+          "correlation": "uncertain_final"
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "reaction_not_text_response",
+        "overrides": {
+          "correlation": "sent_reaction"
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "response_id_other_chat",
+        "overrides": {
+          "same_destination": false
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "colliding_response_id_other_thread",
+        "overrides": {
+          "kind": "channel",
+          "reference": "messageReference",
+          "same_destination": false
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "parent_other_author",
+        "overrides": {
+          "parent_owner_authored": false
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "parent_deleted_or_system",
+        "overrides": {
+          "parent_normal_nondeleted": false
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "parent_get_unavailable",
+        "overrides": {
+          "parent_fresh_accessible": false
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "future_parent",
+        "overrides": {
+          "parent_precedes_source": false
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "sender_no_longer_member",
+        "overrides": {
+          "sender_current_member": false
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "owner_no_longer_member",
+        "overrides": {
+          "owner_current_member": false
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "sender_disabled",
+        "overrides": {
+          "sender_enabled": false
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "source_setting_disabled",
+        "overrides": {
+          "scope_enabled": false
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "invalid_current_source",
+        "overrides": {
+          "source_valid": false
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "owner_root_does_not_address_sibling",
+        "overrides": {
+          "kind": "channel",
+          "reference": "channel_root_only"
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "multiple_conflicting_targets",
+        "overrides": {
+          "reference_unambiguous": false
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "real_mention_stays_valid",
+        "overrides": {
+          "owner_mention": true,
+          "reference": "none",
+          "correlation": "none"
+        },
+        "route": "mention",
+        "written_reply": true
+      },
+      {
+        "id": "real_mention_independent_of_bad_quote",
+        "overrides": {
+          "owner_mention": true,
+          "reference_unambiguous": false
+        },
+        "route": "mention",
+        "written_reply": true
+      },
+      {
+        "id": "unknown_chat_kind_never_widens",
+        "overrides": {
+          "kind": "unknownFutureValue"
+        },
+        "route": "denied",
+        "written_reply": false
+      },
+      {
+        "id": "unsupported_quote_markup_is_not_authority",
+        "overrides": {
+          "reference": "teams_reply_quote"
+        },
+        "route": "denied",
+        "written_reply": false
+      }
+    ]
+  }
+}

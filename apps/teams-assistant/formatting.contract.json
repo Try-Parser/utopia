@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "vectors": [
+    {
+      "html": "Update<br>\nFirst item<br>\n<br>\nNext paragraph",
+      "text": "Update\nFirst item\n\nNext paragraph"
+    },
+    {
+      "html": "One<br />\r\nTwo",
+      "text": "One\nTwo"
+    },
+    {
+      "html": "One<br>Two",
+      "text": "One\nTwo"
+    },
+    {
+      "html": "<pre>if ready:\n    print(\"a  b\")\n</pre>",
+      "text": "if ready:\n    print(\"a  b\")\n"
+    },
+    {
+      "html": "<pre>A<br>\nB</pre>",
+      "text": "A\n\nB"
+    },
+    {
+      "html": "Hello<br>\n\u2022 Item &amp; details",
+      "text": "Hello\n\u2022 Item & details"
+    }
+  ],
+  "boundary": "Microsoft formatting LF after a br is ignored outside pre only; no approximate matching and no POST retry."
+}
