@@ -3,7 +3,7 @@ import hashlib
 import json
 import time
 
-from .graph import ApiError, BASE_SCOPES, CHANNEL_SCOPES, GraphClient, RequestDeadline
+from .graph import ApiError, BASE_SCOPES, CHANNEL_SCOPES, CHANNEL_WINDOW_SECONDS, GraphClient, RequestDeadline
 
 MAX_TEAMS = 20
 MAX_CHANNELS = 80
@@ -52,9 +52,15 @@ class _ChannelClient:
 
     def __getattr__(self, name):
         def invoke(*args, **kwargs):
+            window_deadline = time.monotonic() + CHANNEL_WINDOW_SECONDS if name == 'channel_window' else None
             client = self.router._channel_client()
+            # Paged Graph reads validate the pinned identity when they acquire
+            # their token. Keep refresh and lock waits inside the same deadline.
+            bounded_read = isinstance(client, GraphClient) and name in ('channel_metadata_page', 'channel_window')
+            if bounded_read and name == 'channel_window':
+                kwargs['deadline'] = window_deadline
             token=getattr(getattr(client,'oauth',None),'access_token',None)
-            if callable(token) and not (name=='channel_metadata_page' and isinstance(client,GraphClient)):
+            if callable(token) and not bounded_read:
                 try:
                     if isinstance(client,GraphClient):token(expected_identity=client.expected_identity)
                     else:token()

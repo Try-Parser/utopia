@@ -70,7 +70,7 @@ def _time(value):
         return None
 
 
-def _read_counts(path, kind):
+def read_counts(path, kind, *, totals_only=False):
     if not path.is_file():
         return {}, False
     if path.is_symlink():
@@ -84,6 +84,8 @@ def _read_counts(path, kind):
                 states['failed'] = db.execute("SELECT count(*) FROM subscriptions WHERE state!='retired' AND last_error IS NOT NULL").fetchone()[0]
             else:
                 states = dict(db.execute("SELECT state,count(*) FROM messages WHERE state IN ('queued','generating','prepared','sending','sent','uncertain','draft','ignored','rejected') GROUP BY state"))
+                if totals_only:
+                    return states, False
                 progress = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='progress'").fetchone()
                 states['progress_held'] = (db.execute("SELECT count(*) FROM messages m JOIN progress p ON p.message_key=m.key WHERE m.state='prepared' AND p.state IN ('sending','uncertain')").fetchone()[0] if progress else 0)
                 columns = {row[1] for row in db.execute('PRAGMA table_info(messages)')}
@@ -102,8 +104,8 @@ def read_diagnostics(state_dir, status, now, worker_alive, mode):
     """Project bounded status metadata and SQL counts, never message contents."""
     status = status if isinstance(status, dict) else {}
     state_dir = Path(state_dir)
-    notification, notice_error = _read_counts(state_dir/'notifications.sqlite3', 'notifications')
-    replies, reply_error = _read_counts(state_dir/'delivery.sqlite3', 'replies')
+    notification, notice_error = read_counts(state_dir/'notifications.sqlite3', 'notifications')
+    replies, reply_error = read_counts(state_dir/'delivery.sqlite3', 'replies')
     lines = ['Connection: Webhooks · '+('Automatic relay' if mode == 'automatic' else 'Manual relay'),
              'Status: '+(phase_label(status) if worker_alive else 'Replies paused'),
              'Worker: '+('Running' if worker_alive else 'Stopped')]

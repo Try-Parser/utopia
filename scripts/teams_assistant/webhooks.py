@@ -224,6 +224,9 @@ class WebhookRuntime:
                     next_attempt REAL NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0);
                 CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY,value TEXT NOT NULL);
             """)
+            # sqlite3 does not start an implicit transaction for ALTER TABLE.
+            # Commit the new columns, legacy target backfill and binding check together.
+            db.execute("BEGIN IMMEDIATE")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(subscriptions)")}
             for name, declaration in (("next_attempt", "REAL NOT NULL DEFAULT 0"),
                                       ("failures", "INTEGER NOT NULL DEFAULT 0"),
@@ -231,6 +234,13 @@ class WebhookRuntime:
                                       ("retired_at", "REAL NOT NULL DEFAULT 0")):
                 if name not in columns:
                     db.execute("ALTER TABLE subscriptions ADD COLUMN " + name + " " + declaration)
+            inbox_columns = {row["name"] for row in db.execute("PRAGMA table_info(inbox)")}
+            if "revision" not in inbox_columns:
+                db.execute("ALTER TABLE inbox ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
+            if "recovery_resource" not in inbox_columns:
+                db.execute("ALTER TABLE inbox ADD COLUMN recovery_resource TEXT")
+                db.execute("""UPDATE inbox SET recovery_resource=(
+                    SELECT resource FROM subscriptions WHERE id=inbox.subscription) WHERE lifecycle!=''""")
             row = db.execute("SELECT value FROM metadata WHERE key='binding'").fetchone()
             if row:
                 try:
@@ -626,10 +636,13 @@ class WebhookRuntime:
                     destination, message_id = notification_target(event.get("resource"), row["resource"])
                 metadata = json.dumps(destination, sort_keys=True, separators=(",", ":"))
                 key = hashlib.sha256(json.dumps([row["id"], metadata, message_id, lifecycle]).encode()).hexdigest()
-                rows.append((key, row["id"], metadata, message_id, lifecycle, now))
-            if db.execute("SELECT count(*) FROM inbox").fetchone()[0] + len(rows) > MAX_INBOX:
+                rows.append((key, row["id"], metadata, message_id, lifecycle, now, row["resource"] if lifecycle else None))
+            db.executemany("""INSERT INTO inbox(key,subscription,destination,message_id,lifecycle,created,recovery_resource)
+                VALUES(?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET revision=inbox.revision+1,
+                lifecycle=excluded.lifecycle""", rows)
+            # Overflow rolls back the whole authenticated batch, including any revision changes.
+            if db.execute("SELECT count(*) FROM inbox").fetchone()[0] > MAX_INBOX:
                 raise sqlite3.OperationalError("Notification queue full")
-            db.executemany("INSERT OR IGNORE INTO inbox(key,subscription,destination,message_id,lifecycle,created) VALUES(?,?,?,?,?,?)", rows)
         self.wakeup.set()
 
     def _channel_state(self):
@@ -787,10 +800,11 @@ class WebhookRuntime:
             return False
 
     def _require_maintained(self, resource):
-        if not self._maintain(resource):
-            with self._db() as db:
-                row = db.execute("SELECT next_attempt FROM subscriptions WHERE resource=?", (resource,)).fetchone()
-            raise ApiError("Subscription management deferred", retry_after=max(60, int(row[0] - self.clock())))
+        self._maintain(resource)
+        with self._db() as db:
+            row = db.execute("SELECT state,expires,next_attempt FROM subscriptions WHERE resource=?", (resource,)).fetchone()
+        if not self._recovery_ready(row):
+            raise ApiError("Subscription management deferred", retry_after=max(60, int(row["next_attempt"] - self.clock())))
 
     def _record_discovery(self, discovered):
         pending=self._pending_callbacks()
@@ -981,58 +995,85 @@ class WebhookRuntime:
         if conversation in getattr(self.assistant, "errors", {}):
             raise ApiError("Conversation recovery unavailable; scan boundary retained")
 
+    def _consume_lifecycle(self, row):
+        resource = row["recovery_resource"]
+        if resource is None:
+            # A legacy record whose original subscription was already lost cannot identify a watch.
+            return
+        with self._db() as db:
+            sub = db.execute("SELECT id,state FROM subscriptions WHERE resource=?", (resource,)).fetchone()
+            if not sub or sub["state"] == "retired":
+                return
+            # Persist the catch-up before replacing the old ID. Retrying this phase must
+            # never invalidate a replacement watch or repeat a successful renewal.
+            if row["lifecycle"] != "catchup":
+                changed = db.execute("UPDATE inbox SET lifecycle='catchup' WHERE key=? AND revision=?",
+                                     (row["key"], row["revision"]))
+                if not changed.rowcount:
+                    return
+                if sub["id"] == row["subscription"]:
+                    if row["lifecycle"] == "subscriptionRemoved":
+                        db.execute("UPDATE subscriptions SET id=NULL,state='new',expires=0 WHERE resource=?", (resource,))
+                    elif row["lifecycle"] == "reauthorizationRequired":
+                        db.execute("UPDATE subscriptions SET expires=0 WHERE resource=?", (resource,))
+        self._require_maintained(resource)
+        self._resync_resource(resource)
+
+    def _consume_discovery(self, row, chat_id):
+        chat = self.graph.get_chat(chat_id)
+        if chat.get("id") != chat_id:
+            raise ValueError("Chat discovery identity mismatch")
+        if chat_policy(chat.get("chatType")) is None:
+            return
+        resource = subscription_resource("/chats/" + urllib.parse.quote(_id(chat_id), safe="") + "/messages")
+        with self._db() as db:
+            previous = db.execute("SELECT state FROM subscriptions WHERE resource=?", (resource,)).fetchone()
+            catchup = row["recovery_resource"] == resource or not previous or previous["state"] != "active"
+            if catchup:
+                # Once active, ordinary discovery skips scanning. Record this first scan
+                # before registration so a failure or restart cannot erase the obligation.
+                db.execute("UPDATE inbox SET recovery_resource=? WHERE key=?", (resource, row["key"]))
+        self._register(resource, revive=True)
+        self._require_maintained(resource)
+        if catchup:
+            self._resync_resource(resource)
+
     def _consume(self):
         now = self.clock()
         with self._db() as db:
             rows = db.execute("SELECT * FROM inbox WHERE next_attempt<=? ORDER BY created LIMIT 100", (now,)).fetchall()
         for row in rows:
+            observed = (row["key"], row["revision"])
+            destination = {}
             try:
                 with self._db() as db:
                     subscription = db.execute("SELECT state FROM subscriptions WHERE id=?", (row["subscription"],)).fetchone()
                 if subscription and subscription["state"] == "retired":
                     with self._db() as db:
-                        db.execute("DELETE FROM inbox WHERE key=?", (row["key"],))
+                        db.execute("DELETE FROM inbox WHERE key=? AND revision=?", observed)
                     continue
                 destination = json.loads(row["destination"])
                 if row["lifecycle"]:
-                    with self._db() as db:
-                        sub = db.execute("SELECT * FROM subscriptions WHERE id=?", (row["subscription"],)).fetchone()
-                        if sub and row["lifecycle"] == "subscriptionRemoved":
-                            db.execute("UPDATE subscriptions SET id=NULL,state='new',expires=0 WHERE id=?", (row["subscription"],))
-                        elif sub and row["lifecycle"] == "reauthorizationRequired":
-                            db.execute("UPDATE subscriptions SET expires=0 WHERE id=?", (row["subscription"],))
-                    if sub:
-                        self._require_maintained(sub["resource"])
-                        self._resync_resource(sub["resource"])
+                    self._consume_lifecycle(row)
                 elif destination["kind"] == "discovery":
-                    chat = self.graph.get_chat(destination["chat_id"])
-                    if chat.get("id") != destination["chat_id"]:
-                        raise ValueError("Chat discovery identity mismatch")
-                    if chat_policy(chat.get("chatType")) is not None:
-                        resource = subscription_resource("/chats/" + urllib.parse.quote(_id(chat["id"]), safe="") + "/messages")
-                        with self._db() as db:
-                            previous = db.execute("SELECT id,state FROM subscriptions WHERE resource=?", (resource,)).fetchone()
-                        self._register(resource, revive=True)
-                        self._require_maintained(resource)
-                        # Chat metadata can change on ordinary message activity.
-                        # Existing message subscriptions already deliver those
-                        # messages; discovery only recovers a newly added chat.
-                        if not previous or previous["state"] != "active":
-                            self.assistant.resync_chat(chat["id"])
+                    self._consume_discovery(row, destination["chat_id"])
                 else:
                     self.assistant.accept_event(destination, row["message_id"])
                 with self._db() as db:
-                    db.execute("DELETE FROM inbox WHERE key=?", (row["key"],))
+                    db.execute("DELETE FROM inbox WHERE key=? AND revision=?", observed)
             except (ApiError, ValueError, TypeError, KeyError) as error:
                 if getattr(error, "status", None) == 404 and not row["lifecycle"]:
                     # The identified message/chat no longer exists. Retrying it
                     # cannot recover content; continue other queued resources.
                     with self._db() as db:
-                        db.execute("DELETE FROM inbox WHERE key=?", (row["key"],))
+                        db.execute("DELETE FROM inbox WHERE key=? AND revision=?", observed)
                     continue
                 delay = max(60, getattr(error, "retry_after", None) or min(3600, 60 * 2 ** min(row["attempts"], 6)))
                 with self._db() as db:
-                    db.execute("UPDATE inbox SET next_attempt=?,attempts=attempts+1 WHERE key=?", (now + delay, row["key"]))
+                    # Backoff is not revision-guarded: an edit arriving during a failing lookup
+                    # keeps the retry delay instead of resetting it (SPEC: duplicates retain delay).
+                    db.execute("UPDATE inbox SET next_attempt=?,attempts=attempts+1 WHERE key=?",
+                               (now + delay, row["key"]))
                 if getattr(error,"status",None)==429 or getattr(error,"status",None)==401 and destination.get("kind")=="chat":
                     raise
 

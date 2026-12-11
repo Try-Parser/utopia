@@ -12,7 +12,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
 import example_organization  # noqa: F401  Installs the neutral example organization profile.
 from teams_assistant.channels import GraphRouter,ChannelDiscovery,MAX_TEAMS,MAX_CHANNELS,MAX_MEMBERS,REFRESH_SECONDS
-from teams_assistant.graph import ApiError,BASE_SCOPES,CHANNEL_SCOPES,GraphClient,GRAPH
+from teams_assistant.graph import ApiError,BASE_SCOPES,CHANNEL_SCOPES,GraphClient,GRAPH,RequestDeadline
 from teams_assistant.membership import MembershipPolicy
 import test_teams_assistant_graph as graph_tests
 
@@ -325,6 +325,51 @@ class ChannelWindowTests(unittest.TestCase):
 
     def root(self,stamp,identity='root',replies=None):
         return {'id':identity,'createdDateTime':stamp,'lastModifiedDateTime':stamp,'replies':replies or []}
+
+    def test_oauth_root_and_reply_pages_share_one_deadline_and_late_final_page_is_retried(self):
+        from teams_assistant.graph import OAuthClient, TokenVault
+
+        stamp = '2026-10-30T02:00:00Z'
+        since = '2026-10-30T01:00:00Z'
+        resource = GRAPH + '/teams/t/channels/c/messages'
+        root = self.root(stamp)
+        root['replies' + '@' + 'odata.nextLink'] = resource + '/root/replies?page=2'
+        first_page = {'value': [root], '@odata.nextLink': resource + '?page=2'}
+        requests = []
+        elapsed = 0
+
+        def refresh(method, url, *, timeout, **kwargs):
+            nonlocal elapsed
+            requests.append(('refresh', timeout))
+            elapsed += 5
+            tokens = {'access_token': 'fixture-new', 'expires_in': 3600, 'scope': GRANTS}
+            return 200, {}, json.dumps(tokens).encode()
+
+        pages = iter(((19, first_page), (3, {'value': []}), (4, {'value': []}),
+                      (1, {'value': [self.root(stamp)]})))
+
+        def fetch(method, url, *, timeout, **kwargs):
+            nonlocal elapsed
+            requests.append((url, timeout))
+            duration, page = next(pages)
+            elapsed += duration
+            return 200, {}, json.dumps(page).encode()
+
+        with tempfile.TemporaryDirectory() as directory:
+            vault = TokenVault(Path(directory) / 'tokens', graph_tests.Adapter())
+            vault.save({'client_id': graph_tests.CLIENT, 'tenant_id': TENANT, 'identity_id': OWNER,
+                        'refresh_token': 'fixture-refresh', 'expires_at': 0, 'scopes': GRANTS})
+            oauth = OAuthClient({'client_id': graph_tests.CLIENT, 'tenant_id': TENANT,
+                                 'graph_scopes': sorted(CHANNEL_SCOPES)}, vault, refresh)
+            router = GraphRouter(Graph(OAuth(scopes=' '.join(BASE_SCOPES))), GraphClient(oauth, fetch))
+            with patch('teams_assistant.graph.time.monotonic', side_effect=lambda: elapsed):
+                with self.assertRaises(RequestDeadline):
+                    router.channel_window('t', 'c', since)
+                self.assertEqual([timeout for _, timeout in requests], [30, 25, 6, 3])
+                self.assertEqual([url for url, _ in requests[2:]], [root['replies' + '@' + 'odata.nextLink'],
+                                                                    first_page['@odata.nextLink']])
+                self.assertEqual(router.channel_window('t', 'c', since), [self.root(stamp)])
+                self.assertEqual(requests[-1], (requests[1][0], 30))
 
     def test_recent_reply_keeps_old_root_and_stops_after_complete_older_chain(self):
         old='2026-10-29T01:00:00Z';new='2026-10-30T02:00:00Z'

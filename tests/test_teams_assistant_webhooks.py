@@ -423,6 +423,7 @@ class WebhookTests(unittest.TestCase):
             self.now += 60
             runtime.step()
             self.assertEqual(len([c for c in self.graph.calls if c[0] == "create"]), 2)
+
             self.assertEqual(len([c for c in self.graph.calls if c[0] == "chats"]), 1)
             with runtime._db() as db:
                 row = dict(db.execute("SELECT * FROM subscriptions WHERE state='uncertain'").fetchone())
@@ -437,6 +438,88 @@ class WebhookTests(unittest.TestCase):
             runtime.step()
             self.assertIsNone(runtime.error)
             self.assertEqual(len([c for c in self.graph.calls if c[0] == "create"]), 2)
+
+    def test_edit_during_message_read_survives_ack_and_restart(self):
+        with self.runtime() as runtime:
+            runtime.step()
+            subscription = self.subscription(runtime)
+            runtime.enqueue(self.event(subscription))
+            def edit_after_read(destination, message_id):
+                runtime.enqueue(self.event(subscription, changeType="updated"))
+            with patch.object(self.assistant, "accept_event", side_effect=edit_after_read):
+                runtime.step()
+            self.assertEqual(runtime.status()["pending_events"], 1)
+        with self.runtime() as restarted:
+            restarted.step()
+            restarted.step()
+            self.assertEqual([call[2] for call in self.assistant.calls if call[0] == "event"], ["123"])
+            self.assertEqual(restarted.status()["pending_events"], 0)
+
+    def test_edit_during_a_missing_message_read_survives_404(self):
+        with self.runtime() as runtime:
+            runtime.step()
+            subscription = self.subscription(runtime)
+            runtime.enqueue(self.event(subscription))
+            def edit_during_read(destination, message_id):
+                runtime.enqueue(self.event(subscription, changeType="updated"))
+                raise ApiError("Old revision unavailable", status=404)
+            with patch.object(self.assistant, "accept_event", side_effect=edit_during_read):
+                runtime.step()
+            runtime.step()
+            self.assertEqual([call[2] for call in self.assistant.calls if call[0] == "event"], ["123"])
+
+    def test_duplicate_batch_at_capacity_preserves_retry_delay(self):
+        with self.runtime() as runtime, patch.object(webhooks, "MAX_INBOX", 1):
+            runtime.step()
+            row = self.subscription(runtime)
+            event = self.event(row)["value"][0]
+            self.assistant.error = ApiError("Temporary failure", status=503)
+            runtime.enqueue({"value": [event]})
+            runtime.step()
+            self.assertEqual(self.post(runtime, {"value": [event, event]})[0], 202)
+            other = {**event, "resource": event["resource"].replace("123", "456")}
+            self.assertEqual(self.post(runtime, {"value": [event, other]})[0], 503)
+            self.assistant.error = None
+            runtime.step()
+            self.assertEqual(runtime.status()["pending_events"], 1)
+            self.now += 60
+            runtime.step()
+            self.assertEqual([call[2] for call in self.assistant.calls if call[0] == "event"], ["123", "123"])
+
+    def test_removed_watch_catchup_survives_replacement_failure_and_restart(self):
+        with self.runtime() as runtime:
+            runtime.step()
+            old = self.subscription(runtime)
+            runtime.enqueue(self.event(old, lifecycleEvent="subscriptionRemoved"))
+            self.graph.create_errors[old["resource"]] = ApiError("Watch unavailable", status=503)
+            runtime.step()
+            self.assertEqual(runtime.status()["pending_events"], 1)
+        with self.runtime() as restarted:
+            self.graph.create_errors.clear()
+            self.now += 60
+            # Simulate a failed Graph read even during startup's separate missed-message scan.
+            with patch.object(self.assistant, "resync_chat", side_effect=ApiError("Scan unavailable")):
+                restarted.step()
+            self.assertNotEqual(self.subscription(restarted)["id"], old["id"])
+            self.assertEqual(restarted.status()["pending_events"], 1)
+            self.now += 120
+            restarted.step()
+            self.assertEqual(restarted.status()["pending_events"], 0)
+            self.assertEqual(len([c for c in self.graph.calls if c[:2] == ("create", old["resource"])]), 3)
+
+    def test_new_chat_catchup_retries_redacted_scan_failure(self):
+        with self.runtime() as runtime:
+            runtime.step()
+            row = self.subscription(runtime, "/users/")
+            runtime.enqueue(self.event(row, resource="chats('new-chat')"))
+            self.assistant.errors = {"chat:new-chat": "Chat scan unavailable; scan boundary retained"}
+            runtime.step()
+            self.assertEqual(runtime.status()["pending_events"], 1)
+            self.now += 60
+            self.assistant.errors.clear()
+            runtime.step()
+            self.assertEqual(self.assistant.calls.count(("resync_chat", "new-chat")), 2)
+            self.assertEqual(runtime.status()["pending_events"], 0)
 
     def test_queue_limit_fails_without_partial_acceptance(self):
         with self.runtime() as runtime:
@@ -529,6 +612,35 @@ class WebhookTests(unittest.TestCase):
             runtime.step()
             self.assertEqual(self.assistant.calls[-1][2], "new-healthy")
 
+    def test_edit_during_failing_lookup_keeps_the_retry_delay(self):
+        with self.runtime() as runtime:
+            runtime.step()
+            sub = self.subscription(runtime)
+            runtime.enqueue(self.event(sub))
+            lookups = []
+            def failing(destination, message_id):
+                lookups.append(message_id)
+                runtime.enqueue(self.event(sub, changeType="updated"))
+                raise ApiError("fixture unavailable", status=503)
+            with patch.object(self.assistant, "accept_event", side_effect=failing):
+                for _ in range(5):
+                    runtime.step()
+            self.assertEqual(len(lookups), 1)
+            with runtime._db() as db:
+                row = db.execute("SELECT attempts,next_attempt,revision FROM inbox").fetchone()
+            self.assertGreaterEqual(row["attempts"], 1)
+            self.assertGreaterEqual(row["next_attempt"], self.now + 60)
+            self.assertGreaterEqual(row["revision"], 1)
+            self.now += 59
+            with patch.object(self.assistant, "accept_event", side_effect=failing):
+                runtime.step()
+            self.assertEqual(len(lookups), 1)
+            self.now += 1
+            with patch.object(self.assistant, "accept_event") as accepted:
+                runtime.step()
+            accepted.assert_called_once()
+            self.assertEqual(runtime.status()["pending_events"], 0)
+
     def test_global_retry_after_still_stops_resource_management_and_intake(self):
         resource = "/chats/throttled/messages"
         with self.runtime() as runtime:
@@ -555,10 +667,28 @@ class WebhookTests(unittest.TestCase):
         with webhooks.sqlite3.connect(path) as db:
             db.execute("CREATE TABLE subscriptions(resource TEXT PRIMARY KEY,id TEXT UNIQUE,secret TEXT NOT NULL,expires REAL NOT NULL DEFAULT 0,state TEXT NOT NULL,attempted REAL NOT NULL)")
             db.execute("INSERT INTO subscriptions VALUES(?,NULL,?,0,'new',0)", ("/chats/legacy/messages", "synthetic-state-" + "x" * 32))
+            db.execute("UPDATE subscriptions SET id='legacy-watch'")
+            db.execute("""CREATE TABLE inbox(key TEXT PRIMARY KEY,subscription TEXT,destination TEXT,
+                message_id TEXT,lifecycle TEXT,created REAL,next_attempt REAL,attempts INTEGER)""")
+            db.execute("INSERT INTO inbox VALUES('pending','legacy-watch','{}','','subscriptionRemoved',1,99,3)")
         db.close()
+        connect = webhooks.sqlite3.connect
+        def interrupt_backfill(*args, **kwargs):
+            connection = connect(*args, **kwargs)
+            def authorize(action, table, column, database, trigger):
+                if (action, table, column) == (webhooks.sqlite3.SQLITE_UPDATE, "inbox", "recovery_resource"):
+                    return webhooks.sqlite3.SQLITE_DENY
+                return webhooks.sqlite3.SQLITE_OK
+            connection.set_authorizer(authorize)
+            return connection
+        with patch.object(webhooks.sqlite3, "connect", side_effect=interrupt_backfill):
+            with self.assertRaises(webhooks.sqlite3.DatabaseError):
+                self.runtime()._setup()
         with self.runtime() as runtime:
             with runtime._db() as db:
                 row = dict(db.execute("SELECT * FROM subscriptions WHERE resource='/chats/legacy/messages'").fetchone())
+                pending = db.execute("SELECT revision,recovery_resource,next_attempt,attempts FROM inbox").fetchone()
+                self.assertEqual(tuple(pending), (0, "/chats/legacy/messages", 99, 3))
             self.assertEqual((row["next_attempt"], row["failures"], row["last_error"]), (0, 0, None))
             self.assertEqual(row["secret"], "synthetic-state-" + "x" * 32)
 

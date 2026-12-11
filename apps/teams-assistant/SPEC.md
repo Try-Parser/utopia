@@ -429,6 +429,14 @@ Expand coarse conversational content changes from the already captured changed-e
 
 ## Recurrent notification recovery
 
+The local inbox coalesces notifications for the same message and tracks the latest revision. A worker may acknowledge only the revision it read. An edit received during that read gets another authenticated message lookup. Duplicate notifications use the existing queue slot and retain its retry delay.
+
+Lifecycle events retain their authenticated subscription resource through watch replacement. The original watch ID can be invalidated once, and the missed-message scan remains queued until it succeeds or the resource is retired. A newly discovered chat also retains its first scan across retries. Existing installations migrate pending events and their known resources in one transaction.
+
+CLI status reports the last heartbeat and delivery counts from the selected profile. Reporting a current listening or answering phase requires a fresh heartbeat and a verified worker process.
+
+Channel history pages, expanded replies and any required token refresh share a 30-second read budget. When that budget expires, the coordinator cancels the outstanding HTTP exchange and retains the previous scan position.
+
 The actual November 6 callback rotation failed again on the same unconfirmed watch after an earlier successful scoped recovery. Read-only inspection proved zero remote matches for that target across all callback URLs, while 35 owned watches still referenced the closed prior tunnel. Startup aborted before advancing the callback binding, so retries created and closed new relays without restoring those watches. This is a notification lifecycle defect, independent of message understanding.
 
 subscription-recovery.contract.json and subscription_recovery.py define the new conservative fresh-attempt decision. Preserve the old unknown outcome and its exact row/callback witness; two fresh complete owner-bound absence reads after at least ten minutes may authorize a separately recorded fresh normal creation. Revalidate binding, current eligibility and exact immutable row/callback under the local transaction; never blindly reset or repeat an uncertain operation. Recent, malformed, changed, foreign or ambiguous evidence remains pending. Reuse authenticated normal catch-up and durable message deduplication after a watch recovers.

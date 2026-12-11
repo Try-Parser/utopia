@@ -1,6 +1,10 @@
 """Private configuration checks; no account access or provider execution."""
 import importlib.util
 import json
+import os
+import sqlite3
+import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
 import tempfile
@@ -121,6 +125,53 @@ class ConfigurationTests(unittest.TestCase):
         with redirect_stdout(output):
             self.assertEqual(teams_reply.main(['--config',str(self.path),'status']),0)
         self.assertEqual(output.getvalue().strip(),'No worker cycle recorded yet.')
+
+    def read_status(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(teams_reply.main(['--config', str(self.path), 'status']), 0)
+        return json.loads(output.getvalue())
+
+    def test_status_after_worker_exit_reads_retained_counts_without_restarting(self):
+        self.save()
+        at = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()
+        with subprocess.Popen([sys.executable, '-c', 'pass']) as departed:
+            departed.wait(timeout=10)
+        report = {'at': at, 'pid': departed.pid, 'running': True, 'state': 'answering', 'phase': 'answering',
+                  'connection': {'state': 'running'}, 'delivery': {'queued': 9}}
+        (self.root/'status.json').write_text(json.dumps(report))
+        from contextlib import closing
+        with closing(sqlite3.connect(self.root/'delivery.sqlite3')) as db, db:
+            db.execute('create table messages(state text)')
+            db.executemany('insert into messages values (?)', [('queued',), ('queued',), ('generating',)])
+        with patch.object(teams_reply, 'run_worker') as run, patch.object(teams_reply, 'Store') as writer:
+            status = self.read_status()
+        self.assertEqual(status['state'], 'stopped')
+        self.assertIs(status['running'], False)
+        self.assertEqual(status['at'], at)
+        self.assertNotIn('connection', status)
+        self.assertEqual(status['delivery'], {'queued': 2, 'generating': 1})
+        run.assert_not_called()
+        writer.assert_not_called()
+
+    def test_status_requires_fresh_heartbeat_and_exact_process_identity(self):
+        self.save()
+        now = datetime.now(timezone.utc)
+        from teams_assistant.recovery import process_identity
+        identity = process_identity(os.getpid())
+        self.assertTrue(identity)
+        report = {'at': now.isoformat(), 'pid': os.getpid(), 'process_identity': identity,
+                  'started_at': (now-timedelta(minutes=5)).isoformat(), 'state':'listening',
+                  'phase':'listening','running':True,'connection':{'state':'running'}}
+        for changes, expected in [({}, 'listening'), ({'process_identity':'previous'}, 'stopped'),
+                                  ({'at':(now-timedelta(minutes=3)).isoformat()}, 'stale')]:
+            with self.subTest(expected=expected):
+                (self.root/'status.json').write_text(json.dumps({**report, **changes}))
+                actual = self.read_status()
+                self.assertEqual(actual['state'], expected)
+                self.assertNotIn('process_identity', actual)
+                if expected != 'listening':
+                    self.assertNotIn('connection', actual)
 
     def test_invalid_profile_anchor_is_rejected_before_authentication(self):
         self.config['legacy_registration']='../escape';self.save()

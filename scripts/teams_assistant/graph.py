@@ -9,7 +9,8 @@ No login, browser, Graph call or token persistence occurs during import.
 from __future__ import annotations
 
 import base64
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, ExitStack
 import ctypes
 from ctypes import wintypes
 from datetime import datetime, timezone
@@ -21,20 +22,22 @@ import os
 from pathlib import Path
 import re
 import secrets
+import subprocess
+import sys
 import weakref
 from .win32_types import DataBlob, DATA_BLOB_POINTER
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 import uuid
 import webbrowser
 from .formatting import teams_html
+from .graph_http import MAX_RESPONSE, _NoRedirect, read_response
+from .owned_process import owned_process
 
 
 GRAPH = "https://graph.microsoft.com/v1.0"
-MAX_RESPONSE = 4 * 1024 * 1024
+CHANNEL_WINDOW_SECONDS = 30
 BASE_SCOPES = ("openid", "profile", "offline_access", "User.Read", "Chat.Read", "ChatMessage.Send")
 CHANNEL_SCOPES = {"ChannelMessage.Read.All", "ChannelMessage.Send", "Team.ReadBasic.All",
                   "Channel.ReadBasic.All", "ChannelMember.Read.All"}
@@ -61,24 +64,44 @@ def _remaining_timeout(deadline, maximum=30):
     return min(maximum,remaining)
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def default_transport(method, url, *, headers, body, timeout):
     """Return bounded bytes, including HTTP error responses, without redirects."""
-    request = urllib.request.Request(url, data=body, headers=headers, method=method)
-    opener = urllib.request.build_opener(_NoRedirect())
-    try:
-        response = opener.open(request, timeout=timeout)
-    except urllib.error.HTTPError as error:
-        response = error
-    with response:
-        raw = response.read(MAX_RESPONSE + 1)
-        if len(raw) > MAX_RESPONSE:
-            raise ApiError("Microsoft response exceeded the configured size limit", uncertain=method == "POST")
-        return response.code, dict(response.headers), raw
+    status, received, raw = read_response(method, url, headers=headers, body=body, timeout=timeout)
+    if len(raw) > MAX_RESPONSE:
+        raise ApiError("Microsoft response exceeded the configured size limit", uncertain=method == "POST")
+    return status, received, raw
+
+
+def _deadline_transport(method, url, headers, body, deadline):
+    # Socket timeouts measure idle time. An owned process also lets the parent
+    # cancel resolution, TLS, response headers or a body that never goes idle.
+    helper = Path(__file__).with_name('graph_http.py').resolve()
+    executable = Path(sys.executable)
+    if os.name == 'nt' and executable.name.lower() == 'pythonw.exe':
+        executable = executable.with_name('python.exe')
+    command = [str(executable), '-I', '-S', '-B', str(helper)]
+    envelope = json.dumps([method, url, headers, body is not None, deadline]).encode()
+    wire = envelope + b'\n' + (body or b'')
+    env = os.environ.copy()
+    env.pop('SSLKEYLOGFILE', None)
+    # On Windows communicate(input) can block writing to a pipe before its
+    # timeout starts. Kill/reap first, then join the pipe exchange and close it.
+    with (ExitStack() as pipes, ThreadPoolExecutor(max_workers=1) as exchange,
+          owned_process(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, env=env) as child):
+        pipes.enter_context(child.stdin)
+        pipes.enter_context(child.stdout)
+        result = exchange.submit(child.communicate, wire)
+        try:
+            output, _ = result.result(timeout=_remaining_timeout(deadline))
+        except TimeoutError:
+            raise RequestDeadline('Microsoft read budget is exhausted') from None
+        _remaining_timeout(deadline)
+        if child.returncode:
+            raise OSError('Microsoft HTTP transport failed')
+    metadata, raw = output.split(b'\n', 1)
+    status, received = json.loads(metadata)
+    return status, received, raw
 
 
 def _retry_after(headers):
@@ -98,15 +121,21 @@ def _retry_after(headers):
 def _json_call(transport, method, url, *, headers=None, body=None, write=False, deadline=None):
     timeout=_remaining_timeout(deadline)
     try:
-        status, response_headers, raw = transport(method, url, headers=headers or {}, body=body, timeout=timeout)
+        if deadline is not None and transport is default_transport:
+            status, response_headers, raw = _deadline_transport(method, url, headers or {}, body, deadline)
+        else:
+            status, response_headers, raw = transport(method, url, headers=headers or {}, body=body, timeout=timeout)
     except RequestDeadline:
+        if write:
+            raise RequestDeadline("Microsoft write outcome is unknown", uncertain=True) from None
         raise
     except ApiError as error:
         # An injected transport must not be able to leak arbitrary exception text.
         raise ApiError("Microsoft request failed", status=error.status,
                        retry_after=error.retry_after, uncertain=write or error.uncertain) from None
     except Exception:
-        _remaining_timeout(deadline)
+        if not write:
+            _remaining_timeout(deadline)
         raise ApiError("Microsoft request did not complete", uncertain=write) from None
     if not isinstance(status, int) or not isinstance(response_headers, dict) or not isinstance(raw, bytes):
         raise ApiError("Microsoft returned an invalid transport response", uncertain=write)
@@ -781,12 +810,15 @@ class GraphClient:
     def channel_messages(self, team_id, channel_id):
         return self._list("/teams/" + _component(team_id) + "/channels/" + _component(channel_id) + "/messages?$top=50")
 
-    def channel_window(self, team_id, channel_id, since):
+    def channel_window(self, team_id, channel_id, since, *, deadline=None):
         """Read a complete bounded recent reply-chain window or fail explicitly.
 
         Channel roots are sorted by the modification time of the whole chain.
         Graph supports top/expand here, not date filters or custom ordering.
         """
+        window_end = time.monotonic() + CHANNEL_WINDOW_SECONDS
+        deadline = window_end if deadline is None else min(deadline, window_end)
+
         def stamp(value):
             if not isinstance(value, str) or len(value)>48:raise ApiError('Invalid channel recovery timestamp')
             try:
@@ -799,15 +831,15 @@ class GraphClient:
         resource=_resource_segments(GRAPH+path)
         next_path=path+'?'+urllib.parse.urlencode({'$top':50,'$expand':'replies'})
         visited=set(); roots=[]; pages=0; total_bytes=0; rows=0
-        deadline=time.monotonic()+30
         def read(url, expected):
             nonlocal pages,total_bytes
-            if (pages>=16 or time.monotonic()>deadline or not isinstance(url,str) or url in visited):
+            if pages>=16 or not isinstance(url,str) or url in visited:
                 raise ApiError('Channel recovery exceeded its bounded window; cursor retained')
             absolute=self._trusted(url if url.startswith('https://') else GRAPH+url)
             if _resource_segments(absolute)!=expected:raise ApiError('Channel pagination changed resource')
             visited.add(url);pages+=1
-            value=self._request(url)
+            value=self._request(url, deadline=deadline)
+            _remaining_timeout(deadline)
             total_bytes+=len(json.dumps(value).encode())
             if total_bytes>8*1024*1024:raise ApiError('Channel recovery exceeded the byte limit; cursor retained')
             items=value.get('value')
@@ -837,11 +869,15 @@ class GraphClient:
                 if rows>800:raise ApiError('Channel recovery exceeded the message limit; cursor retained')
                 changed=max(stamp(item.get('lastModifiedDateTime') or item.get('createdDateTime'))
                             for item in [root,*replies])
-                if changed<=boundary:return roots
+                if changed<=boundary:
+                    _remaining_timeout(deadline)
+                    return roots
                 roots.append({**root,'replies':replies})
             next_path=page.get('@odata.nextLink')
             if next_path is not None and not isinstance(next_path,str):raise ApiError('Invalid channel root continuation')
-            if not next_path:return roots
+            if not next_path:
+                _remaining_timeout(deadline)
+                return roots
         raise ApiError('Channel recovery root continuation is incomplete; cursor retained')
 
     def channel_replies(self, team_id, channel_id, parent_id):

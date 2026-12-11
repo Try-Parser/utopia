@@ -19,7 +19,7 @@ from teams_assistant.engine import Assistant
 from teams_assistant.membership import MembershipPolicy
 from teams_assistant.profiles import registration_key, state_directory
 from teams_assistant.webhooks import WebhookRuntime, delivery_mode, validate_webhook
-from teams_assistant.recovery import Backoff, StatusPublisher
+from teams_assistant.recovery import Backoff, StatusPublisher, PHASES, fresh_heartbeat, process_identity, report_timestamp
 from teams_assistant.behavior import reply_behavior
 from teams_assistant.behavior_settings import behavior_revision
 from teams_assistant.behavior_updates import config_edit_lock, atomic_write_config, read_config_snapshot, BehaviorReloader
@@ -197,6 +197,10 @@ def run_worker(config, root, oauth, knowledge, ai, store, *, once=False, config_
     started_at=datetime.now(timezone.utc).isoformat()
     base={'pid':os.getpid(),'started_at':started_at,'running':True,
           'mode':config['send_mode'],'transport':'webhook'}
+    try:
+        base['process_identity'] = process_identity(base['pid'])
+    except OSError:
+        pass  # A restricted OS probe must not interrupt message delivery.
     backoff=Backoff()
     reloader=BehaviorReloader(config_path,config) if config_path is not None else None
     with StatusPublisher(root,base) as publisher:
@@ -280,6 +284,53 @@ def run_worker(config, root, oauth, knowledge, ai, store, *, once=False, config_
             publisher.publish({'running':False,'state':'stopped'},phase='stopped')
 
 
+def cli_status(root, config_path):
+    """Combine the selected profile's last heartbeat with current process and delivery state."""
+    from teams_assistant.desktop_diagnostics import read_counts
+    state = root/'status.json'
+    ledger = root/'delivery.sqlite3'
+    if not state.exists() and not ledger.exists():
+        return None
+    report = {}
+    try:
+        if not state.is_symlink() and state.is_file() and state.stat().st_size <= 131072:
+            value = json.loads(state.read_text(encoding='utf-8'))
+            if isinstance(value, dict):
+                report = value
+    except (ValueError, OSError):
+        pass
+    at = report.get('at')
+    started = report_timestamp(report.get('started_at'))
+    alive = None
+    if report.get('running') is False:
+        alive = False
+    elif report.get('running') is True:
+        try:
+            current = process_identity(report.get('pid'))
+            if current is None:
+                alive = False
+            elif report.get('process_identity'):
+                alive = current == report['process_identity']
+            elif os.name == 'nt':
+                # Older workers predate the birth marker. Verify the desktop command and PID creation.
+                from teams_assistant.desktop import _windows_worker
+                birth = _windows_worker(report.get('pid'), config_path)
+                if birth is not None and started > 0:
+                    alive = birth <= started
+        except (OSError, subprocess.SubprocessError):
+            pass
+    fresh = fresh_heartbeat(at, started, time.time())
+    if alive is True and fresh and isinstance(report.get('phase'), str) and report['phase'] in PHASES:
+        result = dict(report)
+        result.pop('process_identity', None)
+    else:
+        state_name = 'stopped' if alive is False else 'stale' if alive is True else 'unverified'
+        result = {'at': at if report_timestamp(at) else None, 'running': alive, 'state': state_name, 'phase': state_name}
+    counts, unavailable = read_counts(ledger, 'replies', totals_only=True)
+    result['delivery'] = None if unavailable else counts
+    return result
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description='Reply naturally through Teams using local AI, with private data protected')
     parser.add_argument('--config',type=Path,default=private_root()/'config.json')
@@ -307,7 +358,8 @@ def main(argv=None):
         if args.command=='configure':
             configure(args,path);return 0
         config=load_config(path)
-        protect_directory(path.parent)
+        if args.command != 'status':
+            protect_directory(path.parent)
         # Organization values (hosts, workspace, people, environments) for this process; changes apply on restart.
         with org_profile.installed(org_profile.OrganizationProfile.from_config(config)):
             return run_command(args,path,config)
@@ -351,8 +403,9 @@ def run_command(args,path,config):
                           'availability':knowledge.status()},indent=2));return 0
     if args.command=='install-startup':install_startup(path);return 0
     if args.command=='status':
-        state=state_directory(path,config)/'status.json'
-        print(state.read_text(encoding='utf-8') if state.exists() else 'No worker cycle recorded yet.');return 0
+        status = cli_status(state_directory(path, config), path)
+        print(json.dumps(status, indent=2) if status is not None else 'No worker cycle recorded yet.')
+        return 0
     with InstanceLock(path.parent/'worker.lock'):
         # Settings use this same global lock. Auth, history and callback state
         # must all derive from the registration read after acquiring it.

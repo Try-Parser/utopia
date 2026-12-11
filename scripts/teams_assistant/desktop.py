@@ -6,7 +6,6 @@ or Graph request. Only children launched by this controller can be stopped.
 """
 import argparse
 from contextlib import closing
-from datetime import datetime, timezone
 import json
 import math
 import os
@@ -22,6 +21,7 @@ import uuid
 from . import org_profile
 from .state import StateError
 from .profiles import registration_key, state_directory
+from .recovery import fresh_heartbeat, report_timestamp as _timestamp
 from .desktop_visuals import (BUBBLE_GAP, BUBBLE_MAX_WIDTH, PANEL_MIN_SIZE, SCREEN_MARGIN, SpeechBalloon, TRANSPARENT,
                               layout_scene, motion_frame, panel_layout)
 from .desktop_presence import CompanionPresence, PointerGesture, read_authentication
@@ -322,14 +322,6 @@ class BehaviorDraft:
         self.submitted, self.error = None, message
 
 
-def _timestamp(value):
-    try:
-        result = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
-        return result.timestamp() if result.tzinfo else 0
-    except (ValueError, TypeError, OverflowError):
-        return 0
-
-
 def worker_report(status, owned_pid, started, now, is_worker):
     """The status report that describes the worker this desktop started, or {}.
 
@@ -342,8 +334,7 @@ def worker_report(status, owned_pid, started, now, is_worker):
         return {}
     if owned_pid is None or status.get('pid') == owned_pid:
         return status
-    at = _timestamp(status.get('at'))
-    if (at >= started and -5 <= now-at <= 120 and status.get('phase') in PHASE_LABELS
+    if (fresh_heartbeat(status.get('at'), started, now) and status.get('phase') in PHASE_LABELS
             and is_worker(status.get('pid'))):
         return status
     return {}
@@ -358,8 +349,7 @@ def summarize(config, status, now, worker_alive=False, worker_started=0):
         ready = mode == 'automatic' or bool(connection['public_url'])
     except (ValueError, KeyError, TypeError):
         ready = False
-    at = _timestamp(status.get('at'))
-    fresh = at >= worker_started and -5 <= now - at <= 120
+    fresh = fresh_heartbeat(status.get('at'), worker_started, now)
     connection = status.get('connection')
     connection = connection if isinstance(connection, dict) else {}
     if worker_alive and fresh:

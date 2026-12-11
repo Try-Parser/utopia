@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 import threading
 import time
 
@@ -15,6 +16,58 @@ PHASES = frozenset(("starting", "sign_in", "receiver", "relay", "subscriptions",
                     "listening", "answering", "disconnected", "reconnecting",
                     "recovering", "authentication_required", "failed", "stopped"))
 DELAYS = (5, 15, 30, 60, 120, 300)
+
+
+def report_timestamp(value):
+    try:
+        result = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+        return result.timestamp() if result.tzinfo else 0
+    except (ValueError, TypeError, OverflowError, OSError):
+        return 0
+
+
+def fresh_heartbeat(value, started, now):
+    at = report_timestamp(value)
+    return at > 0 and at >= started and -5 <= now-at <= 120
+
+
+def process_identity(pid):
+    """Return an OS process birth marker, None for a dead PID, or raise if unavailable."""
+    if type(pid) is not int or not 0 < pid < 2**31:
+        return None
+    if os.name == 'nt':
+        import _winapi
+        import ctypes
+        from ctypes import wintypes
+        try:
+            handle = _winapi.OpenProcess(0x00101000, False, pid)  # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+        except OSError as error:
+            if error.winerror == 87:  # No process currently has this ID.
+                return None
+            raise
+        try:
+            times = ctypes.WinDLL('kernel32', use_last_error=True).GetProcessTimes
+            times.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+            times.restype = wintypes.BOOL
+            created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+            if not times(handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_OBJECT_0:
+                return None
+            return str((created.dwHighDateTime << 32) | created.dwLowDateTime)
+        finally:
+            _winapi.CloseHandle(handle)
+    if sys.platform.startswith('linux'):
+        boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        try:
+            # Field 22 counts ticks since boot. A parenthesized name can contain spaces or ')'.
+            fields = Path(f'/proc/{pid}/stat').read_bytes().rsplit(b')', 1)[-1].split()
+        except FileNotFoundError:
+            return None
+        if len(fields) < 20 or not fields[19].isdigit():
+            raise OSError('Process creation time unavailable')
+        return None if fields[0] in (b'Z', b'X') else boot + ':' + fields[19].decode('ascii')
+    raise OSError('Process identity unavailable on this platform')
 
 
 class Backoff:

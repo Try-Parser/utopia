@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 import gc
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import sys
 import tempfile
@@ -59,6 +60,62 @@ class QueueTransport:
 
 
 class GraphTests(unittest.TestCase):
+    def test_default_transport_cancels_dribbling_headers_and_body_at_the_read_deadline(self):
+        disconnected = threading.Event()
+        requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                requests.append(self.path)
+                if self.path == '/ready':
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'{}')
+                    return
+                try:
+                    if self.path == '/headers':
+                        self.wfile.write(b'HTTP/1.0 200 OK\r\nX-Wait: ')
+                    else:
+                        self.send_response(200)
+                        self.end_headers()
+                    # Progress more frequently than the socket timeout. A
+                    # per-read idle timer could otherwise run for five seconds.
+                    for _ in range(100):
+                        self.wfile.write(b'x')
+                        time.sleep(.05)
+                    if self.path == '/headers':
+                        self.wfile.write(b'\r\n\r\n')
+                except OSError:
+                    disconnected.set()
+
+            do_POST = do_GET
+
+        with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                base = f'http://127.0.0.1:{server.server_port}'
+                for path in ('/headers', '/body'):
+                    with self.subTest(path=path):
+                        disconnected.clear()
+                        start = time.monotonic()
+                        write = path == '/headers'
+                        with self.assertRaises(graph.RequestDeadline) as raised:
+                            graph._json_call(graph.default_transport, 'POST' if write else 'GET', base + path,
+                                             write=write, deadline=start + 2)
+                        self.assertEqual(raised.exception.uncertain, write)
+                        self.assertLess(time.monotonic() - start, 3.5)
+                        self.assertTrue(disconnected.wait(1), 'Timed-out HTTP connection remained open')
+                        self.assertEqual(graph._json_call(graph.default_transport, 'GET', base + '/ready',
+                                                          deadline=time.monotonic() + 3), {})
+                self.assertEqual(requests, ['/headers', '/ready', '/body', '/ready'])
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_messages_follow_only_same_resource_pages_and_encode_id(self):
         path = graph.GRAPH + "/chats/19%3Aabc%40thread.v2/messages"
         transport = QueueTransport({"value": [{"id": "1"}], "@odata.nextLink": path + "?$skiptoken=next"},

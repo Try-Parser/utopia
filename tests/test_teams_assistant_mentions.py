@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
@@ -17,6 +18,7 @@ from teams_assistant.engine import Assistant,utc
 from teams_assistant.graph import ApiError
 from teams_assistant.privacy import REFUSAL,WITHHELD
 from teams_assistant.state import Store
+from teams_assistant.webhooks import WebhookRuntime
 from test_teams_assistant_engine import FakeKnowledge,TENANT,message
 from test_teams_assistant_media import MediaGraph,MediaChannelGraph,MediaAI
 
@@ -80,6 +82,35 @@ class MentionTests(unittest.TestCase):
                 self.assertEqual(self.row(kind)['action'],'reply')
                 self.assertEqual(self.row(kind)['state'],'sent')
         self.assertEqual(self.graph.reactions,[])
+
+    def test_edit_adding_a_group_mention_during_delivery_answers_once(self):
+        self.graph.kind = 'group'
+        self.graph.incoming = [message(text='Please check this.')]
+        runtime = WebhookRuntime(self.config, self.graph, self.worker, self.temp.name, clock=lambda: self.now[0])
+        runtime._setup()
+        resource = '/chats/chat/messages'
+        watch = runtime._register(resource)
+        runtime._active(resource, 'watch', utc(datetime.fromtimestamp(self.now[0]+3600, timezone.utc)))
+        event = {'subscriptionId':'watch', 'tenantId':TENANT, 'clientState':watch['secret'],
+                 'resource':resource+'/m1', 'changeType':'created'}
+        runtime.enqueue({'value':[event]})
+        original = self.graph.incoming[0]
+
+        def edit_after_read(chat_id, message_id):
+            self.graph.incoming = [message(text='Please check this.', mentions=MENTION)]
+            runtime.enqueue({'value':[{**event, 'changeType':'updated'}]})
+            return original
+
+        with patch.object(self.graph, 'get_chat_message', side_effect=edit_after_read):
+            runtime._consume()
+        self.assertIsNone(self.row())
+        runtime._consume()
+        self.worker.process()
+        runtime.enqueue({'value':[{**event, 'changeType':'updated'}]})
+        runtime._consume()
+        self.worker.process()
+        self.assertEqual(self.row()['state'], 'sent')
+        self.assertEqual(len(self.graph.sent), 1)
 
     def test_meeting_requires_real_owner_mention_not_visible_at_text_or_other_user(self):
         self.graph.incoming=[message(text='@me please check this'),
