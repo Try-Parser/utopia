@@ -3,9 +3,10 @@
 A profile file holds only the organization values listed in the README's organization profile table: keys of
 the atlassian, jenkins, connections and organization sections and reply_behavior.native_watched_repositories.
 It never carries credentials; it may name the local files that hold them. The team owner's personal settings
-(organization.owner, atlassian.owner_account_ids) are never imported: they decide whose files are protected and
-whose moves count as the owner's, so they are skipped and listed as not imported. Import refuses any other key
-and any value that looks like a password or token, validates the merged configuration with the same rules the
+(organization.owner, atlassian.owner_account_ids, atlassian.env_file) are never imported: they decide whose files
+are protected, whose moves count as the owner's and which file holds the owner's Atlassian token, so they are
+skipped and listed as not imported. Import refuses any other key and any value that looks like a password or
+token, refuses values nested deeper than MAX_NESTING, validates the merged configuration with the same rules the
 worker's load_config uses, lists every value it adds or replaces, and writes only the listed values, only if the
 saved settings are still the ones that were read. Every refusal names no internal key and ends with
 "Nothing was imported."
@@ -27,7 +28,7 @@ NOTHING_IMPORTED = 'Nothing was imported.'
 # Each profile key with the plain label the review shows; a label is never derived from the key name.
 LABELS = {
     'atlassian': {'base_url': 'Jira site address', 'projects': 'Jira projects', 'spaces': 'Confluence spaces',
-                  'env_file': 'Atlassian credential file', 'bitbucket_workspace': 'Bitbucket workspace',
+                  'bitbucket_workspace': 'Bitbucket workspace',
                   'default_team_id': 'Default Jira team', 'new_ticket_mentions': 'People tagged on new tickets',
                   'fields': 'Jira custom fields', 'workflow_rule_memories': 'Saved workflow rules'},
     'jenkins': {'url': 'Jenkins address'},
@@ -40,12 +41,18 @@ LABELS = {
 }
 PROFILE_KEYS = {section: tuple(keys) for section, keys in LABELS.items()}
 # The team owner's own settings: skipped on import, never written into a coworker's settings.
-PERSONAL = {'atlassian': {'owner_account_ids': "The team owner's Atlassian accounts"},
+PERSONAL = {'atlassian': {'owner_account_ids': "The team owner's Atlassian accounts",
+                          'env_file': "The team owner's Atlassian credential file"},
             'organization': {'owner': "The team owner's names and credential files"}}
 GROUPS = {'atlassian': 'Jira, Confluence and Bitbucket', 'jenkins': 'Jenkins', 'connections': 'Sign-in connections',
           'organization': 'Organization details', 'reply_behavior': 'Watched repositories'}
 CREDENTIAL_NOTE = 'Credentials are never imported. The profile only names the files that hold them.'
 NOT_A_PROFILE = 'That file is not an organization profile. Ask the team owner for the profile file.'
+# A real profile nests 5 levels; deeper values are refused so the review text never recurses without bound.
+MAX_NESTING = 8
+# Values the review names by label only: Jira account ids and team ids mean nothing to a person reading the list.
+HIDDEN_PARTS = ('account_id',)
+LABEL_ONLY = (LABELS['atlassian']['default_team_id'],)
 
 
 class ProfileImportError(ValueError):
@@ -74,16 +81,19 @@ def _empty(value):
     return value is None or value == '' or value == [] or value == {}
 
 
-def _strings(value):
+def _strings(value, depth=0):
+    """Every string in the value; a ValueError when lists and objects nest deeper than MAX_NESTING."""
+    if isinstance(value, (dict, list)) and depth >= MAX_NESTING:
+        raise ValueError('nested too deep')
     if isinstance(value, str):
         yield value
     elif isinstance(value, dict):
         for key, item in value.items():
             yield str(key)
-            yield from _strings(item)
+            yield from _strings(item, depth + 1)
     elif isinstance(value, list):
         for item in value:
-            yield from _strings(item)
+            yield from _strings(item, depth + 1)
 
 
 def _allowed(section):
@@ -106,7 +116,8 @@ def read_profile(path):
         raise _refusal('Choose the organization profile file itself (a JSON file under 64 KB).')
     try:
         profile = json.loads(raw.decode('utf-8-sig'))
-        holds_secret = any(contains_sensitive_material(text) for text in _strings(profile))
+        texts = list(_strings(profile))   # Walks the whole file, so nesting is checked before any secret short-circuit.
+        holds_secret = any(contains_sensitive_material(text) for text in texts)
     except (UnicodeDecodeError, ValueError, RecursionError):   # RecursionError: nested deeper than Python reads.
         raise _refusal(NOT_A_PROFILE) from None
     if not isinstance(profile, dict) or not profile:
@@ -225,7 +236,7 @@ def _named(item):
     if name is None:
         return _shown(item)
     rest = [PART_LABELS.get(key, key) if value is True else _shown(value)
-            for key, value in item.items() if key != name and value is not False]
+            for key, value in item.items() if key != name and key not in HIDDEN_PARTS and value is not False]
     return item[name] + (f' ({", ".join(rest)})' if rest else '')
 
 
@@ -260,9 +271,11 @@ def describe(plan):
     lines = ['This profile sets: ' + ', '.join(plan.groups) + '.']
     if plan.replaced:
         lines += ['', 'It replaces values you already have:',
-                  *(f'• {label}: {_shown(old)} → {_shown(new)}' for label, old, new in plan.replaced)]
+                  *(f'• {label}' if label in LABEL_ONLY else f'• {label}: {_shown(old)} → {_shown(new)}'
+                    for label, old, new in plan.replaced)]
     if plan.added:
-        lines += ['', 'It adds:', *(f'• {label}: {_shown(new)}' for label, new in plan.added)]
+        lines += ['', 'It adds:', *(f'• {label}' if label in LABEL_ONLY else f'• {label}: {_shown(new)}'
+                                    for label, new in plan.added)]
     if plan.skipped:
         lines += ['', "Not imported (the team owner's personal settings):", *(f'• {label}' for label in plan.skipped)]
     return '\n'.join(lines)

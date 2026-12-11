@@ -44,7 +44,7 @@ class ProfileImportTests(unittest.TestCase):
 
     def test_section_keys_match_what_the_organization_profile_reads_except_personal_settings(self):
         self.assertEqual(set(importer.PROFILE_KEYS['organization']), org_profile._ORGANIZATION_KEYS - {'owner'})
-        self.assertEqual(set(importer.PROFILE_KEYS['atlassian']), set(PROFILE['atlassian']) - {'owner_account_ids'} | {'env_file'})
+        self.assertEqual(set(importer.PROFILE_KEYS['atlassian']), set(PROFILE['atlassian']) - {'owner_account_ids'})
         for section, keys in importer.PERSONAL.items():
             self.assertFalse(set(keys) & set(importer.PROFILE_KEYS[section]))
 
@@ -71,12 +71,49 @@ class ProfileImportTests(unittest.TestCase):
         self.assertIn("Not imported (the team owner's personal settings):", shown[0])
         self.assertIn("• The team owner's names and credential files", shown[0])
 
+    def test_the_owner_credential_file_is_never_imported_and_the_coworkers_own_stays(self):
+        saved = {**self.saved, 'atlassian': {'env_file': 'C:/coworker/access.txt'}}
+        self.config_path.write_text(json.dumps(saved), encoding='utf-8')
+        profile = {'atlassian': {'base_url': 'https://example.atlassian.net', 'env_file': 'C:/owner/access.txt'}}
+        shown = []
+        message, written = window.import_profile(None, None, None, self.config_path,
+                                                 choose=lambda parent: self.profile_file(profile),
+                                                 review=lambda parent, tk, ttk, text: shown.append(text) or True)
+        self.assertTrue(message.startswith('Imported: '))
+        self.assertEqual(written['atlassian'], {'env_file': 'C:/coworker/access.txt',
+                                                'base_url': 'https://example.atlassian.net'})
+        self.assertNotIn('C:/owner/access.txt', shown[0])
+        self.assertIn("Not imported (the team owner's personal settings):\n"
+                      "• The team owner's Atlassian credential file", shown[0])
+
+    def test_values_nested_deeper_than_eight_levels_are_refused_before_the_review(self):
+        def nested(lists):
+            value = ['ENG']
+            for _ in range(lists - 1):
+                value = [value]
+            return {'atlassian': {'projects': value}}
+        four_levels = {'organization': {'accounts': {'web': {'description': 'WEB API account work'}}}}
+        for profile in (four_levels, nested(6)):   # nested(6): the profile, its section and six lists = 8 levels.
+            with self.subTest(levels=str(profile)[:30]):
+                self.assertEqual(importer.read_profile(self.profile_file(profile)), profile)
+        for lists in (7, 600):
+            with self.subTest(lists=lists):
+                with self.assertRaises(importer.ProfileImportError) as caught:
+                    importer.read_profile(self.profile_file(nested(lists)))
+                self.assertEqual(str(caught.exception), f'{importer.NOT_A_PROFILE} Nothing was imported.')
+        message, saved = window.import_profile(None, None, None, self.config_path,
+                                               choose=lambda parent: self.profile_file(nested(600)),
+                                               review=lambda *args: self.fail('A refused profile is never reviewed'))
+        self.assertEqual((message, saved), (f'{importer.NOT_A_PROFILE} Nothing was imported.', None))
+
     def test_values_show_lists_with_commas_and_objects_by_name_never_raw_json(self):
         plan = importer.prepare_import(self.config_path, self.profile_file(PROFILE))
         text = importer.describe(plan)
         self.assertIn('• Jira projects: ENG', text)
-        self.assertIn('• People tagged on new tickets: Jordan Lee (557058:0b1c2d3e-0000-4000-8000-000000000003), '
-                      'Sam Patel (557058:0b1c2d3e-0000-4000-8000-000000000004)', text)
+        self.assertIn('• People tagged on new tickets: Jordan Lee, Sam Patel\n', text)
+        self.assertIn('• Default Jira team\n', text)
+        for identifier in ('557058:', PROFILE['atlassian']['default_team_id']):
+            self.assertNotIn(identifier, text)   # People and the team by name only, never their ids.
         self.assertIn('• Sign-in servers: example-mcp', text)
         self.assertIn('• Console and sign-in hosts: Console: console.example.test; Sign-in: api.example.test', text)
         self.assertIn('• Account kinds: web (Description: WEB API/MCP account work; Connection: example-mcp)', text)

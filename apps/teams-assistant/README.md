@@ -65,7 +65,8 @@ The repository contains no organization data. Everything that names one organiza
 
 | Setting | Config path | Example |
 |---|---|---|
-| Atlassian site, projects, spaces, credential file | `atlassian.base_url`, `.projects`, `.spaces`, `.env_file` | `https://example.atlassian.net`, `["ENG"]` |
+| Atlassian site, projects, spaces | `atlassian.base_url`, `.projects`, `.spaces` | `https://example.atlassian.net`, `["ENG"]` |
+| Atlassian credential file (each person's own; never imported) | `atlassian.env_file` | `~/Desktop/work-access.txt` |
 | Bitbucket workspace | `atlassian.bitbucket_workspace` | `example-org` |
 | Owner account ids (owner's own; never imported), team, new-ticket mentions | `atlassian.owner_account_ids`, `.default_team_id`, `.new_ticket_mentions` | `[{"account_id": "557058:…", "name": "Jordan Lee"}]` |
 | Jira custom fields | `atlassian.fields` (`testing_instructions`, `affected_pages`, `rc_ready_prs`, `team`, `story_points`, `test_environment`, `monitoring_source`, `sprint`) | `{"sprint": "customfield_10038"}` |
@@ -81,7 +82,7 @@ The repository contains no organization data. Everything that names one organiza
 
 [`tests/fixtures/example-organization.json`](../../tests/fixtures/example-organization.json) is a complete example; the tests run under it.
 
-To share these values with coworkers, the owner gives them a JSON file holding only these sections (the same shape as the example). Coworkers choose **Import organization profile** in Settings or in the setup wizard's Project knowledge step. The import accepts only the keys in the table. The owner's personal settings (`organization.owner` and `atlassian.owner_account_ids`) decide whose credential files are protected and whose requests count as the owner's, so the import skips them, lists them as not imported and keeps the coworker's own. It refuses anything that looks like a password or token (credential files are named, never copied), validates the result with the checks the worker runs when it loads its configuration (organization profile, reply behavior and connection settings), lists every value it adds or replaces, and writes nothing until the coworker chooses Import.
+To share these values with coworkers, the owner gives them a JSON file holding only these sections (the same shape as the example). Coworkers choose **Import organization profile** in Settings or in the setup wizard's Project knowledge step. The import accepts only the keys in the table. The owner's personal settings (`organization.owner`, `atlassian.owner_account_ids` and `atlassian.env_file`) decide whose credential files are protected, whose requests count as the owner's and which file holds the owner's Atlassian token, so the import skips them, lists them as not imported and keeps the coworker's own. It refuses anything that looks like a password or token (credential files are named, never copied) and values nested more than 8 levels deep, validates the result with the checks the worker runs when it loads its configuration (organization profile, reply behavior and connection settings), lists every value it adds or replaces, and writes nothing until the coworker chooses Import.
 
 ## Operation
 
