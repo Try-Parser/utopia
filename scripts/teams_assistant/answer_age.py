@@ -7,13 +7,15 @@ may already have happened (sending, uncertain, a recorded send attempt, or a fin
 behind an acknowledgement of unknown outcome) are never touched here: they stay held.
 """
 
+from .formatting import timestamp
+
+
 MAX_ANSWER_AGE_HOURS = 24
 TOO_OLD = f'Too old to answer automatically (over {MAX_ANSWER_AGE_HOURS} hours)'
 
 
 def too_old(created, now):
     """True when `created` is unreadable or more than MAX_ANSWER_AGE_HOURS before `now` (epoch seconds)."""
-    from .engine import timestamp
     try:
         source = timestamp(created).timestamp()
     except (TypeError, ValueError, OverflowError):

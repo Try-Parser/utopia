@@ -2,8 +2,6 @@
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
-from html.parser import HTMLParser
-from urllib.parse import urlsplit
 import hashlib
 import json
 import re
@@ -17,7 +15,7 @@ from .provider import NativeWithheld, SensitiveOutput, ReplyPrivacyUnavailable
 from .behavior import reply_behavior
 from .provider import ProviderError, ProviderUnavailable, LocalAI
 from .behavior_settings import behavior_revision
-from .formatting import canonical_reply, display_name
+from .formatting import canonical_reply, display_name, text_body, timestamp, utc
 from .conversation import REACTIONS, engagement_action
 from .native_agent import MAX_CONTEXT_MESSAGES, retained_from_older_build
 from .media import IMAGE_QUESTION, has_visual_content, load_message_images
@@ -50,78 +48,6 @@ def generation_failure(error,previous):
         return 'rejected',provider_diagnostic(error,'Not retried after the same failure repeated',
                                               f'; held after {REPEATED_FAILURE_LIMIT} identical attempts')
     return 'queued',provider_diagnostic(error,GENERATION_LEAD,tail(count))
-
-
-def timestamp(value):
-    if not isinstance(value,str) or len(value)>40:
-        raise ValueError('Invalid timestamp')
-    result=datetime.fromisoformat(value.replace('Z','+00:00'))
-    if result.tzinfo is None:
-        raise ValueError('Missing timezone')
-    return result.astimezone(timezone.utc)
-
-
-def utc(value=None):
-    return (value or datetime.now(timezone.utc)).isoformat(timespec='milliseconds').replace('+00:00','Z')
-
-
-class _Text(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.parts=[]
-        self.suppressed=0
-        self.preserve_whitespace=False
-        self.pre_depth=0
-        self.after_break=False
-        self.anchors=[]
-
-    def handle_starttag(self,tag,attrs):
-        if tag=='a':
-            href=dict(attrs).get('href') or ''
-            try:
-                parsed=urlsplit(href)
-                safe=(not self.suppressed and parsed.scheme in ('http','https') and bool(parsed.hostname)
-                      and not parsed.username and not parsed.password and len(href)<=2048)
-            except ValueError:safe=False
-            self.anchors.append((len(self.parts),href if safe else ''))
-        if tag=='pre':
-            self.preserve_whitespace=True
-            self.pre_depth+=1
-            self.after_break=False
-        if tag in ('script','style'):
-            self.suppressed+=1
-        if tag in ('p','div','br','li'):
-            self.parts.append('\n')
-        if tag=='br':self.after_break=not self.pre_depth
-
-    def handle_endtag(self,tag):
-        if tag=='a' and self.anchors:
-            start,href=self.anchors.pop()
-            if href and href not in ''.join(self.parts[start:]):self.parts.append(' ('+href+')')
-        if tag=='pre':self.pre_depth=max(0,self.pre_depth-1)
-        if tag in ('script','style') and self.suppressed:
-            self.suppressed-=1
-
-    def handle_data(self,data):
-        if not self.suppressed:
-            if self.after_break:
-                # Graph pretty-prints each br with a source newline; it is not
-                # another rendered line break. Literal pre content is untouched.
-                if data.startswith('\r\n'):data=data[2:]
-                elif data.startswith('\n'):data=data[1:]
-                self.after_break=False
-            self.parts.append(data)
-
-
-def text_body(message):
-    body=message.get('body',{})
-    content=body.get('content','') if isinstance(body,dict) else ''
-    if not isinstance(content,str) or len(content)>32768:
-        return ''
-    if body.get('contentType')=='html':
-        parser=_Text();parser.feed(content);content=''.join(parser.parts)
-        if parser.preserve_whitespace:return content[:6000]
-    return re.sub(r'[ \t]+',' ',content).strip()[:6000]
 
 
 def mentioned(message,user_id):

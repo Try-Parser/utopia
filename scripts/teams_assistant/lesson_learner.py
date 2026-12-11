@@ -12,6 +12,7 @@ import json
 import re
 import threading
 
+from .formatting import text_body, timestamp
 from .learning import created_epoch
 from .lessons import (CHANGED_SOURCE, LEARN_POLICY, LEARN_SCHEMA, MAX_OWNER_JOBS, MAX_PASS_SECONDS, OUTCOME_WINDOW_DAYS,
                       add, digest, learned, learning_prompt, local_infer, normalized, retire_changed, select_for_reply)
@@ -23,7 +24,6 @@ RECHECK_SECONDS = 600   # A sent reply whose chat had no judging message yet is 
 
 def owner_body(message):
     """Only the owner's own words: quoted parts, previews and attachments are coworker-controlled."""
-    from .engine import text_body
     body = message.get('body') if isinstance(message, dict) else None
     if not isinstance(body, dict) or not isinstance(body.get('content'), str) or len(body['content']) > 32768:
         return ''
@@ -121,7 +121,6 @@ class LessonLearner:
                 return
             if not self._claim(row['key'], 'owner_reply'):
                 return
-            from .engine import timestamp
             from .reply_followup import direct_reference
             kind = 'channel'
             if destination.get('kind') == 'chat':
