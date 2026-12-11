@@ -75,11 +75,15 @@ class ReplyBehaviorTab:
         form = ttk.Frame(canvas, padding=(0, 0, 10, 16))
         slot = canvas.create_window((0, 0), window=form, anchor='nw')
         form.bind('<Configure>', lambda event: canvas.configure(scrollregion=canvas.bbox('all')))
+        def follow_width(event):   # A note wraps inside the width it is given, whatever its section and indent.
+            event.widget.configure(wraplength=max(180, event.width))
         def resize(event):
             canvas.itemconfigure(slot, width=event.width)
             def fit(parent):
                 for child in parent.winfo_children():
-                    if child.winfo_class() == 'TLabel':
+                    if child.winfo_class() == 'TLabel' and child.winfo_manager() == 'pack' and child.pack_info().get('fill') == 'x':
+                        child.bind('<Configure>', follow_width)
+                    elif child.winfo_class() == 'TLabel':
                         child.configure(wraplength=max(180, event.width-36))
                     fit(child)
             fit(form)
