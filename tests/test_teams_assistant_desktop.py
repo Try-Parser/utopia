@@ -323,11 +323,11 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(saved['repositories'], value['repositories'])
 
     def test_acknowledgement_style_roundtrips_and_legacy_custom_text_remains_exact(self):
-        saved = save_settings(self.path, 'auto', 'auto', '', 8791,
-            reply_behavior={'acknowledgement_text': 'I will review the available evidence.'})
-        self.assertEqual(saved['reply_behavior']['acknowledgement_mode'], 'fixed')
+        legacy = {**json.loads(self.path.read_text(encoding='utf-8')),   # A saved custom text with no style.
+                  'reply_behavior': {'acknowledgement_text': 'I will review the available evidence.'}}
+        self.path.write_text(json.dumps(legacy), encoding='utf-8')
         self.assertEqual(self.controller.snapshot()['settings']['reply_behavior']['acknowledgement_mode'], 'fixed')
-        preferred = {**saved['reply_behavior'], 'acknowledgement_mode': 'natural'}
+        preferred = {'acknowledgement_mode': 'natural'}   # A save merges over the saved section.
         saved = save_settings(self.path, 'auto', 'auto', '', 8791, reply_behavior=preferred)
         self.assertEqual(saved['reply_behavior']['acknowledgement_mode'], 'natural')
         self.assertEqual(saved['reply_behavior']['acknowledgement_text'], 'I will review the available evidence.')

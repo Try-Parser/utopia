@@ -20,7 +20,7 @@ from .desktop_presence import read_authentication
 from .desktop_diagnostics import PHASE_LABELS, phase_label, read_diagnostics, read_history, safe_text
 from .native_watch import latest_alarm
 from .behavior import reply_behavior as normalized_reply_behavior
-from .behavior_settings import behavior_revision
+from .behavior_settings import behavior_revision, merge_behavior_settings
 from .behavior_updates import atomic_write_config, config_edit_lock, read_config_snapshot, save_reply_behavior
 from .membership import MembershipPolicy
 from .desktop_learning import LEARNING_COMMANDS, forget_notes, learning_command, review_notes
@@ -85,11 +85,9 @@ def validated_settings(config, provider, send_mode, public_url, port, *, client_
     candidate = dict(config)
     candidate.update(provider=provider, send_mode=send_mode)
     if reply_behavior is not None:
-        candidate['reply_behavior'] = reply_behavior
-    behavior = normalized_reply_behavior(candidate)
-    if reply_behavior is not None:
-        candidate['reply_behavior'] = behavior
-        candidate['reply_behavior_revision'] = behavior_revision(candidate)
+        candidate = merge_behavior_settings(candidate, reply_behavior)   # Settings off the form keep their values.
+    else:
+        normalized_reply_behavior(candidate)
     if client_id is not None or tenant_id is not None:
         try:
             new_client = str(uuid.UUID(str(client_id).strip()))

@@ -7,6 +7,16 @@ from .behavior_settings import behavior_revision, behavior_save_enabled
 from .desktop_learning import confirm_forget, show_learning_review
 from .desktop_local_ai import build_local_ai_section
 
+# The reply settings this tab shows (build_local_ai_section adds native_trigger_scope). Everything else in
+# reply_behavior (budgets, allowlists, owner ids, model order) is not on the form and keeps its saved value.
+FORM_TEXT_KEYS = ('display_name', 'role', 'tone', 'length', 'clarification', 'acknowledgement_mode',
+                  'acknowledgement_text', 'acknowledgement_delay', 'memory_turns', 'native_timeout_seconds',
+                  'native_workspace')
+FORM_SWITCHES = ('direct_messages', 'group_mentions', 'channel_mentions', 'general_chat', 'acknowledgement',
+                 'daily_activity', 'image_analysis', 'reactions', 'selective_replies', 'conversation_learning',
+                 'discover_channels', 'web_research', 'jira_comments', 'code_edits', 'project_checks',
+                 'confluence_edits', 'jira_comment_writes', 'jira_issue_writes', 'pr_reviews')
+
 
 def chat_login_active(view):
     return bool(view.get('login_active') and not view.get('channel_login_active'))
@@ -80,14 +90,8 @@ class ReplyBehaviorTab:
             'clarification': {'Answer the supported part first': 'answer_first', 'Ask when more information is needed': 'ask_when_needed'},
             'acknowledgement_mode': {'Natural': 'natural', 'Exact text': 'fixed'},
         }
-        string_keys = ('display_name', 'role', 'tone', 'length', 'clarification',
-                       'acknowledgement_mode', 'acknowledgement_text', 'acknowledgement_delay', 'memory_turns',
-                       'native_timeout_seconds', 'native_workspace')
-        self.behavior_vars = {key: tk.StringVar() for key in string_keys}
-        for key in ('direct_messages', 'group_mentions', 'channel_mentions', 'general_chat', 'acknowledgement', 'daily_activity',
-                    'image_analysis', 'reactions', 'selective_replies', 'conversation_learning','discover_channels',
-                    'web_research', 'jira_comments', 'code_edits', 'project_checks',
-                    'confluence_edits', 'jira_comment_writes', 'jira_issue_writes', 'pr_reviews'):
+        self.behavior_vars = {key: tk.StringVar() for key in FORM_TEXT_KEYS}
+        for key in FORM_SWITCHES:
             self.behavior_vars[key] = tk.BooleanVar()
         voice = ttk.LabelFrame(form, text='Identity and voice', padding=12)
         voice.pack(fill='x', pady=(0, 12))
@@ -394,7 +398,9 @@ class ReplyBehaviorTab:
                     raise ValueError('Each example needs both an incoming message and a preferred reply.')
                 values['examples'].append({'incoming': incoming, 'preferred_reply': reply})
         values['work_folders'] = list(self.behavior_work_folders)
-        return normalized_reply_behavior({'reply_behavior': values})
+        normalized = normalized_reply_behavior({'reply_behavior': values})   # Validates every field on the form.
+        # Only the keys the form owns: the save merges them over the saved section (merge_behavior_settings).
+        return {key: normalized[key] for key in values}
 
     def _save_settings(self):
         if self.behavior_draft.saving:
