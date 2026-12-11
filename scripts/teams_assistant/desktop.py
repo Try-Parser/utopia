@@ -35,6 +35,7 @@ from .desktop_interaction import PanelWheelRouter, history_position, restore_his
 from .desktop_learning import (LEARNING_COMMANDS, confirm_forget, forget_notes, learning_command, learning_error,
                                review_notes, show_learning_review)
 from .desktop_supervisor import clear_owner_pause, control, stop_worker, supervise
+from .desktop_local_ai import build_local_ai_section
 from .win32_types import MonitorInfo, MONITOR_INFO_POINTER, Point
 from .characters import character_code, character_picker, load_pose, POSES
 
@@ -1936,19 +1937,7 @@ class Companion:
         for key, label in (('tone', 'Tone'), ('length', 'Answer length'), ('clarification', 'When information is missing')):
             ttk.Label(voice, text=label).pack(anchor='w', pady=(8, 4))
             ttk.Combobox(voice, textvariable=self.behavior_vars[key], values=tuple(self.behavior_choices[key]), state='readonly').pack(fill='x')
-        native = ttk.LabelFrame(form, text='Local AI', padding=12)
-        native.pack(fill='x', pady=(0, 12))
-        ttk.Label(native, text='Every message is answered by your installed Claude CLI with your tools, MCP connections, skills and project instructions. Three blocks always hold: no deleting local files or folders, no reading credential or secret files, and no merge or push into master/main. Jira, Confluence and Bitbucket work goes through the bot\'s tool server, so the AI never sees a token, and every external write says who asked.', wraplength=500).pack(fill='x', pady=(6, 8))
-        ttk.Label(native, text='Maximum native run time (60–1,800 seconds)').pack(anchor='w', pady=(10, 4))
-        ttk.Spinbox(native, from_=60, to=1800, increment=60,
-            textvariable=self.behavior_vars['native_timeout_seconds'], width=9).pack(anchor='w')
-        ttk.Label(native, text='Project collection or starting folder (optional)').pack(anchor='w', pady=(10, 4))
-        native_folder = ttk.Frame(native)
-        native_folder.pack(fill='x')
-        ttk.Entry(native_folder, textvariable=self.behavior_vars['native_workspace']).pack(side='left', fill='x', expand=True)
-        ttk.Button(native_folder, text='Choose folder…', command=self._choose_native_workspace).pack(side='left', padx=(6, 0))
-        ttk.Button(native_folder, text='Automatic', command=lambda: self.behavior_vars['native_workspace'].set('')).pack(side='left', padx=(6, 0))
-        ttk.Label(native, text='Leave this blank to use the local project collection. The agent finds the relevant repository and follows its testing and authentication instructions. Staging checks must report actual assertions and evidence; missing sign-in or another prerequisite is reported as blocked.', wraplength=500).pack(fill='x', pady=(6, 0))
+        build_local_ai_section(self, form)
         permissions = ttk.LabelFrame(form, text='Task permissions', padding=12)
         permissions.pack(fill='x', pady=(0, 12))
         for key, label in (('web_research', 'Search public web'),
