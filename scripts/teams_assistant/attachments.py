@@ -199,7 +199,11 @@ def _get(client, path, deadline):
 
 def _encoded(url):
     """The contentUrl percent-encoded (Teams sends raw spaces and non-ASCII names); control characters and backslashes
-    are refused before encoding, so _host still judges the original authority."""
+    are refused before encoding, so _host still judges the original authority.
+
+    Residual: '%' is kept as an existing escape, so a literal '%' in a file name ('100% done.txt') reaches Graph as an
+    invalid escape: the file is refused, or resolves to another file of the same owner (still owner-checked).
+    """
     if not isinstance(url, str) or '\\' in url or any(ord(c) < 32 or ord(c) == 127 for c in url):
         raise FileRefused('untrusted file location')
     return urllib.parse.quote(url, safe=_URL_RESERVED)

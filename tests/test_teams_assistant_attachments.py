@@ -202,6 +202,19 @@ class ReaderTests(unittest.TestCase):
                 self.assertIn(UNREAD_NOTE, context[0]['content'])
                 self.assertNotIn('approv', context[0]['content'].lower())   # Approval state is owner-only.
 
+    def test_a_malformed_item_or_drive_id_is_refused_before_any_download_request(self):
+        """The sender owns the file, so only the id check stands between a '../x' id and the content request."""
+        for field, bad in (('id', '../x'), ('drive', '../drive'), ('drive', 'b!drive/0?x=1'), ('drive', 7)):
+            with self.subTest(field=field, value=bad):
+                world = FileWorld()
+                item = world.add('notes.txt', b'plain words')
+                next(iter(world.entries.values()))[field] = bad
+                files, context = self.read(router(world), attached(item))
+                self.assertEqual(files, [])
+                self.assertEqual([call[0] for call in world.calls if '/content' in call[0]], [])
+                self.assertEqual(world.downloads(), [])
+                self.assertIn(UNREAD_NOTE, context[0]['content'])
+
     def test_only_one_redirect_to_the_owners_file_host(self):
         vectors = {'other host': {'location': 'https://elsewhere.example.net/download/0'},
                    'second redirect': {'second': (302, {'Location': 'https://' + HOST + '/again'}, b'')},

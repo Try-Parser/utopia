@@ -47,6 +47,9 @@ can open, not the sender's own.
   straddles a window edge is not seen.
 - A sender who owns a file can still share text the owner would not choose to
   read; the reply treats it as coworker-supplied input.
+- A literal `%` in a file name (`100% done.txt`) is kept as an existing
+  escape, so Graph gets an invalid escape: the file is refused, or resolves to
+  another file of the same owner, which the owner checks still cover.
 
 ## Verification
 
