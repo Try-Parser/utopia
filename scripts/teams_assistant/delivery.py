@@ -23,6 +23,7 @@ from . import grounding, answer_age
 from .resource_limits import SENT_ID_CANDIDATES
 
 _UNOBSERVED = object()
+ALREADY_ANSWERED = 'Already answered in Teams'
 
 
 def source_content_matches(row,message):
@@ -208,24 +209,7 @@ class Delivery:
         if destination['kind']=='channel' and row['sender'] not in self.assistant._trusted_channel_members(destination['team_id'],destination['channel_id']):
             self.store.update(row['key'],'rejected',last_error='Channel membership no longer permitted')
             return False
-        if self.config.get('pause_on_manual_reply',True):
-            recent=self.assistant._recent(destination,since=row['created'])
-            candidates=list({message['id'] for message in recent
-                if isinstance(message.get('id'),str) and message['id']
-                and ((message.get('from') or {}).get('user') or {}).get('id')==self.user})
-            automated=set()
-            for offset in range(0,len(candidates),SENT_ID_CANDIDATES):
-                automated.update(self.store.sent_ids(row['conversation'],destination=destination,
-                    candidate_ids=candidates[offset:offset+SENT_ID_CANDIDATES]))
-            for message in recent:
-                sender=(message.get('from') or {}).get('user') or {}
-                try:
-                    after_source=timestamp(message.get('createdDateTime'))>timestamp(row['created'])
-                except (ValueError,TypeError):continue
-                if sender.get('id')==self.user and message.get('id') not in automated and after_source:
-                    self.store.update(row['key'],'ignored',last_error='You already replied in this conversation')
-                    if self.learning is not None:self.learning.capture_owner_reply(row,destination,recent,message)
-                    return False
+        if self.owner_answered(row,destination):return False
         if not self.assistant._fresh_source(row,destination):return False
         directory=getattr(self.knowledge,'action_state',None)
         if directory is not None and row.get('reply')!=REFUSAL:
@@ -239,6 +223,35 @@ class Delivery:
                                   last_error='Prior execution changed; read-only reconciliation required')
                 return False
         return True
+
+    def owner_answered(self,row,destination):
+        """True (row ignored) when the owner's own account wrote in this conversation after the row, from any client.
+
+        Runs before a queued row is answered (lanes.py) and in every pre-send check (can_send). Self messages the
+        assistant sent in this conversation (replies, acknowledgements; store.sent_ids) never count. A row whose own
+        acknowledgement has an unknown outcome is left to its existing hold: that self message may be the ack.
+        """
+        if not self.config.get('pause_on_manual_reply',True):return False
+        progress=self.store.progress_get(row['key'])
+        if progress and progress['state'] in ('sending','uncertain'):return False
+        recent=self.assistant._recent(destination,since=row['created'])
+        candidates=list({message['id'] for message in recent
+            if isinstance(message.get('id'),str) and message['id']
+            and ((message.get('from') or {}).get('user') or {}).get('id')==self.user})
+        automated=set()
+        for offset in range(0,len(candidates),SENT_ID_CANDIDATES):
+            automated.update(self.store.sent_ids(row['conversation'],destination=destination,
+                candidate_ids=candidates[offset:offset+SENT_ID_CANDIDATES]))
+        for message in recent:
+            sender=(message.get('from') or {}).get('user') or {}
+            try:
+                after_source=timestamp(message.get('createdDateTime'))>timestamp(row['created'])
+            except (ValueError,TypeError):continue
+            if sender.get('id')==self.user and message.get('id') not in automated and after_source:
+                self.store.update(row['key'],'ignored',last_error=ALREADY_ANSWERED)
+                if self.learning is not None:self.learning.capture_owner_reply(row,destination,recent,message)
+                return True
+        return False
 
     def _settle_progress(self,row,destination):
         progress=self.store.progress_get(row['key'])

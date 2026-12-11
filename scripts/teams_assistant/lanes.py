@@ -98,6 +98,8 @@ class Lanes:
                 assistant._remember_native_learning(row['key'])
             elif answer_age.skip_too_old(assistant, row):
                 return   # Queued or retained reply over the age bound.
+            elif row['state'] == 'queued' and assistant.delivery.owner_answered(row, destination):
+                return   # The owner already answered it in Teams (a prepared row is checked again before its send).
             elif row['state'] == 'queued':
                 assistant.store.update(row['key'], 'generating', attempts=row['attempts'] + 1)
                 outcome = assistant._reply(row)

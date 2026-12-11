@@ -120,7 +120,7 @@ class SourceFreshnessTests(unittest.TestCase):
             self.worker.accept_event({'kind':'chat','chat_id':'chat'},'m1')
             self.assertEqual(self.row()['state'],'queued')
         for state,error in (('sent',None),('uncertain','Unknown outcome'),('sending',None),('draft',None),
-                ('ignored','You already replied in this conversation'),('ignored','Conversation does not need an automatic reply'),
+                ('ignored','Already answered in Teams'),('ignored','Conversation does not need an automatic reply'),
                 ('ignored','Original message is no longer accessible'),
                 ('rejected','Recipient membership no longer permitted')):
             self.store.update(row['key'],state,last_error=error)

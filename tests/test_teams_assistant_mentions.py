@@ -503,7 +503,7 @@ class MentionTests(unittest.TestCase):
         self.assertEqual(self.store.sent_ids('channel:team:channel'),{'same-response-id','same-progress-id'})
         self.assertEqual(self.store.sent_ids('channel:team:channel',destination=destination),set())
         self.assertFalse(worker._can_send(b,destination))
-        self.assertEqual(self.store.get(b['key'])['last_error'],'You already replied in this conversation')
+        self.assertEqual(self.store.get(b['key'])['last_error'],'Already answered in Teams')
         self.assertEqual(graph.sent,[])
 
 

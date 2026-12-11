@@ -30,7 +30,7 @@ MAX_PASS_SECONDS = 600
 MAX_OWNER_JOBS = 20
 KINDS = ('style', 'method')
 SOURCES = ('owner_taught', 'owner_reply', 'outcome')
-OWNER_REPLIED = 'You already replied in this conversation'
+OWNER_REPLIED = 'Already answered in Teams'
 CHANGED_SOURCE = frozenset((
     'Original message changed or is unavailable', 'Original message changed; retained inference withheld',
     'Source changed before delivery', 'Reaction source changed', 'Source no longer mentions you',
