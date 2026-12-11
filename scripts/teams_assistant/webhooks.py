@@ -808,9 +808,11 @@ class WebhookRuntime:
             raise ApiError("Subscription management deferred", retry_after=max(60, int(row["next_attempt"] - self.clock())))
 
     def _record_discovery(self, discovered):
-        pending=self._pending_callbacks()
+        pending,coverage=self._pending_callbacks(),self._channel_coverage()   # A pending, failed or partial channel pass retires no channel watch.
+        complete=coverage.get('state') in ('disabled','not_configured') or coverage.get('pending') is not True and coverage.get('state') in ('ready','limited')
         with self._db() as db:
             previous={row[0] for row in db.execute("SELECT resource FROM subscriptions WHERE state!='retired'")}
+        held=[] if complete else sorted(resource for resource in previous if channel_resource(resource) and resource not in discovered)
         for resource in discovered:
             self._register(resource, revive=True)
             if resource in pending:
@@ -818,11 +820,9 @@ class WebhookRuntime:
                     db.execute("""UPDATE subscriptions SET state=CASE WHEN state IN ('creating','uncertain','renewing')
                         THEN state ELSE 'rotating' END,next_attempt=0 WHERE resource=?""",(resource,))
         with self._db() as db:
-            db.execute("INSERT OR REPLACE INTO metadata VALUES('discovered',?)", (str(self.clock()),))
-            db.execute("INSERT OR REPLACE INTO metadata VALUES('chat_routing_version','1')")
-            db.execute("INSERT OR REPLACE INTO metadata VALUES('recovery_resources',?)",
-                       (json.dumps(discovered, separators=(",", ":")),))
-            desired = set(discovered)
+            db.executemany("INSERT OR REPLACE INTO metadata VALUES(?,?)", (("discovered", str(self.clock())), ("chat_routing_version", "1"),
+                           ("recovery_resources", json.dumps(discovered + held, separators=(",", ":")))))   # Held channels keep their catch-up.
+            desired = set(discovered) | set(held)
             for row in db.execute("SELECT resource,state FROM subscriptions").fetchall():
                 if row["resource"] not in desired and row["state"] not in ("creating", "uncertain", "renewing", "rotating"):
                     # A removed chat/channel is no longer an intake source. Keep
