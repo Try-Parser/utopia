@@ -295,13 +295,13 @@ class ObservedToolResultTests(unittest.TestCase):
                 '_native_cached_result': ({}, [], {'audit': {'invoked_tools': ['jira'], 'tool_counts': {'jira': 1}}}), **values}
 
     def test_review_gets_tool_results_in_a_fenced_untrusted_block_a_restored_completion_none(self):
-        engine = type('Engine', (), {'knowledge': object()})()
-        items = grounding.coordinator_evidence(engine, self.row(_observed=({'tool': 'jira', 'text': 'PROJ-12 In Review'},)))
+        knowledge = object()
+        items = grounding.coordinator_evidence(knowledge, self.row(_observed=({'tool': 'jira', 'text': 'PROJ-12 In Review'},)))
         block = items[-1]
         self.assertEqual(block['id'], grounding.OBSERVED_ID)
         self.assertTrue(block['untrusted'].startswith('<<<UNTRUSTED TOOL RESULTS\n' + grounding.OBSERVED_NOTE))
         self.assertIn('PROJ-12 In Review', block['untrusted'])
-        self.assertNotIn(grounding.OBSERVED_ID, str(grounding.coordinator_evidence(engine, self.row())))
+        self.assertNotIn(grounding.OBSERVED_ID, str(grounding.coordinator_evidence(knowledge, self.row())))
         self.assertIn(grounding.OBSERVED_NOTE, grounding.REVIEW_POLICY)
 
     def test_repair_never_receives_tool_output_and_may_only_remove_or_soften(self):

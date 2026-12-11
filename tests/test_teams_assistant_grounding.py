@@ -172,19 +172,19 @@ class GroundingEngineTests(unittest.TestCase):
 
 class GroundingUnitTests(unittest.TestCase):
     def test_not_judged_rows(self):
-        engine = type('Engine', (), {'knowledge': object()})()
+        knowledge = object()
         base = {'reply_route': 'project', '_decision': 'answer', 'reply': 'x', '_evidence': [{'id': 's', 'title': 't', 'text': 'x'}]}
-        self.assertTrue(grounding.coordinator_evidence(engine, base))
+        self.assertTrue(grounding.coordinator_evidence(knowledge, base))
         for change in ({'reply_route': 'general'}, {'_decision': 'banter'}, {'_decision': 'general'}, {'reply': REFUSAL},
                        {'action': 'react'}, {'_images': True}, {'_evidence': []},
                        {'_native_cached_result': ({}, [], {'held': True, 'failure_reason': 'trigger_scope'})}):
             with self.subTest(change=change):
-                self.assertIsNone(grounding.coordinator_evidence(engine, {**base, **change}))
+                self.assertIsNone(grounding.coordinator_evidence(knowledge, {**base, **change}))
 
     def native(self, metadata):
-        engine = type('Engine', (), {'knowledge': object()})()
-        return grounding.coordinator_evidence(engine, {'reply_route': 'project', '_decision': 'answer', 'reply': 'ok',
-                                                        '_native_cached_result': ({}, [], metadata)})
+        knowledge = object()
+        return grounding.coordinator_evidence(knowledge, {'reply_route': 'project', '_decision': 'answer', 'reply': 'ok',
+                                                           '_native_cached_result': ({}, [], metadata)})
 
     def test_native_evidence_is_coordinator_objects_only(self):
         metadata = {'verification': {'status': 'passed', 'checks': [{'evidence': 'model-written claim'}]},

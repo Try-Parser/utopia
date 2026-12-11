@@ -151,13 +151,13 @@ def _source(item):
     return {'id': identity, 'title': str(value.get('title', ''))[:200], 'text': text}
 
 
-def native_metadata(engine, row):
+def native_metadata(knowledge, row):
     """The retained completion metadata of a native row (memory first, then its durable completion), or None."""
     if not (row.get('_native') or row.get('_native_cached_result') is not None):
         return None
     cached = row.get('_native_cached_result')
     metadata = cached[2] if cached is not None else None
-    directory = getattr(engine.knowledge, 'action_state', None)
+    directory = getattr(knowledge, 'action_state', None)
     if metadata is None and directory is not None:
         from .native_agent import load_native_completion
         try:
@@ -168,14 +168,14 @@ def native_metadata(engine, row):
     return metadata if isinstance(metadata, dict) else None
 
 
-def coordinator_evidence(engine, row, saved=None, metadata=None):
+def coordinator_evidence(knowledge, row, saved=None, metadata=None):
     """None means not judged: general/banter, refusals, reactions, images, held native runs, no evidence."""
     stored = saved if isinstance(saved, dict) else row   # The retained route/action, not the row read before inference.
     if (stored.get('reply_route') != 'project' or row.get('_decision') not in ('answer', 'clarify')
             or stored.get('reply') == REFUSAL or row.get('reply') == REFUSAL or stored.get('action') == 'react' or row.get('_images')):
         return None
     if row.get('_native') or row.get('_native_cached_result') is not None:
-        metadata = metadata if metadata is not None else native_metadata(engine, row)
+        metadata = metadata if metadata is not None else native_metadata(knowledge, row)
         if not isinstance(metadata, dict) or metadata.get('held'):
             return None
         audit = metadata.get('audit') if isinstance(metadata.get('audit'), dict) else {}
@@ -229,21 +229,25 @@ def flag(row, unsupported):
     row['_provider_diagnostic'] = (note + (' | ' + row['_provider_diagnostic'] if row.get('_provider_diagnostic') else ''))[:200]
 
 
-def review_outgoing(engine, row, saved):
-    """Inspect retained drafts without repeating the native job or altering uncertain-send evidence."""
+def review_outgoing(row, saved, *, store, ai, behavior, knowledge, privacy_context):
+    """Inspect retained drafts without repeating the native job or altering uncertain-send evidence.
+
+    privacy_context(row) gives the conversation context the review reads; it is called after the known-secret
+    refresh, so a secret rotated since the draft is filtered out of it.
+    """
     from .privacy import refresh_known_secrets, reply_privacy_digest
     refresh_known_secrets()
     reply = saved.get('reply') or row.get('reply') or ''
     reviewed = False
-    history = engine.store.history(row['conversation'], row['sender'], turns=engine.behavior['memory_turns'], exclude_key=row['key'])
-    context = engine._outgoing_privacy_context(row)
+    history = store.history(row['conversation'], row['sender'], turns=behavior['memory_turns'], exclude_key=row['key'])
+    context = privacy_context(row)
     digest = reply_privacy_digest(row['question'], reply, history, context)
     protected = contains_sensitive_material(reply)
-    reviewer = getattr(engine.ai, 'review_reply_privacy', None)
+    reviewer = getattr(ai, 'review_reply_privacy', None)
     if not protected and reply != REFUSAL and saved.get('privacy_digest') != digest and callable(reviewer):
         judged = 'evidence' in inspect.signature(reviewer).parameters   # Only a reviewer that can judge grounding gets evidence.
-        metadata = native_metadata(engine, row)
-        evidence = coordinator_evidence(engine, row, saved, metadata) if judged else None
+        metadata = native_metadata(knowledge, row)
+        evidence = coordinator_evidence(knowledge, row, saved, metadata) if judged else None
         result = reviewer(row['question'], reply, history, context=context, **({'evidence': evidence} if evidence else {}))
         safe, unsupported = ((result['safe'], [] if result['grounded'] else result['unsupported'])
                              if isinstance(result, dict) else (result, []))
@@ -252,15 +256,15 @@ def review_outgoing(engine, row, saved):
             if blocks_request(row['question']):
                 protected = True
             else:
-                repaired = engine._repair_outgoing_privacy(row, reply, history, context, digest, reviewer,
-                                                           unsupported=unsupported, evidence=evidence)
+                repaired = repair_outgoing(store, ai, row, reply, history, context, digest, reviewer,
+                                           unsupported=unsupported, evidence=evidence)
                 if repaired is not None and unsupported and drops_receipt(reply, repaired, metadata):
                     repaired = None   # C6: the combined repair keeps every receipt line, or it failed (privacy holds).
                 if repaired is None:
                     # A semantic veto is not evidence that an ordinary work
                     # request asked for credentials. Preserve the native work
                     # and unsent draft for its owner, without a generic accusation.
-                    engine.store.update(row['key'], 'draft', reply=reply, reply_route='blocked', privacy_digest=None,
+                    store.update(row['key'], 'draft', reply=reply, reply_route='blocked', privacy_digest=None,
                         last_error='Reply needs owner review after its privacy check; no message sent')
                     row.update(reply=reply, state='draft', reply_route='blocked')
                     return reviewed
@@ -268,8 +272,8 @@ def review_outgoing(engine, row, saved):
                 digest = reply_privacy_digest(row['question'], reply, history, context)
         elif unsupported:
             # Grounding never holds: one shared repair, otherwise the original goes out with an owner flag.
-            repaired = engine._repair_outgoing_privacy(row, reply, history, context, digest, reviewer,
-                                                       unsupported=unsupported, evidence=evidence)
+            repaired = repair_outgoing(store, ai, row, reply, history, context, digest, reviewer,
+                                       unsupported=unsupported, evidence=evidence)
             if repaired is None or drops_receipt(reply, repaired, metadata):
                 flag(row, unsupported)
             else:
@@ -278,28 +282,28 @@ def review_outgoing(engine, row, saved):
     if protected:
         reply = REFUSAL
         digest = reply_privacy_digest(row['question'], reply, history, context)
-        engine.store.update(row['key'], 'prepared', reply=reply, reply_route='blocked', privacy_digest=digest,
-                            last_error='Protected reply text withheld')
+        store.update(row['key'], 'prepared', reply=reply, reply_route='blocked', privacy_digest=digest,
+                     last_error='Protected reply text withheld')
         row['reply_route'] = 'blocked'
     elif reviewed:
-        engine.store.update(row['key'], 'prepared', reply=reply, privacy_digest=digest)
+        store.update(row['key'], 'prepared', reply=reply, privacy_digest=digest)
     row['reply'] = reply
     return reviewed
 
 
-def repair_outgoing(engine, row, reply, history, context, digest, reviewer, unsupported=(), evidence=None):
+def repair_outgoing(store, ai, row, reply, history, context, digest, reviewer, unsupported=(), evidence=None):
     """Spend at most one durable tool-free repair for this retained message (privacy and grounding share it)."""
     from .privacy import REPLY_PRIVACY_VERSION, refresh_known_secrets
     from .provider import ProviderError
-    repairer = getattr(engine.ai, 'repair_reply_privacy', None)
+    repairer = getattr(ai, 'repair_reply_privacy', None)
     if not callable(repairer):
         return None
     refresh_known_secrets()
     if contains_sensitive_material(reply):
         return None
     marker = json.dumps({'version': REPLY_PRIVACY_VERSION, 'input_digest': digest, 'attempts': 1}, sort_keys=True)
-    with engine.store.db:
-        cursor = engine.store.db.execute('INSERT OR IGNORE INTO metadata(key,value) VALUES (?,?)',
+    with store.db:
+        cursor = store.db.execute('INSERT OR IGNORE INTO metadata(key,value) VALUES (?,?)',
                                          ('reply-privacy-repair:' + row['key'], marker))
     if cursor.rowcount != 1:
         return None
