@@ -341,6 +341,8 @@ Do not equate a nonempty Graph lastEditedDateTime with a deleted or invalid requ
 
 Fresh authenticated Graph re-observation can recover an undelivered source-change skip or update an unanswered source snapshot before generation. Clear old inferred text when source content changes. Do not resurrect delivered/sending/uncertain/draft/manual/scope/engagement-suppressed records, unknown progress outcomes or another sender/destination. Keep durable message IDs/delivery deduplication. Recovery is part of normal worker intake, using existing owner manual-reply and current membership guards; no coordinator-forced Teams POST.
 
+Answer age bound (`answer_age.py`, `MAX_ANSWER_AGE_HOURS = 24`, no setting): a queued message is checked before generation and a prepared (retained or fresh) reply again just before any send. When its source `created` time is more than 24 hours before the worker clock, or unparsable, it is set `ignored` with 'Too old to answer automatically (over 24 hours)', shown in History; no generation, acknowledgement, reply or reaction. Sending/uncertain rows, rows with a recorded send attempt and finals held behind an unknown acknowledgement are never touched. A source time slightly ahead of the worker clock is answered.
+
 
 ## Version21: all authenticated mention sources
 

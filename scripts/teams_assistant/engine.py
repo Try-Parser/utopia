@@ -25,7 +25,7 @@ from .chat_policy import chat_policy
 from .reply_followup import direct_reference, routing_decision, message_id
 from .state import STALE_REPLY_CONTEXT, StateError
 from .evidence_continuity import parent_evidence
-from . import grounding
+from . import grounding, answer_age
 from .resource_limits import MEMBER_CACHE_ENTRIES, MEMBER_CACHE_SECONDS, DIAGNOSTIC_ENTRIES, SENT_ID_CANDIDATES
 
 _UNOBSERVED=object()
@@ -832,9 +832,7 @@ class Assistant:
     def _settle_progress(self,row,destination):
         progress=self.store.progress_get(row['key'])
         if not progress:return True
-        if progress['state']=='prepared':
-            self.store.progress_update(row['key'],'cancelled')
-            return True
+        if progress['state']=='prepared':self.store.progress_update(row['key'],'cancelled');return True
         if progress['state'] not in ('sending','uncertain'):return True
         # A common acknowledgement is not a correlation identifier. An exact
         # self-authored match may be the owner's manual reply or an older ack.
@@ -922,6 +920,7 @@ class Assistant:
             self.store.update(row['key'],'uncertain',next_attempt=self.clock()+120,
                 last_error='Earlier delivery requires reconciliation before any reply change')
             return
+        if answer_age.skip_too_old(self,saved or row):return   # Again just before any send.
         if saved and saved.get('action')=='react':
             try:
                 if self._can_send(row,destination):
@@ -1153,6 +1152,7 @@ class Assistant:
                     self.reconcile(row,destination)
                     self._remember_native_learning(row['key'])
                     continue
+                if answer_age.skip_too_old(self,row):continue   # Queued or retained reply over the age bound.
                 if row['state']=='queued':
                     self.store.update(row['key'],'generating',attempts=row['attempts']+1)
                     body,private,provider=self._reply(row)
