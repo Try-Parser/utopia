@@ -67,13 +67,13 @@ The repository contains no organization data. Everything that names one organiza
 |---|---|---|
 | Atlassian site, projects, spaces, credential file | `atlassian.base_url`, `.projects`, `.spaces`, `.env_file` | `https://example.atlassian.net`, `["ENG"]` |
 | Bitbucket workspace | `atlassian.bitbucket_workspace` | `example-org` |
-| Owner account ids, team, new-ticket mentions | `atlassian.owner_account_ids`, `.default_team_id`, `.new_ticket_mentions` | `[{"account_id": "557058:…", "name": "Jordan Lee"}]` |
+| Owner account ids (owner's own; never imported), team, new-ticket mentions | `atlassian.owner_account_ids`, `.default_team_id`, `.new_ticket_mentions` | `[{"account_id": "557058:…", "name": "Jordan Lee"}]` |
 | Jira custom fields | `atlassian.fields` (`testing_instructions`, `affected_pages`, `rc_ready_prs`, `team`, `story_points`, `test_environment`, `monitoring_source`, `sprint`) | `{"sprint": "customfield_10038"}` |
 | Saved workflow rule names | `atlassian.workflow_rule_memories` | `["tickets-stop-at-waiting-for-qa"]` |
 | Jenkins controller | `jenkins.url` | `https://ci.example.test` |
 | OAuth MCP servers and the bot's own aliases | `connections.oauth_servers`, `connections.bot_aliases` | `{"example-mcp": "example-mcp-bot"}` |
 | Watched repositories | `reply_behavior.native_watched_repositories` | `["web-api", "web-app"]` |
-| Product name, owner names and credential files | `organization.product_name`, `organization.owner` | `{"display_names": ["Alex Rivera"], "delivery_credentials": "~/Desktop/work-access.txt"}` |
+| Product name, owner names and credential files (owner's own; never imported) | `organization.product_name`, `organization.owner` | `{"display_names": ["Alex Rivera"], "delivery_credentials": "~/Desktop/work-access.txt"}` |
 | Console and consent hosts | `organization.hosts.console`, `organization.hosts.auth` | `["console.example.test"]`, `api.example.test` |
 | Environments | `organization.environments` (`staging_prefix`, `staging_host_template`, `release_candidate_aliases`) | `stage`, `stage{n}.example.test` |
 | Account kinds for reconnects | `organization.accounts` | `{"web": {"description": "WEB API/MCP account work", "connection": "example-mcp"}}` |
@@ -81,7 +81,7 @@ The repository contains no organization data. Everything that names one organiza
 
 [`tests/fixtures/example-organization.json`](../../tests/fixtures/example-organization.json) is a complete example; the tests run under it.
 
-To share these values with coworkers, the owner gives them a JSON file holding only these sections (the same shape as the example). Coworkers choose **Import organization profile** in Settings or in the setup wizard's Project knowledge step. The import accepts only the keys in the table, refuses anything that looks like a password or token (credential files are named, never copied), validates the result with the same rules as the worker, lists every value it adds or replaces, and writes nothing until the coworker chooses Import.
+To share these values with coworkers, the owner gives them a JSON file holding only these sections (the same shape as the example). Coworkers choose **Import organization profile** in Settings or in the setup wizard's Project knowledge step. The import accepts only the keys in the table. The owner's personal settings (`organization.owner` and `atlassian.owner_account_ids`) decide whose credential files are protected and whose requests count as the owner's, so the import skips them, lists them as not imported and keeps the coworker's own. It refuses anything that looks like a password or token (credential files are named, never copied), validates the result with the checks the worker runs when it loads its configuration (organization profile, reply behavior and connection settings), lists every value it adds or replaces, and writes nothing until the coworker chooses Import.
 
 ## Operation
 

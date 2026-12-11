@@ -2,10 +2,13 @@
 
 A profile file holds only the organization values listed in the README's organization profile table: keys of
 the atlassian, jenkins, connections and organization sections and reply_behavior.native_watched_repositories.
-It never carries credentials; it may name the local files that hold them. Import refuses any other key and any
-value that looks like a password or token, validates the merged configuration with the same organization
-profile rules the worker uses, lists every value it adds or replaces, and writes only the listed values, only
-if the private configuration is still the one that was read.
+It never carries credentials; it may name the local files that hold them. The team owner's personal settings
+(organization.owner, atlassian.owner_account_ids) are never imported: they decide whose files are protected and
+whose moves count as the owner's, so they are skipped and listed as not imported. Import refuses any other key
+and any value that looks like a password or token, validates the merged configuration with the same rules the
+worker's load_config uses, lists every value it adds or replaces, and writes only the listed values, only if the
+saved settings are still the ones that were read. Every refusal names no internal key and ends with
+"Nothing was imported."
 """
 from dataclasses import dataclass
 import json
@@ -20,22 +23,37 @@ from .privacy import contains_sensitive_material
 
 
 MAX_PROFILE_BYTES = 64 * 1024
-PROFILE_KEYS = {
-    'atlassian': ('base_url', 'projects', 'spaces', 'env_file', 'bitbucket_workspace', 'owner_account_ids',
-                  'default_team_id', 'new_ticket_mentions', 'fields', 'workflow_rule_memories'),
-    'jenkins': ('url',),
-    'connections': ('oauth_servers', 'bot_aliases'),
-    'organization': ('product_name', 'owner', 'hosts', 'environments', 'accounts', 'memory', 'work_collection',
-                     'consent'),
-    'reply_behavior': ('native_watched_repositories',),
+NOTHING_IMPORTED = 'Nothing was imported.'
+# Each profile key with the plain label the review shows; a label is never derived from the key name.
+LABELS = {
+    'atlassian': {'base_url': 'Jira site address', 'projects': 'Jira projects', 'spaces': 'Confluence spaces',
+                  'env_file': 'Atlassian credential file', 'bitbucket_workspace': 'Bitbucket workspace',
+                  'default_team_id': 'Default Jira team', 'new_ticket_mentions': 'People tagged on new tickets',
+                  'fields': 'Jira custom fields', 'workflow_rule_memories': 'Saved workflow rules'},
+    'jenkins': {'url': 'Jenkins address'},
+    'connections': {'oauth_servers': 'Sign-in servers', 'bot_aliases': 'Bot names'},
+    'organization': {'product_name': 'Product name', 'hosts': 'Console and sign-in hosts',
+                     'environments': 'Environments', 'accounts': 'Account kinds',
+                     'memory': 'Pinned sign-in procedures', 'work_collection': 'Work collection folder',
+                     'consent': 'Sign-in consent page'},
+    'reply_behavior': {'native_watched_repositories': 'Watched repositories'},
 }
+PROFILE_KEYS = {section: tuple(keys) for section, keys in LABELS.items()}
+# The team owner's own settings: skipped on import, never written into a coworker's settings.
+PERSONAL = {'atlassian': {'owner_account_ids': "The team owner's Atlassian accounts"},
+            'organization': {'owner': "The team owner's names and credential files"}}
 GROUPS = {'atlassian': 'Jira, Confluence and Bitbucket', 'jenkins': 'Jenkins', 'connections': 'Sign-in connections',
           'organization': 'Organization details', 'reply_behavior': 'Watched repositories'}
 CREDENTIAL_NOTE = 'Credentials are never imported. The profile only names the files that hold them.'
+NOT_A_PROFILE = 'That file is not an organization profile. Ask the team owner for the profile file.'
 
 
 class ProfileImportError(ValueError):
-    """The profile cannot be imported; the message says why and never repeats a value."""
+    """The profile cannot be imported; the message says why and never repeats a value or a key name."""
+
+
+def _refusal(message):
+    return ProfileImportError(f'{message} {NOTHING_IMPORTED}')
 
 
 @dataclass(frozen=True)
@@ -45,6 +63,7 @@ class ImportPlan:
     groups: tuple            # plain group names the profile sets
     replaced: tuple          # (label, current value, new value) for values that already existed
     added: tuple             # (label, new value) for values that were empty or absent
+    skipped: tuple = ()      # plain labels of the team owner's personal settings left out
 
     @property
     def changes(self):
@@ -67,6 +86,10 @@ def _strings(value):
             yield from _strings(item)
 
 
+def _allowed(section):
+    return set(PROFILE_KEYS[section]) | set(PERSONAL.get(section, ()))
+
+
 def read_profile(path):
     """A bounded regular JSON file holding only organization profile keys; never a credential."""
     path = Path(path)
@@ -74,50 +97,91 @@ def read_profile(path):
         info = path.lstat()
         if (not stat.S_ISREG(info.st_mode) or path.is_symlink() or getattr(info, 'st_file_attributes', 0) & 0x400
                 or info.st_size > MAX_PROFILE_BYTES):
-            raise ProfileImportError('Choose the organization profile file itself (a JSON file under 64 KB).')
+            raise _refusal('Choose the organization profile file itself (a JSON file under 64 KB).')
         with path.open('rb') as stream:
             raw = stream.read(MAX_PROFILE_BYTES + 1)
     except OSError:
-        raise ProfileImportError('That file could not be opened. Choose the organization profile file again.') from None
+        raise _refusal('That file could not be opened. Choose the organization profile file again.') from None
     if len(raw) > MAX_PROFILE_BYTES:
-        raise ProfileImportError('Choose the organization profile file itself (a JSON file under 64 KB).')
+        raise _refusal('Choose the organization profile file itself (a JSON file under 64 KB).')
     try:
         profile = json.loads(raw.decode('utf-8-sig'))
-    except (UnicodeDecodeError, ValueError):
-        raise ProfileImportError('That file is not an organization profile. Ask the team owner for the profile file.') from None
+        holds_secret = any(contains_sensitive_material(text) for text in _strings(profile))
+    except (UnicodeDecodeError, ValueError, RecursionError):   # RecursionError: nested deeper than Python reads.
+        raise _refusal(NOT_A_PROFILE) from None
     if not isinstance(profile, dict) or not profile:
-        raise ProfileImportError('That file is not an organization profile. Ask the team owner for the profile file.')
-    unknown = sorted(set(profile) - set(PROFILE_KEYS))
+        raise _refusal(NOT_A_PROFILE)
+    if set(profile) - set(PROFILE_KEYS):
+        raise _refusal('The file has settings that are not part of an organization profile. '
+                       'Ask the team owner for the profile file.')
     for section, values in profile.items():
-        if section not in PROFILE_KEYS:
-            continue
         if not isinstance(values, dict):
-            raise ProfileImportError(f'The {section} part of the profile must be a set of named values.')
-        unknown += sorted(f'{section}.{key}' for key in set(values) - set(PROFILE_KEYS[section]))
-    if unknown:
-        raise ProfileImportError('The file has settings that are not part of an organization profile: '
-                                 + ', '.join(unknown[:8]) + '. Ask the team owner for the profile file.')
-    if not any(profile.values()):
-        raise ProfileImportError('The profile file is empty. Ask the team owner for the complete profile file.')
-    if any(contains_sensitive_material(text) for text in _strings(profile)):
-        raise ProfileImportError('The file looks like it holds a password or token, so nothing was imported. '
-                                 + CREDENTIAL_NOTE)
+            raise _refusal(f'The {GROUPS[section]} part of the profile must be a set of named values.')
+        if set(values) - _allowed(section):
+            raise _refusal('The file has settings that are not part of an organization profile. '
+                           'Ask the team owner for the profile file.')
+    if holds_secret:
+        raise _refusal('The file looks like it holds a password or token. ' + CREDENTIAL_NOTE)
+    if not any(key in PROFILE_KEYS[section] for section, values in profile.items() for key in values):
+        if any(profile.values()):
+            raise _refusal("The file holds only the team owner's personal settings, which are never imported. "
+                           'Ask the team owner for the profile file.')
+        raise _refusal('The profile file is empty. Ask the team owner for the complete profile file.')
     return profile
+
+
+def _field_label(error):
+    """The plain label for the field a validator names (such as atlassian.base_url); never the key itself."""
+    parts = str(error).split(' ', 1)[0].split('.')
+    section = parts[0]
+    if len(parts) > 1 and parts[1] in LABELS.get(section, {}):
+        return LABELS[section][parts[1]]
+    return GROUPS.get(section)
+
+
+def _validate(candidate, profile):
+    """The validators the worker's load_config runs on this configuration (teams_reply.load_config)."""
+    try:
+        behavior = reply_behavior(candidate)
+    except (ValueError, TypeError):
+        if 'reply_behavior' in profile:
+            raise _refusal('The watched repositories in the profile cannot be used. '
+                           'Ask the team owner for a corrected profile file.') from None
+        raise _refusal('Your saved reply settings are not readable. Correct them before importing.') from None
+    try:
+        org_profile.OrganizationProfile.from_config(candidate)
+    except (org_profile.OrganizationProfileError, ValueError, TypeError) as error:
+        label = _field_label(error)
+        named = f'The value for {label} cannot be used.' if label else 'The profile has a value that cannot be used.'
+        raise _refusal(named + ' Ask the team owner for a corrected profile file.') from None
+    if 'connections' in candidate:
+        from .connections import ConnectionDoctorError, ConnectionSettings
+        try:
+            ConnectionSettings.from_config(candidate)
+        except (ConnectionDoctorError, ValueError, TypeError):
+            raise _refusal('The sign-in connections in the profile cannot be used. '
+                           'Ask the team owner for a corrected profile file.') from None
+    if 'reply_behavior' in profile:
+        candidate['reply_behavior'] = behavior
+        candidate['reply_behavior_revision'] = behavior_revision(candidate)
 
 
 def plan_import(current, profile, expected_bytes=None):
     """Merge the profile into the current configuration and validate it; nothing is written here."""
     if not isinstance(current, dict):
-        raise ProfileImportError('The private configuration is not readable. Correct it before importing.')
+        raise _refusal('Your saved settings are not readable. Correct them before importing.')
     candidate = json.loads(json.dumps(current))
-    replaced, added, groups = [], [], []
+    replaced, added, groups, skipped = [], [], [], []
     for section, values in profile.items():
         existing = candidate.get(section)
         if existing is not None and not isinstance(existing, dict):
-            raise ProfileImportError(f'Your saved {section} settings are not readable. Correct them before importing.')
+            raise _refusal(f'Your saved {GROUPS[section]} settings are not readable. Correct them before importing.')
         target = candidate.setdefault(section, {})
         for key, value in values.items():
-            label = f'{GROUPS[section]}: {key.replace("_", " ")}'
+            if key in PERSONAL.get(section, ()):
+                skipped.append(PERSONAL[section][key])
+                continue
+            label = LABELS[section][key]
             if target.get(key) == value:
                 continue
             (added.append((label, value)) if _empty(target.get(key))
@@ -125,19 +189,14 @@ def plan_import(current, profile, expected_bytes=None):
             target[key] = value
             if GROUPS[section] not in groups:
                 groups.append(GROUPS[section])
-    try:
-        org_profile.OrganizationProfile.from_config(candidate)
-        if 'reply_behavior' in profile:
-            candidate['reply_behavior'] = reply_behavior(candidate)
-            candidate['reply_behavior_revision'] = behavior_revision(candidate)
-    except (org_profile.OrganizationProfileError, ValueError, TypeError) as error:
-        raise ProfileImportError(f'The profile has a value that cannot be used: {error} '
-                                 'Ask the team owner for a corrected profile file.') from None
-    return ImportPlan(candidate, expected_bytes, tuple(groups), tuple(replaced), tuple(added))
+        if not target and existing is None:
+            del candidate[section]
+    _validate(candidate, profile)
+    return ImportPlan(candidate, expected_bytes, tuple(groups), tuple(replaced), tuple(added), tuple(skipped))
 
 
 def prepare_import(config_path, profile_path):
-    """Read the profile and the current private configuration, then plan the import."""
+    """Read the profile and the current saved settings, then plan the import."""
     profile = read_profile(profile_path)
     config_path = Path(config_path)
     if config_path.exists():
@@ -147,15 +206,54 @@ def prepare_import(config_path, profile_path):
     return plan_import(current, profile, expected)
 
 
+_NAME_KEYS = ('name', 'label', 'scope')
+# Plain names for the fixed keys inside profile values; other names (servers, account kinds) are the owner's own.
+PART_LABELS = {
+    'console': 'Console', 'auth': 'Sign-in', 'staging_prefix': 'Staging name prefix',
+    'staging_host_template': 'Staging host pattern', 'release_candidate_aliases': 'Release candidate names',
+    'operational_procedures': 'Procedures', 'resource_path': 'Address path', 'scopes': 'Permissions',
+    'description': 'Description', 'connection': 'Connection', 'off_by_default': 'Off by default', 'tag': 'Tag',
+    'testing_instructions': 'Testing instructions', 'affected_pages': 'Affected pages',
+    'rc_ready_prs': 'Release-ready pull requests', 'team': 'Team', 'story_points': 'Story points',
+    'test_environment': 'Test environment', 'monitoring_source': 'Monitoring source', 'sprint': 'Sprint',
+}
+
+
+def _named(item):
+    """A list entry by its name, then its other values in parentheses."""
+    name = next((key for key in _NAME_KEYS if isinstance(item.get(key), str)), None)
+    if name is None:
+        return _shown(item)
+    rest = [PART_LABELS.get(key, key) if value is True else _shown(value)
+            for key, value in item.items() if key != name and value is not False]
+    return item[name] + (f' ({", ".join(rest)})' if rest else '')
+
+
+def _entry(name, value):
+    name = PART_LABELS.get(name, name)
+    if _empty(value):
+        return str(name)
+    if isinstance(value, dict):
+        return f'{name} ({_shown(value)})'
+    return f'{name}: {_shown(value)}'
+
+
 def _shown(value):
-    """The whole value: the review never shortens what it is about to change."""
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    """The whole value in plain words: lists joined with commas, objects by their names, never raw JSON."""
+    if isinstance(value, bool):
+        return 'Yes' if value else 'No'
+    if isinstance(value, list):
+        return ', '.join(_named(item) if isinstance(item, dict) else _shown(item) for item in value)
+    if isinstance(value, dict):
+        return '; '.join(_entry(name, item) for name, item in value.items())
+    return str(value)
 
 
 def describe(plan):
-    """Plain review text: what the profile sets, every value it replaces, then every value it adds.
+    """Plain review text: what the profile sets, every value it replaces, every value it adds, what it skips.
 
-    A profile has at most 22 keys, so every change is listed; nothing is hidden behind a count.
+    A profile has at most 20 keys, so every change is listed; nothing is hidden behind a count. The fixed note
+    that nothing else changes stays above the dialog's buttons (desktop_org_import.SAFE_NOTE).
     """
     if not plan.changes:
         return 'This profile matches your current settings. Nothing needs to change.'
@@ -165,25 +263,26 @@ def describe(plan):
                   *(f'• {label}: {_shown(old)} → {_shown(new)}' for label, old, new in plan.replaced)]
     if plan.added:
         lines += ['', 'It adds:', *(f'• {label}: {_shown(new)}' for label, new in plan.added)]
-    lines += ['', 'Nothing else changes. ' + CREDENTIAL_NOTE]
+    if plan.skipped:
+        lines += ['', "Not imported (the team owner's personal settings):", *(f'• {label}' for label in plan.skipped)]
     return '\n'.join(lines)
 
 
 def apply_import(config_path, plan):
-    """Write the reviewed plan only if the private configuration is still the one that was read."""
+    """Write the reviewed plan only if the saved settings are still the ones that were read."""
     config_path = Path(config_path)
     parent = config_path.parent
     if plan.expected_bytes is None:
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if parent.is_symlink() or getattr(parent, 'is_junction', lambda: False)():
-        raise ProfileImportError('Settings cannot use a linked settings folder.')
+        raise _refusal('Your settings folder is a shortcut to another folder, so the profile cannot be saved.')
     with config_edit_lock(config_path):
         if plan.expected_bytes is None and config_path.exists():
-            raise ProfileImportError('Settings changed while you were reviewing. Import the profile again.')
+            raise _refusal('Settings changed while you were reviewing. Import the profile again.')
         try:
             atomic_write_config(config_path, plan.candidate, expected_bytes=plan.expected_bytes)
         except ValueError as error:
             if 'changed elsewhere' in str(error):
-                raise ProfileImportError('Settings changed while you were reviewing. Import the profile again.') from None
+                raise _refusal('Settings changed while you were reviewing. Import the profile again.') from None
             raise
     return plan.candidate

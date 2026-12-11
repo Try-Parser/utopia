@@ -1,11 +1,13 @@
 """Import organization profile: the button in Settings and the setup wizard, and its review dialog."""
-from .org_profile_import import ProfileImportError, apply_import, describe, prepare_import
+from .org_profile_import import (CREDENTIAL_NOTE, NOTHING_IMPORTED, ProfileImportError, apply_import, describe,
+                                 prepare_import)
 
 TITLE = 'Import organization profile'
 BUTTON = 'Import organization profile…'
 HELP = ('If your team owner shared an organization profile file, import it to fill in the work settings '
         '(Jira, Bitbucket, Jenkins and organization names). You review every change before it is saved.')
-CANCELLED = 'Nothing was imported.'
+CANCELLED = NOTHING_IMPORTED
+SAFE_NOTE = 'Nothing else changes. ' + CREDENTIAL_NOTE
 UNCHANGED = 'This profile matches your current settings. Nothing changed.'
 
 
@@ -25,7 +27,7 @@ def review_changes(parent, tk, ttk, text):
     body.pack(fill='both', expand=True)
     ttk.Label(body, text='Review before importing', font=('Segoe UI', 12, 'bold')).pack(anchor='w')
     listing = ttk.Frame(body)
-    listing.pack(fill='both', expand=True, pady=(8, 12))
+    listing.pack(fill='both', expand=True, pady=(8, 8))
     changes = tk.Text(listing, wrap='word', width=72, height=min(18, text.count('\n') + 2), relief='flat',
                       font=('Segoe UI', 10), padx=8, pady=6)
     scrollbar = ttk.Scrollbar(listing, orient='vertical', command=changes.yview)
@@ -34,6 +36,8 @@ def review_changes(parent, tk, ttk, text):
     changes.pack(side='left', fill='both', expand=True)
     changes.insert('1.0', text)
     changes.configure(state='disabled')
+    # Fixed above the buttons so it is read without scrolling the list of changes.
+    ttk.Label(body, text=SAFE_NOTE, wraplength=520, justify='left').pack(anchor='w', pady=(0, 12))
     actions = ttk.Frame(body)
     actions.pack(fill='x')
     answer = {'import': False}
@@ -73,7 +77,7 @@ def import_profile(parent, tk, ttk, config_path, *, choose=choose_profile_file, 
     except ProfileImportError as error:
         return str(error), None
     except (OSError, ValueError):
-        return 'The settings could not be saved. Nothing was imported. Try again.', None
+        return 'The settings could not be saved. Try again. ' + NOTHING_IMPORTED, None
 
 
 def add_profile_import(companion, frame):

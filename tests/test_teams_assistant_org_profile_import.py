@@ -14,6 +14,8 @@ from teams_assistant import org_profile_import as importer
 from teams_assistant.behavior_settings import behavior_revision
 
 PROFILE = example_organization.CONFIG
+WITHOUT_PERSONAL = json.loads(json.dumps(PROFILE))
+del WITHOUT_PERSONAL['organization']['owner'], WITHOUT_PERSONAL['atlassian']['owner_account_ids']
 
 
 class ProfileImportTests(unittest.TestCase):
@@ -37,16 +39,55 @@ class ProfileImportTests(unittest.TestCase):
         self.assertEqual(plan.groups, ('Jira, Confluence and Bitbucket', 'Jenkins', 'Sign-in connections',
                                        'Organization details'))
         self.assertEqual(org_profile.OrganizationProfile.from_config(plan.candidate),
-                         org_profile.OrganizationProfile.from_config(PROFILE))
+                         org_profile.OrganizationProfile.from_config(WITHOUT_PERSONAL))
+        self.assertEqual(plan.skipped, ("The team owner's Atlassian accounts", "The team owner's names and credential files"))
 
-    def test_section_keys_match_what_the_organization_profile_reads(self):
-        self.assertEqual(set(importer.PROFILE_KEYS['organization']), org_profile._ORGANIZATION_KEYS)
-        self.assertTrue(set(importer.PROFILE_KEYS['atlassian']) >= set(PROFILE['atlassian']))
+    def test_section_keys_match_what_the_organization_profile_reads_except_personal_settings(self):
+        self.assertEqual(set(importer.PROFILE_KEYS['organization']), org_profile._ORGANIZATION_KEYS - {'owner'})
+        self.assertEqual(set(importer.PROFILE_KEYS['atlassian']), set(PROFILE['atlassian']) - {'owner_account_ids'} | {'env_file'})
+        for section, keys in importer.PERSONAL.items():
+            self.assertFalse(set(keys) & set(importer.PROFILE_KEYS[section]))
+
+    def test_every_key_has_an_explicit_plain_label(self):
+        for section, labels in importer.LABELS.items():
+            for key, label in labels.items():
+                with self.subTest(key=key):
+                    self.assertNotIn('_', label)
+                    self.assertTrue(label[0].isupper())
+
+    def test_the_owner_personal_settings_are_never_written_and_the_coworkers_own_stay(self):
+        own = {'display_names': ['Casey Moss'], 'credential_files': ['~/Desktop/my-access.txt']}
+        saved = {**self.saved, 'organization': {'owner': own}, 'atlassian': {'owner_account_ids': ['557058:own-account']}}
+        self.config_path.write_text(json.dumps(saved), encoding='utf-8')
+        shown = []
+        message, written = window.import_profile(None, None, None, self.config_path,
+                                                 choose=lambda parent: self.profile_file(PROFILE),
+                                                 review=lambda parent, tk, ttk, text: shown.append(text) or True)
+        self.assertTrue(message.startswith('Imported: '))
+        self.assertEqual(written['organization']['owner'], own)
+        self.assertEqual(written['atlassian']['owner_account_ids'], ['557058:own-account'])
+        self.assertNotIn('Alex Rivera', shown[0])
+        self.assertNotIn('000000000001', shown[0])
+        self.assertIn("Not imported (the team owner's personal settings):", shown[0])
+        self.assertIn("• The team owner's names and credential files", shown[0])
+
+    def test_values_show_lists_with_commas_and_objects_by_name_never_raw_json(self):
+        plan = importer.prepare_import(self.config_path, self.profile_file(PROFILE))
+        text = importer.describe(plan)
+        self.assertIn('• Jira projects: ENG', text)
+        self.assertIn('• People tagged on new tickets: Jordan Lee (557058:0b1c2d3e-0000-4000-8000-000000000003), '
+                      'Sam Patel (557058:0b1c2d3e-0000-4000-8000-000000000004)', text)
+        self.assertIn('• Sign-in servers: example-mcp', text)
+        self.assertIn('• Console and sign-in hosts: Console: console.example.test; Sign-in: api.example.test', text)
+        self.assertIn('• Account kinds: web (Description: WEB API/MCP account work; Connection: example-mcp)', text)
+        self.assertIn('Manage tools and knowledge (mcp:tooling, Live Audited, Off by default)', text)
+        self.assertIn('Sprint: customfield_10038', text)
+        for raw in ('{"', '["', '":', '_prefix', 'testing_instructions', 'True'):
+            self.assertNotIn(raw, text)
 
     def test_every_replaced_value_is_shown_in_full_before_anything_is_written(self):
-        long_owner = {'display_names': ['Alex Rivera'], 'aliases': ['Alex'],
-                      'credential_files': ['~/Desktop/a-very-long-folder-name/and-another-one/work-access.txt']}
-        saved = {**self.saved, 'organization': {'owner': long_owner}}
+        long_folder = '~/Desktop/a-very-long-folder-name/and-another-one/and-one-more/projects'
+        saved = {**self.saved, 'organization': {'work_collection': long_folder}}
         self.config_path.write_text(json.dumps(saved), encoding='utf-8')
         before = self.config_path.read_bytes()
         shown = []
@@ -58,9 +99,9 @@ class ProfileImportTests(unittest.TestCase):
         text = shown[0]
         self.assertIn('It replaces values you already have:', text)
         self.assertIn('https://old-ci.example.test → https://ci.example.test', text)
-        self.assertIn(json.dumps(long_owner, ensure_ascii=False), text)
-        self.assertIn(json.dumps(PROFILE['organization']['owner'], ensure_ascii=False), text)
-        self.assertIn('Credentials are never imported', text)
+        self.assertIn(f'• Work collection folder: {long_folder} → ~/Desktop/projects', text)
+        self.assertNotIn('Credentials are never imported', text)   # A fixed label above the buttons says it.
+        self.assertIn('Credentials are never imported', window.SAFE_NOTE)
 
     def test_import_writes_only_profile_values_and_keeps_everything_else(self):
         message, saved = window.import_profile(None, None, None, self.config_path,
@@ -72,7 +113,8 @@ class ProfileImportTests(unittest.TestCase):
         self.assertEqual(written['jenkins'], {'url': 'https://ci.example.test', 'job': 'kept'})
         self.assertEqual(written['client_id'], 'kept')
         self.assertEqual(written['reply_behavior'], self.saved['reply_behavior'])
-        self.assertEqual(written['organization'], PROFILE['organization'])
+        self.assertEqual(written['organization'], WITHOUT_PERSONAL['organization'])
+        self.assertNotIn('owner_account_ids', written['atlassian'])
 
     def test_a_matching_profile_changes_nothing_and_asks_nothing(self):
         self.config_path.write_text(json.dumps({**self.saved, **PROFILE}), encoding='utf-8')
@@ -94,24 +136,42 @@ class ProfileImportTests(unittest.TestCase):
         bad['organization']['hosts']['console'] = ['NOT A HOST name']
         with self.assertRaises(importer.ProfileImportError) as caught:
             importer.prepare_import(self.config_path, self.profile_file(bad))
-        self.assertIn('organization.hosts.console', str(caught.exception))
-        self.assertNotIn('NOT A HOST', str(caught.exception))
+        self.assertEqual(str(caught.exception), 'The value for Console and sign-in hosts cannot be used. Ask the team '
+                                                'owner for a corrected profile file. Nothing was imported.')
+
+    def test_the_worker_connection_rules_also_run(self):
+        token_server = {'connections': {'oauth_servers': {'example-mcp': {'url': 'https://mcp.example.test',
+                                                                          'token': 'later-value'}}}}
+        nine_servers = {'connections': {'oauth_servers': {f'server-{number}': {} for number in range(9)}}}
+        for profile in (token_server, nine_servers):
+            with self.subTest(profile=profile):
+                importer.read_profile(self.profile_file(profile))   # Passes the file checks; the worker rules refuse it.
+                with self.assertRaises(importer.ProfileImportError) as caught:
+                    importer.prepare_import(self.config_path, self.profile_file(profile))
+                self.assertEqual(str(caught.exception), 'The sign-in connections in the profile cannot be used. Ask '
+                                                        'the team owner for a corrected profile file. Nothing was imported.')
 
     def test_keys_outside_the_profile_and_credentials_are_refused(self):
-        cases = (({**PROFILE, 'client_id': '00000000-0000-0000-0000-000000000000'}, 'not part of an organization profile: client_id'),
-                 ({'atlassian': {'base_url': 'https://example.atlassian.net', 'token': 'x'}}, 'atlassian.token'),
-                 ({'reply_behavior': {'native_trigger_scope': 'anyone'}}, 'reply_behavior.native_trigger_scope'),
+        cases = (({**PROFILE, 'client_id': '00000000-0000-0000-0000-000000000000'}, 'not part of an organization profile'),
+                 ({'atlassian': {'base_url': 'https://example.atlassian.net', 'token': 'x'}}, 'not part of an organization profile'),
+                 ({'reply_behavior': {'native_trigger_scope': 'anyone'}}, 'not part of an organization profile'),
                  ({'jenkins': {'url': 'https://ci.example.test?token=ghp_' + 'a' * 36}}, 'password or token'),
-                 ({'jenkins': ['https://ci.example.test']}, 'set of named values'),
+                 ({'jenkins': ['https://ci.example.test']}, 'The Jenkins part of the profile must be a set of named values'),
                  ({'jenkins': {}}, 'empty'),
+                 ({'organization': {'owner': PROFILE['organization']['owner']}}, "only the team owner's personal settings"),
                  ('[1, 2]', 'not an organization profile'),
-                 ('{"jenkins": ', 'not an organization profile'))
+                 ('{"jenkins": ', 'not an organization profile'),
+                 ('[' * 65000, 'not an organization profile'),
+                 ('{"jenkins": {"url": ' + '[' * 30000 + ']' * 30000 + '}}', 'not an organization profile'))
         for value, expected in cases:
-            with self.subTest(expected=expected):
+            with self.subTest(expected=expected, value=str(value)[:40]):
                 with self.assertRaises(importer.ProfileImportError) as caught:
                     importer.read_profile(self.profile_file(value))
-                self.assertIn(expected, str(caught.exception))
-                self.assertNotIn('ghp_', str(caught.exception))
+                message = str(caught.exception)
+                self.assertIn(expected, message)
+                self.assertTrue(message.endswith(' Nothing was imported.'), message)
+                for internal in ('ghp_', '_', 'client', 'atlassian', 'jenkins.', 'reply', 'private', 'configuration'):
+                    self.assertNotIn(internal, message)
         large = self.profile_file('{"jenkins": {"url": "' + 'a' * importer.MAX_PROFILE_BYTES + '"}}', 'large.json')
         with self.assertRaisesRegex(importer.ProfileImportError, 'under 64 KB'):
             importer.read_profile(large)
@@ -123,7 +183,7 @@ class ProfileImportTests(unittest.TestCase):
         message, saved = window.import_profile(None, None, None, self.config_path,
                                                choose=lambda parent: self.profile_file(PROFILE), review=review)
         self.assertIsNone(saved)
-        self.assertIn('changed while you were reviewing', message)
+        self.assertEqual(message, 'Settings changed while you were reviewing. Import the profile again. Nothing was imported.')
         self.assertEqual(json.loads(self.config_path.read_text(encoding='utf-8'))['client_id'], 'changed')
 
     def test_first_run_import_creates_the_settings_file(self):
@@ -204,6 +264,11 @@ class RealTkProfileImportTests(unittest.TestCase):
                             if child.winfo_class() == 'Text')
                 seen['text'] = text.get('1.0', 'end-1c')
                 seen['editable'] = str(text.cget('state'))
+                body = dialog.winfo_children()[0]
+                seen['labels'] = [str(child.cget('text')) for child in body.winfo_children()
+                                  if child.winfo_class() == 'TLabel']
+                seen['note_above_buttons'] = (body.winfo_children()[2].winfo_class() == 'TLabel'
+                                              and body.winfo_children()[3].winfo_class() == 'TFrame')
                 target, sequence = keys(self.buttons(dialog), dialog)
                 target.focus_force()
                 dialog.update()
@@ -222,6 +287,8 @@ class RealTkProfileImportTests(unittest.TestCase):
         self.assertEqual(seen['focus'], 'Cancel')
         self.assertIn('https://ci.example.test', seen['text'])
         self.assertEqual(seen['editable'], 'disabled')
+        self.assertEqual(seen['labels'], ['Review before importing', window.SAFE_NOTE])
+        self.assertTrue(seen['note_above_buttons'])
         result, _seen = self.review(lambda buttons, dialog: (buttons['Import'], '<Return>'))
         self.assertTrue(result)
         result, _seen = self.review(lambda buttons, dialog: (buttons['Cancel'], '<Return>'))
