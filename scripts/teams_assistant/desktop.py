@@ -32,8 +32,8 @@ from .behavior_settings import behavior_revision, behavior_save_enabled
 from .behavior_updates import atomic_write_config, config_edit_lock, read_config_snapshot, save_reply_behavior
 from .membership import MembershipPolicy
 from .desktop_interaction import PanelWheelRouter, history_position, restore_history_position
-from .desktop_learning import (LEARNING_COMMANDS, confirm_forget, forget_notes, learning_command, review_notes,
-                               show_learning_review)
+from .desktop_learning import (LEARNING_COMMANDS, confirm_forget, forget_notes, learning_command, learning_error,
+                               review_notes, show_learning_review)
 from .desktop_supervisor import clear_owner_pause, control, supervise
 from .win32_types import MonitorInfo, MONITOR_INFO_POINTER, Point
 from .characters import character_code, character_picker, load_pose, POSES
@@ -1591,6 +1591,7 @@ class Companion:
                     self.status.configure(text='Needs attention')
                     self._activation_error(value)
                     self._notify(value, ('error', value))
+                    learning_error(self, value)
                     self._start_animation()
                     self._presence_tick()
                     if self.panel:

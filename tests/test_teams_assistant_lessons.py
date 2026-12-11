@@ -478,7 +478,7 @@ class DesktopLessonTests(unittest.TestCase):
             review = learning_command(Controller(), 'lesson_action', {'action': 'teach', 'text': GOOD, 'kind': 'style'})
             self.assertEqual([row['text'] for row in review['lessons']], [GOOD])
             review = learning_command(Controller(), 'forget_learning')
-            self.assertEqual(review, {'notes': [], 'lessons': []})
+            self.assertEqual(review, {'notes': [], 'lessons': [], 'done': None})
 
 
 if __name__ == '__main__':
