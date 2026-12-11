@@ -183,7 +183,7 @@ class Assistant:
         self.account_name=self.behavior['display_name']
         self.authenticated_name=''
         self.applied_behavior_revision=behavior_revision(config)
-        self.before_message=self.learning=None   # learning: lessons.LessonLearner, live worker only
+        self.before_message=self.learning=None   # learning: lesson_learner.LessonLearner, live worker only
         self.session_started=utc(datetime.fromtimestamp(self.clock(),timezone.utc))
         self.channel_discovery=None
         self._channel_discovery_error=False
@@ -1009,7 +1009,8 @@ class Assistant:
             self.store.update(row['key'],'generating',reply_route='blocked')
             return REFUSAL,True,row.get('provider')
         history=self.store.history(row['conversation'],row['sender'],turns=self.behavior['memory_turns'],exclude_key=row['key'])
-        images,context=self._turn_inputs(row,json.loads(row['destination']));row['_images']=bool(images)
+        images,context=self._turn_inputs(row,json.loads(row['destination']))
+        row['_images']=bool(images)
         row['_privacy_context']=context
         if self.store.get(row['key'])['state'] in ('ignored','rejected'):return None,False,row.get('provider')
         directory=getattr(self.knowledge,'action_state',None)
@@ -1115,7 +1116,8 @@ class Assistant:
                 row['_provider_diagnostic']=note[:200]   # Owner-only: desktop History, never the coworker's reply.
         if not isinstance(answer,dict) or answer.get('decision') not in ('answer','general','clarify','banter','blocked'):
             raise ValueError('Invalid decision')
-        body=answer.get('reply','').strip() if isinstance(answer.get('reply'),str) else '';row['_decision']=answer['decision']
+        body=answer.get('reply','').strip() if isinstance(answer.get('reply'),str) else ''
+        row['_decision']=answer['decision']
         if not body or len(body)>4000:
             raise ValueError('Invalid reply')
         body=canonical_reply(body,answer.get('source_ids') or [])
@@ -1137,24 +1139,8 @@ class Assistant:
         except (ActionStateError,OSError,ValueError):return False
 
     def _remember_native_learning(self,message_key):
-        saved=self.store.get(message_key)
-        if (not saved or saved['state']!='sent' or saved.get('reply_route')=='blocked'
-                or not self.behavior.get('conversation_learning',True) or not callable(getattr(self.store,'remember_native_lessons',None))):
-            return
-        try:
-            from .native_agent import load_native_completion
-            directory=getattr(self.knowledge,'action_state',None)
-            if directory is None:return
-            completion=load_native_completion(directory,message_key)
-            if completion is None:return
-            answer,sources,metadata=completion
-            self.store.remember_native_lessons(message_key,metadata.get('learning_notes',()),
-                source_id=metadata.get('source_id',''))
-            self.errors.pop('learning',None)
-        except Exception:
-            # A learning failure cannot turn an already sent message into a
-            # queued delivery or repeat a completed native job.
-            self._error('learning','Native conversation lesson could not be retained')
+        from .lesson_learner import remember_native_learning
+        remember_native_learning(self,message_key)
 
     def process(self,limit=5):
         import json

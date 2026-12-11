@@ -885,7 +885,8 @@ class LocalAI:
         except ValueError:
             raise ProviderError('Image input is unavailable or outside the supported limits.') from None
         preferences_snapshot = reply_behavior(self.config)
-        learned=_learned_notes(learned_context);taught,noted=lessons.prompt_parts(reply_lessons) if operation=='read_only_research' else ('',{})
+        learned=_learned_notes(learned_context)
+        taught,noted=lessons.prompt_parts(reply_lessons) if operation=='read_only_research' else ('',{})
         if not isinstance(project_context,(list,tuple)) or len(project_context)>4:
             raise ProviderError('Invalid remembered project context.')
         for item in project_context:
@@ -1136,35 +1137,10 @@ class LocalAI:
             raise ProviderError('Retained native work could not be restored; automatic replay withheld.') from None
 
     def review_reply_privacy(self,question,reply,history=(),*,context=(),original_reply=None,evidence=None):
-        """Tool-free contextual disclosure judgment, including drafts retained by older builds."""
-        if blocks_request(question) or contains_sensitive_material(reply):
-            return False
-        draft={'id':'outgoing-draft','title':'Reply awaiting delivery','text':_text(reply,4000,'reply')}
-        sources=[draft]
-        if original_reply is not None:
-            if contains_sensitive_material(original_reply):return False
-            sources.append({'id':'original-draft','title':'Original supported meaning and uncertainty',
-                            'text':_text(original_reply,4000,'original reply')})
-        try:
-            result=self._infer('review_privacy',question,history,sources,context=context,evidence=evidence)
-        except ProviderError:
-            raise ReplyPrivacyUnavailable('Reply privacy review unavailable; retry scheduled') from None
-        return grounding.verdict(result,evidence)   # bool, or {safe, grounded, unsupported} when evidence was judged.
+        return grounding.review_privacy(self,question,reply,history,context=context,original_reply=original_reply,evidence=evidence)
 
     def repair_reply_privacy(self,question,reply,history=(),*,context=(),unsupported=None,evidence=None):
-        """One tool-free wording repair, never a native-job or action retry."""
-        if blocks_request(question) or contains_sensitive_material(reply):
-            raise SensitiveOutput('Protected draft cannot enter a privacy repair.')
-        draft={'id':'outgoing-draft','title':'Draft needing disclosure repair','text':_text(reply,4000,'reply')}
-        try:
-            result=self._infer('repair_privacy',question,history,[draft],context=context,evidence=evidence if unsupported else None,repair=grounding.repair_note(unsupported))
-        except ProviderError:
-            raise ReplyPrivacyUnavailable('Reply privacy repair unavailable; owner review needed') from None
-        if (not isinstance(result,dict) or set(result)!={'reply'} or not isinstance(result['reply'],str)
-                or not result['reply'].strip() or len(result['reply'])>MAX_REPLY or '\0' in result['reply']
-                or contains_sensitive_material(result['reply'])):
-            raise ReplyPrivacyUnavailable('Reply privacy repair requires owner review')
-        return result['reply'].strip()
+        return grounding.repair_privacy(self,question,reply,history,context=context,unsupported=unsupported,evidence=evidence)
 
     def investigate(self,question,knowledge,history=(), *, images=(), context=(), learned_context=(),project_context=(),request_id=None,requester=None,
                     conversational=False,browser_required=None,needed_accounts=(),reply_lessons=()):

@@ -713,7 +713,7 @@ class DesktopController:
         return process
 
     def start(self):
-        if not self.snapshot()['can_start']:
+        if not self.snapshot()['can_start'] or self.worker is not None and self.worker.poll() is None:
             raise ValueError('Connect an HTTPS relay first, or wait for the running worker.')
         self.started = self.clock()
         self.worker = self._spawn('run', 'worker-desktop')
@@ -733,7 +733,7 @@ class DesktopController:
 
     def sign_in(self):
         view = self.snapshot()
-        if view['active']:
+        if view['active'] or self.worker is not None and self.worker.poll() is None:
             raise ValueError('Pause the app-owned worker before signing in. An existing worker must be stopped by its owner.')
         if view['signed_in'] and not view['interactive_login_required']:
             return

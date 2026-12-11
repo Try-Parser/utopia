@@ -212,7 +212,7 @@ def run_worker(config, root, oauth, knowledge, ai, store, *, once=False, config_
                            'recovery':backoff.status(),**behavior_status()},phase='starting')
         try:
             assistant=Assistant(config,build_graph(config,root,oauth),knowledge,ai,store)
-            from teams_assistant.lessons import LessonLearner
+            from teams_assistant.lesson_learner import LessonLearner
             assistant.learning=LessonLearner(assistant)   # Live worker only: replay and benchmark runs never learn.
             def channel_status():
                 access=assistant.graph.channel_access_status()

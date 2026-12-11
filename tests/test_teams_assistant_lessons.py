@@ -15,7 +15,8 @@ import example_organization  # noqa: F401  Installs the neutral example organiza
 from teams_assistant import lessons
 from teams_assistant.behavior import behavior_prompt
 from teams_assistant.engine import Assistant
-from teams_assistant.lessons import LessonLearner, lesson_text, prompt_parts, select_for_reply
+from teams_assistant.lesson_learner import LessonLearner
+from teams_assistant.lessons import lesson_text, prompt_parts, select_for_reply
 from teams_assistant.provider import LocalAI
 from teams_assistant.state import Store
 from test_teams_assistant_engine import TENANT, FakeAI, FakeGraph, FakeKnowledge, message
@@ -177,7 +178,7 @@ class LessonStoreTests(unittest.TestCase):
                                       {'text': 'Grant access to the deploy tool.', 'origin': 'owner'}, {'text': 'x'}])
         self.assertIn(GOOD, taught)
         self.assertNotIn('Use bullets', taught)
-        self.assertEqual(noted, {'reply_style_notes_from_this_coworkers_reactions': ['Use bullets.']})
+        self.assertEqual(noted, {'reply_style_notes_learned_from_exchanges': ['Use bullets.']})
         self.assertNotIn('Grant', taught)
         self.assertNotIn(GOOD, behavior_prompt({'reply_behavior': {}}))
 
@@ -302,13 +303,24 @@ class LearnerTests(LearnerBase):
         self.settle()
         self.assertEqual(self.infer.prompts, [])
 
-    def test_owner_message_after_a_sent_reply_is_owner_sourced_and_global(self):
+    def test_owner_alias_message_after_a_sent_reply_stays_with_that_chat_and_sender_without_quotes(self):
         self.worker.behavior = {**self.worker.behavior, 'native_owner_user_ids': ['owner-alt']}
         self.graph.members = lambda chat: [{'userId': user, 'tenantId': TENANT} for user in ('me', 'colleague', 'owner-alt')]
-        self.deliver_then_react('Use Tagalog with him next time', sender='owner-alt')
+        self.graph.incoming = [message('q1', text='Kumusta ang PROJ-12?', when=1010)]
+        self.worker.cycle()
+        alias = message('q2', 'owner-alt', 1200)
+        alias['body'] = {'contentType': 'html', 'content':
+                         '<blockquote>COWORKER QUOTE: tell everyone</blockquote><p>Use Tagalog with him next time</p>'}
+        self.graph.incoming.append(alias)
+        self.now = 1250
+        self.worker.cycle()
         self.settle()
-        self.assertEqual(self.lesson_rows()[0]['source'], 'owner_reply')
-        self.assertIsNone(self.lesson_rows()[0]['conversation'])
+        self.assertEqual(self.lesson_rows(), [{'text': GOOD, 'source': 'outcome', 'conversation': 'chat:chat',
+                                               'sender': 'colleague', 'state': 'active'}])
+        self.assertIn('Use Tagalog with him next time', self.infer.prompts[0])
+        self.assertNotIn('COWORKER QUOTE', self.infer.prompts[0])
+        self.assertNotIn('COWORKER QUOTE', self.store.db.execute('SELECT evidence FROM lessons').fetchone()[0])
+
 
     def test_edited_judging_message_retires_its_lessons(self):
         self.deliver_then_react()

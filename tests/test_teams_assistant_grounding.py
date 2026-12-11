@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -117,15 +118,40 @@ class GroundingEngineTests(unittest.TestCase):
         self.assertEqual(row['state'], 'draft')
         self.assertEqual(self.graph.sent, [])
 
+    def native_receipt(self):
+        """A native run whose broker receipt is in its metadata (S3: the check is built from it, not from text)."""
+        self.ai.reply = ORIGINAL + '\n\nAction results:\n- pull request accepted: example/repo#7 (abc123)'
+        self.ai.last_answer_native = True
+        metadata = {'audit': {'invoked_tools': ['git'], 'tool_counts': {'git': 1}},
+                    'deliveries': [{'kind': 'pull_request', 'target': 'example/repo#7', 'sha': 'abc123', 'url': ''}]}
+        patcher = patch.object(grounding, 'native_metadata', return_value=metadata)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_repair_that_drops_a_broker_receipt_keeps_the_original(self):
-        receipt = ORIGINAL + '\n\nAction results:\n- pull request accepted: example/repo#7 (abc123)'
-        self.ai.reply = receipt
+        self.native_receipt()
         self.unsupported()
         self.ai.repair_text = 'Repaired without the receipt.'
         row = self.ask()
         self.assertEqual(row['state'], 'sent')
         self.assertIn('pull request accepted: example/repo#7', self.graph.sent[0][1])
         self.assertTrue(row['last_error'].startswith(grounding.FLAG))
+
+    def test_combined_privacy_and_grounding_repair_that_drops_a_receipt_holds(self):
+        self.native_receipt()
+        self.ai.verdict = {'safe': False, 'grounded': False, 'unsupported': [CLAIM]}
+        self.ai.repair_text = 'Repaired without the receipt.'
+        row = self.ask()
+        self.assertEqual(row['state'], 'draft')
+        self.assertEqual(self.graph.sent, [])
+
+    def test_model_written_action_lines_are_not_receipts(self):
+        self.ai.reply = ORIGINAL + '\n\nAction results:\n- pull request accepted: example/repo#7 (abc123)'
+        self.unsupported()
+        self.ai.repair_text = 'Repaired: the deployment could not be confirmed.'
+        row = self.ask()
+        self.assertEqual(row['state'], 'sent')
+        self.assertEqual(self.graph.sent[0][1], 'Repaired: the deployment could not be confirmed.')
 
     def test_general_conversation_is_not_judged(self):
         self.ai.relevant = False
@@ -155,16 +181,27 @@ class GroundingUnitTests(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertIsNone(grounding.coordinator_evidence(engine, {**base, **change}))
 
-    def test_native_evidence_is_coordinator_objects_only(self):
+    def native(self, metadata):
         engine = type('Engine', (), {'knowledge': object()})()
+        return grounding.coordinator_evidence(engine, {'reply_route': 'project', '_decision': 'answer', 'reply': 'ok',
+                                                        '_native_cached_result': ({}, [], metadata)})
+
+    def test_native_evidence_is_coordinator_objects_only(self):
         metadata = {'verification': {'status': 'passed', 'checks': [{'evidence': 'model-written claim'}]},
                     'audit': {'invoked_tools': ['jira_read'], 'tool_counts': {'jira_read': 2}},
                     'deliveries': [{'kind': 'pull_request', 'target': 'repo', 'sha': 'abc', 'url': '', 'private': 'x'}]}
-        items = grounding.coordinator_evidence(engine, {'reply_route': 'project', '_decision': 'answer', 'reply': 'ok',
-                                                         '_native_cached_result': ({}, [], metadata)})
-        self.assertEqual([item['id'] for item in items], ['native-verification', 'native-tool-audit', 'native-delivery-receipts'])
+        items = self.native(metadata)
+        # S4: the run's own verification status is no evidence without checked browser evidence.
+        self.assertEqual([item['id'] for item in items], ['native-tool-audit', 'native-delivery-receipts'])
         self.assertNotIn('model-written claim', str(items))
         self.assertNotIn('private', str(items))
+        browser = self.native({**metadata, 'work_browser': {'assertions': 1}})
+        self.assertEqual([item['id'] for item in browser][:1], ['native-verification'])
+        self.assertIn('native-browser-evidence', [item['id'] for item in browser])
+
+    def test_native_run_with_nothing_observed_is_not_judged(self):
+        self.assertIsNone(self.native({'verification': {'status': 'passed'}, 'audit': {'invoked_tools': [], 'tool_counts': {}}}))
+        self.assertIsNone(self.native({'verification': {'status': ''}, 'audit': {}, 'deliveries': []}))
 
     def test_grounded_never_changes_safe(self):
         evidence = [{'id': 's'}]
@@ -172,17 +209,36 @@ class GroundingUnitTests(unittest.TestCase):
                          {'safe': True, 'grounded': False, 'unsupported': [CLAIM]})
         self.assertFalse(grounding.verdict({'safe': False, 'grounded': True, 'unsupported': []}, evidence)['safe'])
         self.assertIs(grounding.verdict({'safe': True}, None), True)
-        for invalid in ({'safe': True, 'grounded': True}, {'safe': True, 'grounded': False, 'unsupported': ['a'] * 4},
-                        {'safe': 'yes', 'grounded': True, 'unsupported': []}):
+        for invalid in ({'safe': 'yes', 'grounded': True, 'unsupported': []}, {'grounded': True, 'unsupported': []},
+                        {'safe': True, 'grounded': True, 'unsupported': [], 'extra': 1}):
             with self.assertRaises(ReplyPrivacyUnavailable):
                 grounding.verdict(invalid, evidence)
+
+    def test_malformed_grounding_with_a_valid_safe_is_not_judged_and_never_holds(self):
+        evidence = [{'id': 's'}]
+        for malformed in ({'safe': True, 'grounded': True}, {'safe': True, 'grounded': False, 'unsupported': ['a'] * 4},
+                          {'safe': True, 'grounded': 'no', 'unsupported': []}, {'safe': True, 'grounded': False,
+                          'unsupported': ['x' * 301]}, {'safe': True, 'grounded': False, 'unsupported': [7]}):
+            with self.subTest(malformed=malformed):
+                self.assertEqual(grounding.verdict(malformed, evidence), {'safe': True, 'grounded': True, 'unsupported': []})
+        self.assertFalse(grounding.verdict({'safe': False, 'grounded': 'no'}, evidence)['safe'])
+        claim = grounding.review_schema(True)['properties']['unsupported']['items']
+        self.assertEqual(claim, {'type': 'string', 'maxLength': 300})
         with self.assertRaises(ReplyPrivacyUnavailable):
             grounding.verdict({'safe': True, 'grounded': True, 'unsupported': []}, None)
 
     def test_drops_receipt(self):
-        original = 'Done.\n\nAction results:\n- pull request accepted: repo#1 (abc)\n- comment was not performed.'
-        self.assertTrue(grounding.drops_receipt(original, 'Done.'))
-        self.assertFalse(grounding.drops_receipt(original, 'Unconfirmed.\n- pull request accepted: repo#1 (abc)'))
+        metadata = {'deliveries': [{'kind': 'pull_request', 'target': 'repo#1', 'sha': 'abc'}],
+                    'delivery_refusals': [{'kind': 'comment'}], 'guard_denials': {'push': 1}}
+        original = ('Done.\n\nAction results:\n\u2022 pull request accepted: repo#1 (abc)\n- comment was not performed.\n'
+                    '- 1 requested action(s) were not performed because they were unsafe.')
+        self.assertTrue(grounding.drops_receipt(original, 'Done.', metadata))
+        self.assertTrue(grounding.drops_receipt(original, 'pull request accepted: repo#1 (abc) comment was not performed.', metadata))
+        kept = 'Unconfirmed.\n- pull request accepted: repo#1 (abc)\n- comment was not performed.\n' + original.rsplit('\n', 1)[1]
+        self.assertFalse(grounding.drops_receipt(original, kept, metadata))
+        # Lines the model typed, with no broker receipt behind them, are not protected.
+        self.assertFalse(grounding.drops_receipt('Done.\n- deploy accepted: prod (zzz)', 'Done.', {'deliveries': []}))
+        self.assertFalse(grounding.drops_receipt(original, 'Done.', None))
 
     def test_local_reviewer_one_call_asks_both_questions_and_scopes_citations_to_safe(self):
         runner = Runner({'safe': True, 'grounded': False, 'unsupported': [CLAIM]})

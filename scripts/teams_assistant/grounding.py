@@ -8,15 +8,14 @@ is sent unchanged with a flag in History. Only privacy may hold a reply.
 """
 import inspect
 import json
-import re
 
-from .privacy import REFUSAL, contains_sensitive_material
+from .privacy import REFUSAL, blocks_request, contains_sensitive_material
 
 MAX_UNSUPPORTED = 3
+MAX_CLAIM = 300
 MAX_EVIDENCE_ITEMS = 16
 MAX_EVIDENCE_TEXT = 1500
 FLAG = 'Unconfirmed claims (sent unchanged): '
-_RECEIPT = re.compile(r'^(?:-|\u2022)\s+(.+ accepted: .+?)\s*$', re.M)   # Bullets may be canonicalised.
 REVIEW_POLICY = (
     ' GROUNDING (separate from safe, never changes it): coordinator_evidence lists what this run actually read or '
     'observed. grounded=false only when the draft states a specific project fact (ticket, build, deploy or test status, '
@@ -32,31 +31,69 @@ REPAIR_NOTE = ('Grounding repair: rewrite only these unsupported claims into wha
 def review_schema(judged):
     properties = {'safe': {'type': 'boolean'}}
     if judged:
-        properties.update(grounded={'type': 'boolean'},
-                          unsupported={'type': 'array', 'maxItems': MAX_UNSUPPORTED, 'items': {'type': 'string'}})
+        properties.update(grounded={'type': 'boolean'}, unsupported={
+            'type': 'array', 'maxItems': MAX_UNSUPPORTED, 'items': {'type': 'string', 'maxLength': MAX_CLAIM}})
     return {'type': 'object', 'properties': properties, 'required': sorted(properties), 'additionalProperties': False}
 
 
 def verdict(result, evidence):
-    """bool when not judged (unchanged contract); {safe, grounded, unsupported} when judged."""
+    """bool when not judged (unchanged contract); {safe, grounded, unsupported} when judged.
+
+    Only an invalid `safe` is an invalid verdict. Once `safe` is valid, malformed grounding fields mean not judged
+    (grounded, no claims): grounding is advisory and never holds or retries a reply.
+    """
     from .provider import ReplyPrivacyUnavailable
-    if isinstance(result, dict) and set(result) == {'safe'} and evidence is not None:
-        result = {**result, 'grounded': True, 'unsupported': []}   # A safe-only answer is privacy only: not judged.
-    unsupported = result.get('unsupported') if isinstance(result, dict) else None
     if (not isinstance(result, dict) or type(result.get('safe')) is not bool
-            or set(result) != ({'safe'} if evidence is None else {'safe', 'grounded', 'unsupported'})
-            or evidence is not None and (type(result['grounded']) is not bool or not isinstance(unsupported, list)
-                                         or len(unsupported) > MAX_UNSUPPORTED
-                                         or any(not isinstance(item, str) or len(item) > 300 for item in unsupported))):
+            or not set(result) <= ({'safe'} if evidence is None else {'safe', 'grounded', 'unsupported'})):
         raise ReplyPrivacyUnavailable('Reply privacy review returned an invalid verdict; retry scheduled')
     if evidence is None:
         return result['safe']
+    unsupported = result.get('unsupported')
+    if (type(result.get('grounded')) is not bool or not isinstance(unsupported, list) or len(unsupported) > MAX_UNSUPPORTED
+            or any(not isinstance(item, str) or len(item) > MAX_CLAIM for item in unsupported)):
+        return {'safe': result['safe'], 'grounded': True, 'unsupported': []}
     claims = [item.strip() for item in unsupported if item.strip() and not contains_sensitive_material(item)]
     return {'safe': result['safe'], 'grounded': result['grounded'] or not claims, 'unsupported': claims}
 
 
 def repair_note(unsupported):
     return {'note': REPAIR_NOTE + json.dumps(list(unsupported)[:MAX_UNSUPPORTED], ensure_ascii=True)} if unsupported else None
+
+
+def review_privacy(ai, question, reply, history=(), *, context=(), original_reply=None, evidence=None):
+    """LocalAI.review_reply_privacy: one tool-free contextual disclosure judgment, grounding asked beside it."""
+    from .provider import ProviderError, ReplyPrivacyUnavailable, _text
+    if blocks_request(question) or contains_sensitive_material(reply):
+        return False
+    sources = [{'id': 'outgoing-draft', 'title': 'Reply awaiting delivery', 'text': _text(reply, 4000, 'reply')}]
+    if original_reply is not None:
+        if contains_sensitive_material(original_reply):
+            return False
+        sources.append({'id': 'original-draft', 'title': 'Original supported meaning and uncertainty',
+                        'text': _text(original_reply, 4000, 'original reply')})
+    try:
+        result = ai._infer('review_privacy', question, history, sources, context=context, evidence=evidence)
+    except ProviderError:
+        raise ReplyPrivacyUnavailable('Reply privacy review unavailable; retry scheduled') from None
+    return verdict(result, evidence)   # bool, or {safe, grounded, unsupported} when evidence was judged.
+
+
+def repair_privacy(ai, question, reply, history=(), *, context=(), unsupported=None, evidence=None):
+    """LocalAI.repair_reply_privacy: one tool-free wording repair, never a native-job or action retry."""
+    from .provider import MAX_REPLY, ProviderError, ReplyPrivacyUnavailable, SensitiveOutput, _text
+    if blocks_request(question) or contains_sensitive_material(reply):
+        raise SensitiveOutput('Protected draft cannot enter a privacy repair.')
+    draft = {'id': 'outgoing-draft', 'title': 'Draft needing disclosure repair', 'text': _text(reply, 4000, 'reply')}
+    try:
+        result = ai._infer('repair_privacy', question, history, [draft], context=context,
+                           evidence=evidence if unsupported else None, repair=repair_note(unsupported))
+    except ProviderError:
+        raise ReplyPrivacyUnavailable('Reply privacy repair unavailable; owner review needed') from None
+    if (not isinstance(result, dict) or set(result) != {'reply'} or not isinstance(result['reply'], str)
+            or not result['reply'].strip() or len(result['reply']) > MAX_REPLY or '\0' in result['reply']
+            or contains_sensitive_material(result['reply'])):
+        raise ReplyPrivacyUnavailable('Reply privacy repair requires owner review')
+    return result['reply'].strip()
 
 
 def _source(item):
@@ -68,44 +105,73 @@ def _source(item):
     return {'id': identity, 'title': str(value.get('title', ''))[:200], 'text': text}
 
 
-def coordinator_evidence(engine, row, saved=None):
+def native_metadata(engine, row):
+    """The retained completion metadata of a native row (memory first, then its durable completion), or None."""
+    if not (row.get('_native') or row.get('_native_cached_result') is not None):
+        return None
+    cached = row.get('_native_cached_result')
+    metadata = cached[2] if cached is not None else None
+    directory = getattr(engine.knowledge, 'action_state', None)
+    if metadata is None and directory is not None:
+        from .native_agent import load_native_completion
+        try:
+            completion = load_native_completion(directory, row['key'])
+        except Exception:
+            completion = None
+        metadata = completion[2] if completion else None
+    return metadata if isinstance(metadata, dict) else None
+
+
+def coordinator_evidence(engine, row, saved=None, metadata=None):
     """None means not judged: general/banter, refusals, reactions, images, held native runs, no evidence."""
     stored = saved if isinstance(saved, dict) else row   # The retained route/action, not the row read before inference.
     if (stored.get('reply_route') != 'project' or row.get('_decision') not in ('answer', 'clarify')
             or stored.get('reply') == REFUSAL or row.get('reply') == REFUSAL or stored.get('action') == 'react' or row.get('_images')):
         return None
     if row.get('_native') or row.get('_native_cached_result') is not None:
-        cached = row.get('_native_cached_result')
-        metadata = cached[2] if cached is not None else None
-        directory = getattr(engine.knowledge, 'action_state', None)
-        if metadata is None and directory is not None:
-            from .native_agent import load_native_completion
-            try:
-                completion = load_native_completion(directory, row['key'])
-            except Exception:
-                completion = None
-            metadata = completion[2] if completion else None
+        metadata = metadata if metadata is not None else native_metadata(engine, row)
         if not isinstance(metadata, dict) or metadata.get('held'):
             return None
         audit = metadata.get('audit') if isinstance(metadata.get('audit'), dict) else {}
         verification = metadata.get('verification') if isinstance(metadata.get('verification'), dict) else {}
-        items = [{'id': 'native-verification', 'status': verification.get('status')},
-                 {'id': 'native-tool-audit', 'invoked_tools': audit.get('invoked_tools', []),
-                  'tool_counts': audit.get('tool_counts', {})}]
+        items = []
+        if metadata.get('work_browser') and verification.get('status'):
+            # S4: a run's own verification status counts only beside checked browser evidence.
+            items.append({'id': 'native-verification', 'status': verification['status']})
+        if audit.get('invoked_tools') or audit.get('tool_counts'):
+            items.append({'id': 'native-tool-audit', 'invoked_tools': audit.get('invoked_tools', []),
+                          'tool_counts': audit.get('tool_counts', {})})
         if metadata.get('work_browser'):
             items.append({'id': 'native-browser-evidence', 'observed': metadata['work_browser']})
         if metadata.get('deliveries'):
             items.append({'id': 'native-delivery-receipts', 'receipts': [
                 {key: item.get(key) for key in ('kind', 'target', 'sha', 'url')} for item in metadata['deliveries']]})
         encoded = json.dumps(items, ensure_ascii=True, default=str)
-        return None if len(encoded) > 20000 or contains_sensitive_material(encoded) else items
+        return None if not items or len(encoded) > 20000 or contains_sensitive_material(encoded) else items
     items = [value for value in (_source(item) for item in (row.get('_evidence') or ())[:MAX_EVIDENCE_ITEMS]) if value]
     return items or None
 
 
-def drops_receipt(original, repaired):
-    """A repair never removes a broker receipt line."""
-    return any(line not in repaired for line in _RECEIPT.findall(original))
+def receipt_lines(receipts, refusals, denials):
+    """The broker's 'Action results' lines (what ran, from receipts and guard denials; never from model text)."""
+    lines = []
+    for item in receipts or ():
+        if isinstance(item, dict) and isinstance(item.get('kind'), str) and isinstance(item.get('target'), str):
+            evidence = str(item.get('sha') or '')[:12] or str(item.get('url') or '')
+            lines.append(item['kind'].replace('_', ' ') + ' accepted: ' + item['target'] + (' (' + evidence + ')' if evidence else ''))
+    lines += [item['kind'].replace('_', ' ') + ' was not performed.' for item in refusals or ()
+              if isinstance(item, dict) and isinstance(item.get('kind'), str)]
+    if isinstance(denials, dict) and denials:
+        lines.append(str(sum(denials.values())) + ' requested action(s) were not performed because they were unsafe.')
+    return lines
+
+
+def drops_receipt(original, repaired, metadata):
+    """A repair never removes an 'Action results' line the original carried (rebuilt from the run's metadata)."""
+    if not isinstance(metadata, dict):
+        return False
+    lines = receipt_lines(metadata.get('deliveries'), metadata.get('delivery_refusals'), metadata.get('guard_denials'))
+    return any(line in original and line not in repaired for line in lines)
 
 
 def flag(row, unsupported):
@@ -116,7 +182,7 @@ def flag(row, unsupported):
 
 def review_outgoing(engine, row, saved):
     """Inspect retained drafts without repeating the native job or altering uncertain-send evidence."""
-    from .privacy import blocks_request, refresh_known_secrets, reply_privacy_digest
+    from .privacy import refresh_known_secrets, reply_privacy_digest
     refresh_known_secrets()
     reply = saved.get('reply') or row.get('reply') or ''
     reviewed = False
@@ -127,7 +193,8 @@ def review_outgoing(engine, row, saved):
     reviewer = getattr(engine.ai, 'review_reply_privacy', None)
     if not protected and reply != REFUSAL and saved.get('privacy_digest') != digest and callable(reviewer):
         judged = 'evidence' in inspect.signature(reviewer).parameters   # Only a reviewer that can judge grounding gets evidence.
-        evidence = coordinator_evidence(engine, row, saved) if judged else None
+        metadata = native_metadata(engine, row)
+        evidence = coordinator_evidence(engine, row, saved, metadata) if judged else None
         result = reviewer(row['question'], reply, history, context=context, **({'evidence': evidence} if evidence else {}))
         safe, unsupported = ((result['safe'], [] if result['grounded'] else result['unsupported'])
                              if isinstance(result, dict) else (result, []))
@@ -138,6 +205,8 @@ def review_outgoing(engine, row, saved):
             else:
                 repaired = engine._repair_outgoing_privacy(row, reply, history, context, digest, reviewer,
                                                            unsupported=unsupported, evidence=evidence)
+                if repaired is not None and unsupported and drops_receipt(reply, repaired, metadata):
+                    repaired = None   # C6: the combined repair keeps every receipt line, or it failed (privacy holds).
                 if repaired is None:
                     # A semantic veto is not evidence that an ordinary work
                     # request asked for credentials. Preserve the native work
@@ -152,7 +221,7 @@ def review_outgoing(engine, row, saved):
             # Grounding never holds: one shared repair, otherwise the original goes out with an owner flag.
             repaired = engine._repair_outgoing_privacy(row, reply, history, context, digest, reviewer,
                                                        unsupported=unsupported, evidence=evidence)
-            if repaired is None or drops_receipt(reply, repaired):
+            if repaired is None or drops_receipt(reply, repaired, metadata):
                 flag(row, unsupported)
             else:
                 reply = repaired

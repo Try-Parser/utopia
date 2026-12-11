@@ -3,8 +3,11 @@
 Only a worker this desktop started, that reported running, that the owner still wants (Pause/Quit clear
 controller.worker) and with no sign-in open is restarted, after recovery.Backoff delays (5 s .. 5 min).
 A worker that exits before it ever ran (lock held, configuration, profile) keeps the existing
-'Could not start'. Only the retained Popen handle is ever touched; nothing is killed by PID.
+'Could not start'. Only the retained Popen handle is ever touched; nothing is killed by PID. While a restart is
+due, Pause stays enabled (it cancels the restart); once a restarted worker runs, Start stays disabled (one worker).
 """
+import subprocess
+
 from .recovery import Backoff, report_timestamp
 
 RECOVERED_AFTER = 600   # Ten minutes of fresh running resets the restart delays.
@@ -62,13 +65,21 @@ class WorkerSupervisor:
         if now < self.restart_at:
             seconds = max(1, round(self.restart_at - now))
             wait = str(seconds) + ' s' if seconds < 60 else str(round(seconds / 60)) + ' min'
-            view.update(label='Restarting', bubble='Replies stopped unexpectedly. Restarting in ' + wait + '.')
+            view.update(label='Restarting', bubble='Replies stopped unexpectedly. Restarting in ' + wait + '.',
+                        owned=True)   # Pause stays enabled: it cancels the due restart.
             return
-        controller.started = now
-        controller.worker = controller._spawn('run', 'worker-desktop')
+        try:
+            worker = controller._spawn('run', 'worker-desktop')
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # The next attempt waits longer instead of failing every snapshot.
+            self.restart_at = now + self.backoff.fail()
+            view.update(label='Restarting', bubble='Replies could not restart yet. Trying again later.', owned=True)
+            return
+        controller.started, controller.worker = now, worker
         self.restarts += 1
-        self.worker, self.running_since, self.restart_at = controller.worker, None, None
-        view.update(label='Restarting', bubble='Restarting replies after an unexpected stop.')
+        self.worker, self.running_since, self.restart_at = worker, None, None
+        view.update(label='Restarting', bubble='Restarting replies after an unexpected stop.',
+                    can_start=False, active=True, owned=True)
 
 
 def supervise(controller, view, status, other_worker):

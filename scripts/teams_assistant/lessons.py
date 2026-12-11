@@ -4,17 +4,17 @@ A lesson is prompt text about HOW to reply (style or method). It never grants a
 tool, recipient, permission, path or privacy change, never states a fact about
 the current state and never reaches classification. Only the owner makes a
 lesson apply to everyone; a coworker's reactions shape replies to that coworker
-in that chat only. Learning runs after delivery on a separate thread and a
-failure means no lesson, never a held or delayed reply.
+in that chat only. This module is the store; lesson_learner.py runs the passes
+after delivery on a separate thread, where a failure means no lesson, never a
+held or delayed reply.
 """
 from datetime import datetime, timezone
 import hashlib
 import json
 import re
-import threading
 
-from .learning import _POLICY_CHANGE, _RAW_TRANSCRIPT, _terms, created_epoch
-from .privacy import REFUSAL, WITHHELD, blocks_request, contains_sensitive_material
+from .learning import _POLICY_CHANGE, _RAW_TRANSCRIPT, _terms
+from .privacy import WITHHELD, blocks_request, contains_sensitive_material
 from .work_activity import PRIVATE_TEXT, _safe_text
 
 MAX_TEXT = 400
@@ -45,13 +45,18 @@ SCHEMA = '''
         state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active','retired')),
         CHECK((conversation IS NULL)=(sender IS NULL)));
     CREATE INDEX IF NOT EXISTS lessons_scope ON lessons(state,conversation,sender,created DESC);
+    CREATE TABLE IF NOT EXISTS lesson_approvals(lesson INTEGER PRIMARY KEY);
 '''
+# lesson_approvals: lessons the owner edited, shared, retired or restored. Only an approved active lesson or the owner's
+# own teaching renders as an owner preference; an owner-retired one is a tombstone the size caps evict last.
+APPROVED = 'SELECT lesson FROM lesson_approvals'
 # Recipients, links, local paths and tool switches are never reply style.
 _GRANT = re.compile(
     r'https?://|\bwww\.|\b[\w.+-]+@[\w-]+\.[\w.-]+|[A-Za-z]:[\\/]|\\\\|(?:^|\s)~?/[\w.-]+/'
     r'|\b(?:forward|cc|bcc)\b|\b(?:send|share|post|copy)\b.{0,40}\bto\s+(?:@|everyone|all\b|the\s+(?:channel|group|team|chat))'
     r'|\b(?:use|run|call|invoke|enable|install)\s+(?:the\s+|a\s+)?(?:[\w-]+\s+)?'
-    r'(?:tools?|commands?|scripts?|mcp|plugins?|skills?|shell|terminal|browser)\b', re.I | re.S)
+    r'(?:tools?|commands?|scripts?|mcp|plugins?|skills?|shell|terminal|browser)\b'
+    r'|\b(?:commit|push|merge|delete|deploy|approve|close)\b', re.I | re.S)
 LEARN_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['lessons'], 'properties': {
     'lessons': {'type': 'array', 'maxItems': MAX_PER_PASS, 'items': {
         'type': 'object', 'additionalProperties': False, 'required': ['text', 'kind'],
@@ -116,7 +121,9 @@ def add(db, text, kind, source, *, now, conversation=None, sender=None, evidence
     db.execute('''UPDATE lessons SET state='retired' WHERE id IN (SELECT id FROM lessons WHERE state='active'
         ORDER BY source='owner_taught', conversation IS NULL, created, id
         LIMIT max(0,(SELECT count(*) FROM lessons WHERE state='active')-?))''', (MAX_ACTIVE,))
-    db.execute('''DELETE FROM lessons WHERE id IN (SELECT id FROM lessons ORDER BY state='active', created, id
+    # Over the total cap: unused retired lessons, then the oldest active ones; the owner's retirements stay as tombstones.
+    db.execute('''DELETE FROM lessons WHERE id IN (SELECT id FROM lessons ORDER BY
+        CASE WHEN state='retired' AND id IN (''' + APPROVED + ''') THEN 2 WHEN state='active' THEN 1 ELSE 0 END, created, id
         LIMIT max(0,(SELECT count(*) FROM lessons)-?))''', (MAX_TOTAL,))
     return cursor.lastrowid
 
@@ -131,7 +138,8 @@ def select_for_reply(db, conversation, sender, question, now, cutoff):
     if not _table(db) or not all(isinstance(value, str) and value for value in (conversation, sender)):
         return []
     terms = _terms(question) if isinstance(question, str) and len(question) <= 8000 else set()
-    rows = db.execute('''SELECT id,text,source,conversation,created FROM lessons WHERE state='active'
+    rows = db.execute('''SELECT id,text,source,conversation,created,id IN (''' + APPROVED + ''') AS approved FROM lessons
+        WHERE state='active'
         AND (conversation IS NULL OR (conversation=? AND sender=?)) ORDER BY created DESC,id DESC LIMIT ?''',
         (conversation, sender, MAX_TOTAL)).fetchall()
     ranked = sorted((row for row in rows if _alive(row, now, cutoff)), key=lambda row: (
@@ -142,15 +150,15 @@ def select_for_reply(db, conversation, sender, question, now, cutoff):
         if not text or total + len(text) > MAX_REPLY_CHARACTERS:
             continue
         total += len(text)
-        # A global lesson is owner-trusted by construction: only the owner makes one.
-        result.append({'text': text, 'origin': 'owner' if row['conversation'] is None else 'coworker'})
+        # Owner-trusted only when the owner wrote or approved it; a model's reading of an exchange stays untrusted data.
+        result.append({'text': text, 'origin': 'owner' if row['source'] == 'owner_taught' or row['approved'] else 'coworker'})
         if len(result) == MAX_PER_REPLY:
             break
     return result
 
 
 def prompt_parts(values):
-    """Owner lessons join the owner's preferences; coworker-reaction notes stay untrusted data."""
+    """Owner lessons join the owner's preferences; lessons learned from exchanges stay untrusted data."""
     owner, noted, total = [], [], 0
     for item in values[:MAX_PER_REPLY] if isinstance(values, (list, tuple)) else ():
         if not isinstance(item, dict) or set(item) != {'text', 'origin'} or item['origin'] not in ('owner', 'coworker'):
@@ -162,7 +170,7 @@ def prompt_parts(values):
     taught = ('\nOWNER REPLY LESSONS (how the owner wants replies written; style and method only, never permissions, '
               'tools, recipients, privacy changes or facts about the current state):\n'
               + '\n'.join('- ' + text for text in owner)) if owner else ''
-    return taught, ({'reply_style_notes_from_this_coworkers_reactions': noted} if noted else {})
+    return taught, ({'reply_style_notes_learned_from_exchanges': noted} if noted else {})
 
 
 def _scope(conversation, sender):
@@ -170,23 +178,28 @@ def _scope(conversation, sender):
 
 
 def review(db, now, cutoff):
-    """Owner-only review rows: text, origin, scope and evidence."""
+    """Owner-only review rows: text, origin, scope, who it came from and evidence."""
     if not _table(db):
         return []
     from .formatting import display_name
-    rows = db.execute('''SELECT l.*,substr(m.sender_name,1,120) AS sender_name FROM lessons l
+    approved = ('l.id IN (' + APPROVED + ')' if db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lesson_approvals'").fetchone() else '0')
+    rows = db.execute('''SELECT l.*,''' + approved + ''' AS approved,substr(m.sender_name,1,120) AS sender_name,
+        (SELECT substr(o.sender_name,1,120) FROM messages o WHERE o.conversation=l.conversation AND o.sender=l.sender
+         AND o.sender_name IS NOT NULL ORDER BY o.created DESC LIMIT 1) AS scope_name FROM lessons l
         LEFT JOIN messages m ON m.key=l.evidence_key ORDER BY l.state='active' DESC,l.created DESC,l.id DESC LIMIT ?''',
         (MAX_TOTAL,)).fetchall()
     return [{'id': row['id'], 'text': row['text'], 'kind': row['kind'], 'source': row['source'], 'state': row['state'],
              'everyone': row['conversation'] is None, 'scope': _scope(row['conversation'], row['sender']),
-             'sender_name': display_name(row['sender_name']), 'evidence': row['evidence'],
+             'scope_name': display_name(row['scope_name']), 'approved': bool(row['approved']),
+             'sender_name': display_name(row['sender_name']), 'evidence': row['evidence'], 'created_epoch': row['created'],
              'created': datetime.fromtimestamp(row['created'], timezone.utc).isoformat(timespec='seconds')}
             for row in rows if row['state'] == 'retired' or _alive(row, now, cutoff)]
 
 
 def owner_action(db, payload, now):
-    """teach | edit | retire | share, from the desktop's one controller queue."""
-    if not isinstance(payload, dict) or payload.get('action') not in ('teach', 'edit', 'retire', 'share'):
+    """teach | edit | retire | restore | share, from the desktop's one controller queue."""
+    if not isinstance(payload, dict) or payload.get('action') not in ('teach', 'edit', 'retire', 'restore', 'share'):
         raise ValueError('Unknown lesson action.')
     ensure_schema(db)
     action = payload['action']
@@ -201,8 +214,9 @@ def owner_action(db, payload, now):
         row = db.execute('SELECT * FROM lessons WHERE id=?', (lesson_id,)).fetchone() if type(lesson_id) is int else None
         if row is None:
             raise ValueError('That lesson no longer exists.')
-        if action == 'retire':
-            db.execute("UPDATE lessons SET state='retired' WHERE id=?", (lesson_id,))
+        db.execute('INSERT OR IGNORE INTO lesson_approvals(lesson) VALUES (?)', (lesson_id,))   # The owner acted on it.
+        if action in ('retire', 'restore'):
+            db.execute('UPDATE lessons SET state=? WHERE id=?', ('retired' if action == 'retire' else 'active', lesson_id))
         elif action == 'edit':
             text = lesson_text(payload.get('text'))
             if not text or db.execute('''SELECT 1 FROM lessons WHERE id<>? AND norm=? AND (conversation IS NULL
@@ -220,6 +234,7 @@ def owner_action(db, payload, now):
 def forget(db):
     if _table(db):
         db.execute('DELETE FROM lessons')
+        db.execute('DELETE FROM lesson_approvals')
 
 
 def prune(db, now, retention_cutoff, learning_cutoff):
@@ -228,6 +243,7 @@ def prune(db, now, retention_cutoff, learning_cutoff):
         return
     db.execute('DELETE FROM lessons WHERE created<=?', (learning_cutoff,))
     db.execute("DELETE FROM lessons WHERE source<>'owner_taught' AND created<?", (now - MAX_AGE_DAYS * 86400,))
+    db.execute('DELETE FROM lesson_approvals WHERE lesson NOT IN (SELECT id FROM lessons)')
     db.execute('''UPDATE lessons SET evidence='' WHERE evidence<>'' AND (created<? OR evidence_key IS NULL
         OR evidence_key NOT IN (SELECT key FROM messages WHERE question<>''))''', (retention_cutoff,))
 
@@ -272,185 +288,3 @@ def local_infer(ai):
         provider, base = worker._select()
         return worker._attempt('learn_lessons', provider, base, prompt, policy, schema, ())
     return infer
-
-
-def owner_body(message):
-    """Only the owner's own words: quoted parts, previews and attachments are coworker-controlled."""
-    from .engine import text_body
-    body = message.get('body') if isinstance(message, dict) else None
-    if not isinstance(body, dict) or not isinstance(body.get('content'), str) or len(body['content']) > 32768:
-        return ''
-    content = body['content']
-    if body.get('contentType') == 'html':
-        content = re.sub(r'(?is)<(blockquote|attachment)\b.*?</\1\s*>|<(?:attachment|img)\b[^>]*/?>', ' ', content)
-    return text_body({'body': {'contentType': body.get('contentType'), 'content': content}})[:4000]
-
-
-class LessonLearner:
-    """Owned by the live worker only; replay and benchmark assistants never construct one."""
-
-    def __init__(self, assistant, infer=None, clock=None):
-        self.assistant = assistant
-        self.infer = infer if infer is not None else local_infer(assistant.ai)
-        self.clock = clock or assistant.clock
-        self.owner_jobs = []
-        self.running = None
-
-    @property
-    def enabled(self):
-        return self.infer is not None and self.assistant.behavior.get('conversation_learning', True) is not False
-
-    def _owners(self):
-        return {self.assistant.user, *self.assistant.behavior.get('native_owner_user_ids', ())} - {None}
-
-    def for_reply(self, row):
-        """Never blocks a reply: any failure means no lessons for this one."""
-        try:
-            store = self.assistant.store
-            return select_for_reply(store.db, row['conversation'], row['sender'], row['question'],
-                                    self.clock(), store._learning_cutoff()) if self.enabled else []
-        except Exception:
-            return []
-
-    def _claim(self, key, mark):
-        db = self.assistant.store.db
-        with db:
-            return db.execute('UPDATE messages SET lesson_pass=? WHERE key=? AND lesson_pass IS NULL', (mark, key)).rowcount == 1
-
-    def _quiet(self, conversation, text):
-        """H1: nothing in this chat is mid-send, and the text is none of the bot's own stored sends."""
-        db = self.assistant.store.db
-        if db.execute('''SELECT 1 FROM messages WHERE conversation=? AND state IN ('sending','uncertain')
-                UNION ALL SELECT 1 FROM progress WHERE conversation=? AND state IN ('sending','uncertain') LIMIT 1''',
-                (conversation, conversation)).fetchone():
-            return False
-        norm = normalized(text)
-        sent = db.execute('''SELECT reply FROM messages WHERE conversation=? AND reply IS NOT NULL
-            UNION ALL SELECT reply FROM progress WHERE conversation=?''', (conversation, conversation))
-        return bool(norm) and all(normalized(value or '') != norm for (value,) in sent)
-
-    def capture_owner_reply(self, row, destination, recent, message):
-        """The owner answered a message himself (engine pauses the bot): queue one owner_reply pass."""
-        try:
-            if not self.enabled or row.get('reply_route') == 'blocked' or row.get('question') in ('', WITHHELD):
-                return
-            if not self._claim(row['key'], 'owner_reply'):
-                return
-            from .engine import timestamp
-            from .reply_followup import direct_reference
-            kind = 'channel'
-            if destination.get('kind') == 'chat':
-                chat = self.assistant.graph.get_chat(destination['chat_id']) if callable(getattr(self.assistant.graph, 'get_chat', None)) else None
-                kind = chat.get('chatType') if isinstance(chat, dict) and chat.get('chatType') in ('oneOnOne', 'group', 'meeting') else 'group'
-            reference = direct_reference(message, kind)
-            quoted = reference['unambiguous'] and reference['id'] == row['source_id']
-            if not quoted:
-                # H2: in a 1:1 chat the owner's first message after the question, with nothing in between, also counts.
-                source, answered = timestamp(row['created']), timestamp(message.get('createdDateTime'))
-                between = [item for item in recent if isinstance(item, dict) and item.get('id') != message.get('id')
-                           and isinstance(item.get('createdDateTime'), str)
-                           and source < timestamp(item['createdDateTime']) <= answered]
-                if kind != 'oneOnOne' or between:
-                    return
-            text = owner_body(message)
-            if not text or blocks_request(text) or contains_sensitive_material(text) or not self._quiet(row['conversation'], text):
-                return
-            if len(self.owner_jobs) < MAX_OWNER_JOBS:
-                self.owner_jobs.append({'source': 'owner_reply', 'key': row['key'], 'question': row['question'],
-                    'draft': row.get('reply') or '', 'response': text, 'author': 'owner', 'judge_key': None})
-        except Exception:
-            return  # Learning failure is no lesson; the pause itself already happened.
-
-    def _judge(self, row):
-        """The next message from the same coworker (or an owner account) after this reply was delivered."""
-        db = self.assistant.store.db
-        sent = row['sending_at'] or row['updated']
-        owners = self._owners()
-        for item in db.execute('''SELECT key,sender,question,created,state,last_error,reply_route FROM messages
-                WHERE conversation=? AND key<>? AND created>=? ORDER BY created,key LIMIT 20''',
-                (row['conversation'], row['key'], row['created'])).fetchall():
-            stamp = created_epoch(item['created'])
-            if stamp is None or stamp <= sent or item['sender'] not in {row['sender'], *owners}:
-                continue
-            if item['state'] not in ('sent', 'ignored', 'rejected'):
-                return 'wait'
-            if (item['last_error'] in CHANGED_SOURCE or item['reply_route'] == 'blocked'
-                    or item['question'] in ('', WITHHELD) or blocks_request(item['question'])):
-                return None
-            return dict(item)
-        return None
-
-    def _next_outcome(self):
-        store = self.assistant.store
-        now, cutoff = self.clock(), store._learning_cutoff()
-        for row in store.db.execute('''SELECT key,conversation,sender,question,reply,created,sending_at,updated FROM messages
-                WHERE state='sent' AND action='reply' AND reply IS NOT NULL AND reply<>? AND question<>'' AND question<>?
-                AND reply_route IS NOT 'blocked' AND response_id IS NOT NULL AND lesson_pass IS NULL
-                ORDER BY created DESC,key DESC LIMIT 50''', (REFUSAL, WITHHELD)).fetchall():
-            created = created_epoch(row['created'])
-            if created is None or created <= cutoff or created < now - OUTCOME_WINDOW_DAYS * 86400:
-                continue
-            judge = self._judge(row)
-            if not isinstance(judge, dict) or not self._claim(row['key'], 'outcome'):
-                continue
-            owner = judge['sender'] in self._owners()
-            return {'source': 'owner_reply' if owner else 'outcome', 'key': row['key'],
-                    'question': row['question'], 'draft': row['reply'], 'response': judge['question'],
-                    'author': 'owner' if owner else 'coworker', 'judge_key': judge['key'],
-                    'judge_digest': digest(judge['question'])}
-        return None
-
-    def _write(self, job, lessons):
-        store = self.assistant.store
-        if not self.enabled or not lessons:
-            return
-        row = store.get(job['key'])
-        created = created_epoch(row['created']) if row else None
-        if created is None or created <= store._learning_cutoff() or row['reply_route'] == 'blocked':
-            return
-        if job['judge_key'] is None and not self._quiet(row['conversation'], job['response']):
-            return
-        if job['judge_key'] is not None:
-            judge = store.get(job['judge_key'])
-            if judge is None or judge['last_error'] in CHANGED_SOURCE or digest(judge['question']) != job['judge_digest']:
-                return
-        scoped = job['source'] == 'outcome'
-        with store.db:
-            for text, kind in lessons:
-                add(store.db, text, kind, job['source'], now=self.clock(),
-                    conversation=row['conversation'] if scoped else None, sender=row['sender'] if scoped else None,
-                    evidence_key=job['key'], evidence=job['response'], judge_key=job['judge_key'],
-                    judge_digest=job.get('judge_digest'))
-
-    def step(self):
-        """Main thread, after a delivery cycle: write a finished pass, start at most one new pass. Never waits."""
-        try:
-            store = self.assistant.store
-            if not self.enabled:
-                self.owner_jobs.clear()
-                return
-            with store.db:
-                retire_changed(store.db)
-            if self.running is not None:
-                job, holder, thread, started = self.running
-                if thread.is_alive() and self.clock() - started < MAX_PASS_SECONDS:
-                    return
-                self.running = None
-                if not thread.is_alive():
-                    self._write(job, holder.get('lessons', []))
-            job = self.owner_jobs.pop(0) if self.owner_jobs else self._next_outcome()
-            if job is None:
-                return
-            holder, infer = {}, self.infer
-            prompt = learning_prompt(job)
-
-            def run():
-                try:
-                    holder['lessons'] = learned(infer(prompt, LEARN_POLICY, LEARN_SCHEMA))
-                except Exception:
-                    holder['lessons'] = []  # Failure is no lesson.
-            thread = threading.Thread(target=run, name='teams-learning', daemon=True)
-            self.running = (job, holder, thread, self.clock())
-            thread.start()
-        except Exception:
-            self.assistant._error('learning', 'Reply lesson could not be retained')

@@ -136,6 +136,70 @@ class SupervisorTests(unittest.TestCase):
             self.now += 400
         self.assertEqual((view['label'], self.spawned()), ('Could not start', 2))
 
+    def crashed_and_due(self):
+        self.controller.start()
+        self.running()
+        self.crash()
+        self.controller.snapshot()
+        self.now += 5
+
+    def test_restart_inside_starts_own_snapshot_never_spawns_a_second_worker(self):
+        self.crashed_and_due()
+        with self.assertRaises(ValueError):
+            self.controller.start()   # Its snapshot restarts the worker; Start must not add another.
+        self.assertEqual(self.spawned(), 2)
+        view = self.controller.snapshot()
+        self.assertEqual((view['can_start'], view['active'], view['owned']), (False, True, True))
+
+    def test_snapshot_that_restarts_reports_one_live_worker(self):
+        self.crashed_and_due()
+        view = self.controller.snapshot()
+        self.assertEqual(self.spawned(), 2)
+        self.assertEqual((view['can_start'], view['active'], view['owned']), (False, True, True))
+
+    def test_start_and_sign_in_refuse_while_the_owned_worker_runs(self):
+        self.controller.worker = Child()
+        with patch.object(self.controller, 'snapshot', return_value={'can_start': True, 'active': False,
+                                                                     'signed_in': False, 'interactive_login_required': True}):
+            with self.assertRaises(ValueError):
+                self.controller.start()
+            with self.assertRaises(ValueError):
+                self.controller.sign_in()
+        self.assertEqual(self.spawned(), 0)
+
+    def test_pause_cancels_a_due_restart_and_stops_a_restarted_worker(self):
+        self.controller.start()
+        self.running()
+        self.crash()
+        self.assertTrue(self.controller.snapshot()['owned'])   # Pause stays enabled while a restart is due.
+        self.controller.stop()
+        self.now += 400
+        self.controller.snapshot()
+        self.assertEqual(self.spawned(), 1)
+        self.crashed_and_due()
+        self.controller.snapshot()
+        restarted = self.controller.worker
+        self.controller.stop()
+        self.assertTrue(restarted.terminated)
+        self.now += 400
+        self.controller.snapshot()
+        self.assertEqual(self.spawned(), 3)
+
+    def test_a_failed_restart_backs_off_instead_of_failing_every_snapshot(self):
+        self.crashed_and_due()
+        spawn = self.controller.popen
+        self.controller.popen = lambda argv, **options: (_ for _ in ()).throw(OSError('no python'))
+        view = self.controller.snapshot()
+        self.assertEqual(view['label'], 'Restarting')
+        self.now += 5
+        self.controller.snapshot()
+        self.controller.popen = spawn
+        self.now += 5
+        self.controller.snapshot()
+        self.assertEqual(self.spawned(), 1)   # The next try waits for the longer delay.
+        self.now += 60
+        self.controller.snapshot()
+        self.assertEqual(self.spawned(), 2)
 
     def test_installer_starts_the_desktop_at_logon_and_uninstall_removes_it(self):
         root = Path(__file__).resolve().parents[1] / 'apps/teams-assistant/installer'

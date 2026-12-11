@@ -31,7 +31,7 @@ import urllib.parse
 
 from .action_state import ActionSession, retained_attempt
 from .behavior import behavior_prompt, reply_behavior
-from . import native_audit, native_isolation, native_watch, owner_memory, native_diagnostics
+from . import grounding, native_audit, native_isolation, native_watch, owner_memory, native_diagnostics
 from .conversation import validate_images
 from .knowledge import Source, _has_symlink
 from .native_delivery import INACCESSIBLE, DeliveryBroker, DeliveryError
@@ -1460,7 +1460,8 @@ class NativeAgent:
             text = str(value.get('text', ''))[:MAX_SEED_TEXT]   # Linked comments (2500) and ticket fields arrive whole.
             if not _private(text):
                 seeds.append({'title': str(value.get('title', ''))[:200], 'text': text, 'url': str(value.get('url', ''))[:2000]})
-        requester = requester or _requester(None, self.preferences);taught, noted = lessons.prompt_parts(reply_lessons)
+        requester = requester or _requester(None, self.preferences)
+        taught, noted = lessons.prompt_parts(reply_lessons)
         line = attribution(requester['name'], requester['url'])
         owner = behavior_prompt(self.config).replace('recipient and investigation-tool boundaries', 'recipient boundaries and the native hard blocks')+taught
         policy = ("You are operating the account owner's installed native local coding agent through their Teams bridge, for a coworker request. "
@@ -1797,14 +1798,8 @@ def _delivery_clone(repository, scratch, workspace):
 
 def _with_delivery_report(reply, receipts, refusals, denials):
     """Append what actually ran from broker receipts and guard denials, never from model claims."""
-    lines = []
-    for item in receipts:
-        evidence = str(item.get('sha') or '')[:12] or str(item.get('url') or '')
-        lines.append('- ' + item['kind'].replace('_', ' ') + ' accepted: ' + item['target'] + (' (' + evidence + ')' if evidence else ''))
-    # Exact refusal reasons and hook signals remain in owner-only audit metadata.
-    lines += ['- ' + item['kind'].replace('_', ' ') + ' was not performed.' for item in refusals]
-    if denials:
-        lines.append('- ' + str(sum(denials.values())) + ' requested action(s) were not performed because they were unsafe.')
+    # One line format shared with the grounding repair's receipt check; refusal reasons stay in owner-only audit metadata.
+    lines = ['- ' + line for line in grounding.receipt_lines(receipts, refusals, denials)]
     if not lines:
         return reply
     report = '\n\nAction results:\n' + '\n'.join(lines)
