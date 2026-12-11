@@ -1028,8 +1028,9 @@ class WebhookRuntime:
 
     def _consume(self, budget=None):
         now = self.clock()
-        with self._db() as db:
-            rows = db.execute("SELECT * FROM inbox WHERE next_attempt<=? ORDER BY created LIMIT 100", (now,)).fetchall()
+        spent = " AND lifecycle='' AND json_extract(destination,'$.kind')!='discovery'" if budget and not budget.left() else ""
+        with self._db() as db:   # Spent pass: only message rows, so skipped upkeep rows cannot fill the LIMIT.
+            rows = db.execute("SELECT * FROM inbox WHERE next_attempt<=?" + spent + " ORDER BY created LIMIT 100", (now,)).fetchall()
         for row in rows:
             observed = (row["key"], row["revision"])
             destination = {}
@@ -1123,9 +1124,10 @@ class WebhookRuntime:
                 self._record_discovery(discovered)
                 if not channel_stamp[0]:self._initial_resync = True
             with self._db() as db:
-                due = db.execute("SELECT resource,state,expires FROM subscriptions WHERE state!='retired' AND next_attempt<=? AND (state!='active' OR expires<=?) ORDER BY expires,resource",
+                due = db.execute("SELECT resource,state,expires,failures FROM subscriptions WHERE state!='retired' AND next_attempt<=? AND (state!='active' OR expires<=?) ORDER BY expires,resource",
                                  (now, now + 3600)).fetchall()
-            urgent = lambda sub: sub["state"] == "active" and sub["expires"] <= now + upkeep_budget.URGENT_RENEWAL_SECONDS
+            # Only a healthy, still-live watch near expiry is urgent; lapsed or failing rows renew in budget, soonest first.
+            urgent = lambda sub: sub["state"] == "active" and not sub["failures"] and now < sub["expires"] <= now + upkeep_budget.URGENT_RENEWAL_SECONDS
             for sub in upkeep_budget.within(budget, due, urgent):   # Soonest expiry first; urgent renewals ignore the budget.
                 self._progress("subscriptions")
                 self._maintain(sub["resource"])

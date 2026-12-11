@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import example_organization  # noqa: F401  Installs the neutral example organization profile.
 from teams_assistant import upkeep_budget
+from teams_assistant.graph import ApiError
 from teams_assistant.answer_age import TOO_OLD, ignore_all_too_old, skip_too_old
 import test_teams_assistant_engine as engine_tests
 from test_teams_assistant_engine import message
@@ -212,6 +213,78 @@ class StepBudgetTests(unittest.TestCase):
             scanned = [call[1] for call in self.assistant.calls if call[0] == "resync_chat"]
             self.assertEqual(sorted(scanned), sorted("chat-" + str(index) for index in range(12)))   # Each once.
 
+
+    def settled(self, runtime, chats):
+        self.graph.chat_rows = [{"id": "chat-" + str(index), "chatType": "group"} for index in range(chats)]
+        self.graph.latency = 0.01
+        for _ in range(10):
+            runtime.step()
+            self.elapse(1)
+        return {row["id"]: row["expires"] for row in self.subscriptions(runtime).values()}
+
+    def test_a_graph_outage_keeps_every_pass_within_the_budget_plus_the_healthy_urgent_renewals(self):
+        with self.runtime() as runtime:
+            expiry = self.settled(runtime, 87)
+            self.now = min(expiry.values()) - 1500   # Every watch is inside its urgent half hour.
+            self.graph.latency = 8
+            self.graph.renew_error = ApiError("Service unavailable", status=503)
+            per_pass = []
+            for _ in range(150):   # Two and a half hours of outage, past every expiry.
+                before = len(self.graph.renewed)
+                runtime.step()
+                per_pass.append(len(self.graph.renewed) - before)
+                self.elapse(1 + 60)
+            self.assertGreater(self.now, max(expiry.values()) + HOUR)
+            self.assertEqual(per_pass[0], 88)   # Healthy urgent watches all tried in the first pass.
+            self.assertLessEqual(max(per_pass[1:]), 1)   # Failed or lapsed rows renew within the budget only.
+            self.assertTrue(all(row["failures"] for row in self.subscriptions(runtime).values()))
+
+    def test_a_wake_after_two_days_renews_the_lapsed_watches_within_budgeted_passes(self):
+        with self.runtime() as runtime:
+            expiry = self.settled(runtime, 87)
+            self.elapse(48 * HOUR)   # The machine slept; every watch lapsed.
+            self.assertGreater(self.now, max(expiry.values()))
+            self.graph.latency = 8
+            self.graph.renewed.clear()
+            passes = 0
+            while len(self.graph.renewed) < 88 and passes < 300:
+                before = len(self.graph.renewed)
+                self.assertLessEqual(self.timed_step(runtime), upkeep_budget.STEP_BUDGET_SECONDS + self.graph.latency)
+                self.assertLessEqual(len(self.graph.renewed) - before, 1)
+                self.elapse(1 + 5)
+                passes += 1
+            self.assertEqual(sorted(identity for identity, _ in self.graph.renewed), sorted(expiry))
+            self.assertTrue(all(row["state"] == "active" and row["expires"] > self.now + 86400
+                                for row in self.subscriptions(runtime).values()))
+
+    def test_skipped_lifecycle_rows_never_hide_a_fresh_message_during_a_catch_up(self):
+        with self.runtime() as runtime:
+            self.settled(runtime, 120)
+            chats = {resource: row for resource, row in self.subscriptions(runtime).items() if resource.startswith("/chats/")}
+            self.assertEqual(len(chats), 120)
+            for row in chats.values():
+                runtime.enqueue(self.event(row, lifecycleEvent="reauthorizationRequired", resource=None))
+            self.elapse(1)
+            runtime.enqueue(self.event(chats["/chats/chat-7/messages"], resource="chats('chat-7')/messages('500')"))
+            self.assertEqual(runtime.status()["pending_events"], 121)   # The message is newer than 100 lifecycle rows.
+            self.graph.latency = 1
+            self.graph.renewed.clear()
+            self.assistant.calls.clear()
+            original = self.assistant.resync_chat
+            self.assistant.resync_chat = lambda chat_id: (self.elapse(3), original(chat_id))
+            runtime._initial_resync = True   # A reconnect catch-up spends each pass's budget before intake.
+            passes = 0
+            while not any(call[0] == "event" for call in self.assistant.calls) and passes < 5:
+                runtime.step()
+                self.elapse(1)
+                passes += 1
+            self.assertLessEqual(passes, 2)   # Taken in pass 1 or 2, not after the lifecycle backlog.
+            while runtime.status()["pending_events"] and passes < 1000:
+                runtime.step()
+                self.elapse(1)
+                passes += 1
+            self.assertEqual(runtime.status()["pending_events"], 0)   # Every lifecycle row was handled later.
+            self.assertEqual(sorted({identity for identity, _ in self.graph.renewed}), sorted(row["id"] for row in chats.values()))
 
 def iso(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
