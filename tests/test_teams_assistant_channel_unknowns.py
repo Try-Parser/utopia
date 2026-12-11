@@ -106,6 +106,19 @@ class ChannelUnknownTests(unittest.TestCase):
         with runtime._db() as db:
             return [json.loads(row[0]) for row in db.execute("SELECT value FROM metadata WHERE key LIKE 'subscription-recovery:%'")]
 
+    def backed_off(self):
+        """Channel 'a' failed to create in an outage and waits out its backoff; every pass runs a discovery."""
+        self.graph.extra.create_errors[PARKED] = ApiError("Synthetic outage", status=503)
+        runtime = self.runtime()
+        runtime.__enter__()
+        self.addCleanup(runtime.__exit__)
+        runtime.step()
+        self.graph.extra.create_errors.clear()
+        row = self.row(runtime)
+        self.assertGreater(row["next_attempt"], self.now)
+        self.assistant.discovering = True
+        return runtime, row
+
     def test_discovery_keeps_a_failing_rows_backoff_so_later_rows_are_created(self):
         # Vector A: the parked row sorts first and fails; a discovery runs every pass.
         runtime = self.park()
@@ -150,8 +163,9 @@ class ChannelUnknownTests(unittest.TestCase):
             self.assertEqual(len(self.creates()), 2)
 
     def test_channel_unknown_without_full_evidence_stays_withheld(self):
-        # Vector C: too recent, a listed match, one distinct observation time, out of scope, or no longer rotating.
-        for defect in ("recent", "match", "same_time", "out_of_scope", "retired"):
+        # Vector C: too recent, a listed match, one distinct observation time, not approved (never, or only held
+        # by a partial discovery), or no longer rotating.
+        for defect in ("recent", "match", "same_time", "out_of_scope", "held", "retired"):
             with self.subTest(defect=defect):
                 self.setUp()
                 runtime = self.park()
@@ -163,8 +177,13 @@ class ChannelUnknownTests(unittest.TestCase):
                 elif defect == "same_time":
                     self.graph.extra.advance = False
                 elif defect == "out_of_scope":
+                    self.assistant.ids = []
+                elif defect == "held":   # The owner lost the channel while a partial pass keeps it in recovery scope.
+                    self.assistant.ids, self.assistant.discovering = [], True
+                    runtime._record_discovery(runtime._desired())
                     with runtime._db() as db:
-                        db.execute("UPDATE metadata SET value='[]' WHERE key='recovery_resources'")
+                        scope = db.execute("SELECT value FROM metadata WHERE key='recovery_resources'").fetchone()[0]
+                    self.assertIn(PARKED, json.loads(scope))
                 if defect == "retired":
                     with runtime._db() as db:
                         db.execute("UPDATE subscriptions SET state='retired' WHERE resource=?", (PARKED,))
@@ -178,6 +197,29 @@ class ChannelUnknownTests(unittest.TestCase):
                 self.assertEqual(runtime._pending_callbacks()[PARKED]["state"], "uncertain")
                 self.assertEqual(len(self.creates()), 1)
                 self.assertEqual(self.witnesses(runtime), [])
+
+    def test_token_refresh_keeps_a_failing_channels_backoff(self):
+        # Vector D: only the token file's revision changes (an hourly refresh); the backoff stands.
+        runtime, row = self.backed_off()
+        self.graph.revision = "refreshed"
+        self.now += 10
+        runtime.step()
+        current = self.row(runtime)
+        self.assertEqual((current["next_attempt"], current["failures"]), (row["next_attempt"], row["failures"]))
+        self.assertEqual(len(self.creates()), 1)
+
+    def test_reapproval_after_a_denial_retries_a_failing_channel(self):
+        # Vector E: permission_required -> ready (a re-login after a denial) clears the backoff at once.
+        runtime, row = self.backed_off()
+        self.graph.access, self.graph.revision = "permission_required", "denied"
+        self.now += 10
+        runtime.step()
+        self.assertEqual((self.row(runtime)["failures"], len(self.creates())), (row["failures"], 1))
+        self.graph.access, self.graph.revision = "ready", "re-login"
+        self.now += 10
+        runtime.step()
+        current = self.row(runtime)
+        self.assertEqual((current["state"], current["failures"], len(self.creates())), ("active", 0, 2))
 
 
 if __name__ == "__main__":

@@ -4,7 +4,6 @@ This never declares the previous operation unsuccessful, changes a row, performs
 a request, or grants access. The runtime supplies complete fresh observations
 and preserves the exact old attempt before releasing a new normal creation.
 """
-import json
 import math
 
 MIN_UNKNOWN_SECONDS=600
@@ -49,8 +48,11 @@ def judged_row(stored,row,saved):
     return None
 
 
-def channel_in_scope(resource,recovery_resources):
-    """A channel is a current source when the latest discovery kept it (approved, or held by a partial pass)."""
-    try:listed=json.loads(recovery_resources) if recovery_resources else []
-    except (TypeError,ValueError):return False
-    return isinstance(listed,list) and resource in listed
+def channel_in_scope(resource,approved,watch):
+    """A channel is a current source only while the live approved set lists it (`watch` builds an entry's
+    resource). A channel a partial discovery merely holds is not approved, so its unknown stays withheld."""
+    for channel in approved if isinstance(approved,(list,tuple)) else ():
+        try:
+            if watch(channel)==resource:return True
+        except (KeyError,TypeError,ValueError):continue
+    return False

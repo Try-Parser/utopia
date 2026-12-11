@@ -125,6 +125,10 @@ def subscription_resource(resource):
     return "/" + "/".join(urllib.parse.quote(p, safe="") for p in parts)
 
 
+def channel_watch(channel):   # The one watch resource of an approved channel entry (discovery and release scope).
+    return subscription_resource("/teams/" + urllib.parse.quote(_id(channel["team_id"]), safe="") + "/channels/" + urllib.parse.quote(_id(channel["channel_id"]), safe="") + "/messages")
+
+
 def notification_target(resource, subscribed):
     """Return only a fixed destination or a targeted chat-discovery identifier."""
     p = _parts(resource)
@@ -363,7 +367,6 @@ class WebhookRuntime:
         with self._db() as db:
             stored=db.execute('SELECT * FROM subscriptions WHERE resource=?',(row['resource'],)).fetchone()
             metadata={r['key']:r['value'] for r in db.execute("SELECT key,value FROM metadata WHERE key IN ('binding','pending_callbacks')")}
-            scope=db.execute("SELECT value FROM metadata WHERE key='recovery_resources'").fetchone()
         if not stored:return False
         stored=dict(stored)
         previous=json.loads(metadata.get('pending_callbacks','{}')).get(row['resource'])
@@ -410,7 +413,7 @@ class WebhookRuntime:
                 remote_ids.add(remote['id'])
                 if resource==row['resource']:matches+=1
             observations.append({'complete':True,'owner_verified':True,'target_matches':matches,'at':self.clock()})
-        if channel_resource(row['resource']):eligible=channel_in_scope(row['resource'],scope[0] if scope else None)
+        if channel_resource(row['resource']):eligible=channel_in_scope(row['resource'],self.assistant.approved_channels(),channel_watch)
         else:
             parts=_parts(row['resource']);chat=graph.get_chat(parts[1])
             eligible=(isinstance(chat,dict) and chat.get('id')==parts[1] and chat_policy(chat.get('chatType')) is not None)
@@ -670,9 +673,7 @@ class WebhookRuntime:
         capacity=MAX_SUBSCRIPTIONS-len(resources)
         self._channel_capacity={'candidate_channels':len(channels),'selected_channels':min(len(channels),capacity),
                                 'limit_reached':len(channels)>capacity}
-        for channel in channels[:capacity]:
-            resources.append(subscription_resource("/teams/" + urllib.parse.quote(_id(channel["team_id"]), safe="")
-                             + "/channels/" + urllib.parse.quote(_id(channel["channel_id"]), safe="") + "/messages"))
+        for channel in channels[:capacity]:resources.append(channel_watch(channel))
         if len(resources) > MAX_SUBSCRIPTIONS:
             raise ValueError("Too many Teams conversations for bounded subscription management")
         self._channel_stamp=self._channel_state()
@@ -1113,10 +1114,9 @@ class WebhookRuntime:
             if not (not row or not routing or routing[0]!='1' or now - float(row[0]) >= interval or changed or channel_due):
                 self._channel_stamp=channel_stamp
             elif budget.left():   # One discovery call; skipped (still due) when the pass has no budget left.
-                if changed and channel_stamp[1]=='ready':
-                    # New owner-approved credentials are an explicit retry
-                    # signal, including manually configured failed channels.
-                    # Preserve IDs/states so unknown creations still reconcile.
+                if channel_stamp[1]=='ready' and (self._channel_stamp is None or self._channel_stamp[:2]!=channel_stamp[:2]):
+                    # Entering 'ready' (new consent, or re-login after a denial) retries failed channels; a token refresh
+                    # (revision only) keeps their backoff. IDs/states stay so unknown creations still reconcile.
                     with self._db() as db:
                         db.execute("UPDATE subscriptions SET next_attempt=0,failures=0,last_error=NULL WHERE resource LIKE '/teams/%'")
                 discovered = self._desired()
