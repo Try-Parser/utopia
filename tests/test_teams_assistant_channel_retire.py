@@ -135,6 +135,18 @@ class ChannelRetireTests(unittest.TestCase):
             self.assertEqual(self.assistant.channel_status()["state"], "partial")
             self.assertEqual(self.channel_states(runtime), before)
 
+    def test_limited_coverage_with_a_failed_members_check_keeps_that_channel_watched(self):
+        with self.runtime() as runtime:
+            before = self.seeded(runtime)
+            self.graph.member_errors.add("channel-9")
+            self.graph.channel_ids.append("channel-23")   # Past the channel cap: coverage is limited, which outranks partial.
+            self.now += channels.REFRESH_SECONDS
+            with patch.object(channels, "MAX_CHANNELS", len(CHANNELS)):
+                self.discover_fully(runtime)
+            coverage = self.assistant.channel_status()
+            self.assertEqual((coverage["state"], coverage["unavailable_channels"]), ("limited", 1))
+            self.assertEqual(self.channel_states(runtime), before)
+
 
 if __name__ == "__main__":
     unittest.main()

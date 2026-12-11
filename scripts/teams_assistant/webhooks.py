@@ -775,10 +775,10 @@ class WebhookRuntime:
     def _defer_resource(self, resource, error):
         now = self.clock()
         with self._db() as db:
-            row = db.execute("SELECT failures FROM subscriptions WHERE resource=?", (resource,)).fetchone()
+            row = db.execute("SELECT failures,expires FROM subscriptions WHERE resource=?", (resource,)).fetchone()
             failures = row[0] if row else 0
             delay = (86400 if getattr(error, "status", None) in (403, 404)
-                     else max(60, getattr(error, "retry_after", None) or min(3600, 60 * 2 ** min(failures, 6))))
+                     else max(60, getattr(error, "retry_after", None) or upkeep_budget.backoff(failures, row[1] if row else 0, now)))
             message = ("Subscription outcome unknown; automatic creation withheld" if getattr(error, "uncertain", False)
                        else "Subscription access unavailable" if getattr(error, "status", None) in (403, 404)
                        else "Subscription connection unavailable; retry scheduled")
@@ -808,8 +808,8 @@ class WebhookRuntime:
             raise ApiError("Subscription management deferred", retry_after=max(60, int(row["next_attempt"] - self.clock())))
 
     def _record_discovery(self, discovered):
-        pending,coverage=self._pending_callbacks(),self._channel_coverage()   # A pending, failed or partial channel pass retires no channel watch.
-        complete=coverage.get('state') in ('disabled','not_configured') or coverage.get('pending') is not True and coverage.get('state') in ('ready','limited')
+        pending,coverage=self._pending_callbacks(),self._channel_coverage()   # A pending, failed or partial pass, or any unchecked channel, retires none.
+        complete=coverage.get('state') in ('disabled','not_configured') or coverage.get('pending') is not True and coverage.get('state') in ('ready','limited') and not coverage.get('unavailable_channels')
         with self._db() as db:
             previous={row[0] for row in db.execute("SELECT resource FROM subscriptions WHERE state!='retired'")}
         held=[] if complete else sorted(resource for resource in previous if channel_resource(resource) and resource not in discovered)
@@ -1028,9 +1028,8 @@ class WebhookRuntime:
 
     def _consume(self, budget=None):
         now = self.clock()
-        spent = " AND lifecycle='' AND json_extract(destination,'$.kind')!='discovery'" if budget and not budget.left() else ""
-        with self._db() as db:   # Spent pass: only message rows, so skipped upkeep rows cannot fill the LIMIT.
-            rows = db.execute("SELECT * FROM inbox WHERE next_attempt<=?" + spent + " ORDER BY created LIMIT 100", (now,)).fetchall()
+        with self._db() as db:   # Message rows have their own window; upkeep rows join only while budget is left.
+            rows = upkeep_budget.intake_rows(db, now, budget)
         for row in rows:
             observed = (row["key"], row["revision"])
             destination = {}
@@ -1126,11 +1125,11 @@ class WebhookRuntime:
             with self._db() as db:
                 due = db.execute("SELECT resource,state,expires,failures FROM subscriptions WHERE state!='retired' AND next_attempt<=? AND (state!='active' OR expires<=?) ORDER BY expires,resource",
                                  (now, now + 3600)).fetchall()
-            # Only a healthy, still-live watch near expiry is urgent; lapsed or failing rows renew in budget, soonest first.
-            urgent = lambda sub: sub["state"] == "active" and not sub["failures"] and now < sub["expires"] <= now + upkeep_budget.URGENT_RENEWAL_SECONDS
+            renewed = []   # A success in this pass ends an outage: failing live watches near expiry are urgent again.
+            urgent = upkeep_budget.urgent_renewal(now, renewed)
             for sub in upkeep_budget.within(budget, due, urgent):   # Soonest expiry first; urgent renewals ignore the budget.
                 self._progress("subscriptions")
-                self._maintain(sub["resource"])
+                renewed += [True] if self._maintain(sub["resource"]) else []
             if self._initial_resync:
                 self._progress("recovering")
                 self._resync()

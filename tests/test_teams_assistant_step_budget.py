@@ -285,6 +285,47 @@ class StepBudgetTests(unittest.TestCase):
                 passes += 1
             self.assertEqual(runtime.status()["pending_events"], 0)   # Every lifecycle row was handled later.
             self.assertEqual(sorted({identity for identity, _ in self.graph.renewed}), sorted(row["id"] for row in chats.values()))
+    def test_three_hundred_due_lifecycle_rows_never_hold_a_fresh_message_past_the_first_pass(self):
+        with self.runtime() as runtime:
+            self.settled(runtime, 1)
+            chat = self.subscriptions(runtime)["/chats/chat-0/messages"]
+            runtime.enqueue(self.event(chat, lifecycleEvent="reauthorizationRequired", resource=None))
+            with runtime._db() as db:   # 300 due reauthorizationRequired rows, all older than the message.
+                db.executemany("""INSERT INTO inbox(key,subscription,destination,message_id,lifecycle,created,recovery_resource)
+                    SELECT key||?,subscription,destination,message_id,lifecycle,created,recovery_resource FROM inbox
+                    WHERE lifecycle!='' AND key NOT LIKE '%-%'""", [("-" + str(index),) for index in range(299)])
+            self.elapse(1)
+            runtime.enqueue(self.event(chat, resource="chats('chat-0')/messages('500')"))
+            self.assertEqual(runtime.status()["pending_events"], 301)
+            self.graph.latency = 1
+            self.assistant.calls.clear()
+            runtime.step()
+            self.assertEqual(sum(1 for call in self.assistant.calls if call[0] == "event"), 1)   # Taken in pass 1.
+
+    def test_an_outage_that_ends_five_minutes_before_expiry_lapses_no_watch(self):
+        started, original = {}, self.graph.renew_subscription
+        def renew(identity, expires):   # Records when each watch's first successful renewal was sent.
+            start = self.now
+            result = original(identity, expires)
+            started.setdefault(identity, start)
+            return result
+        self.graph.renew_subscription = renew
+        with self.runtime() as runtime:
+            expiry = self.settled(runtime, 87)
+            self.now = min(expiry.values()) - 1500   # The outage starts inside the urgent half hour.
+            self.graph.latency = 1
+            self.graph.renew_error = ApiError("Service unavailable", status=503)
+            while self.now < min(expiry.values()) - 300:
+                runtime.step()
+                self.elapse(1 + 60)
+            self.assertFalse(started)   # Nothing renewed during the outage.
+            self.graph.renew_error = None   # Graph recovers five minutes before expiry.
+            while self.now < max(expiry.values()) + 600:
+                runtime.step()
+                self.elapse(1 + 60)
+            lapsed = sorted(identity for identity in expiry if started.get(identity, float("inf")) >= expiry[identity])
+            self.assertEqual(lapsed, [])
+
 
 def iso(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
