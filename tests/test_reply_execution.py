@@ -368,7 +368,9 @@ class ConversationalIntegrityReconciliationTests(unittest.TestCase):
         ai._infer = Mock(side_effect=self.infer)
         for index in range(2):
             current = request if index == 0 else self.message(store, 'schema-followup', question=question)
-            answer, sources = ai.investigate(question, knowledge, request_id=current, requester=requester, conversational=True)
+            result = ai.investigate(question, knowledge, request_id=current, requester=requester, conversational=True)
+            answer, sources = result
+            self.assertFalse(result.native)   # A read-only reconciliation, never a native run.
             self.assertEqual(answer['decision'], 'answer')
             self.assertIn('account_id', answer['reply'])
             self.assertEqual(answer['source_ids'], [sources[0].id])
@@ -386,7 +388,6 @@ class ConversationalIntegrityReconciliationTests(unittest.TestCase):
         self.assertEqual(len(gateways), 2)
         self.assertEqual([gateway.server.calls for gateway in gateways], [2, 2])
         self.assertEqual(ai._infer.call_count, 6)
-        self.assertFalse(ai.last_answer_native)
         self.assertEqual(source.read_bytes(), before)
 
     def test_failed_research_budget_or_write_proposal_keeps_the_native_hold_and_safe_retry(self):

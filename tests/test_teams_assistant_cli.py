@@ -324,7 +324,7 @@ class ConfigurationTests(unittest.TestCase):
             runtime_type.return_value.__enter__.return_value=runtime
             self.assertEqual(teams_reply.main(['--config',str(self.path),'run','--once']),0)
         assistant.initialize.assert_called_once();runtime.step.assert_called_once()
-        assistant.process.assert_called_once_with(5)
+        assistant.process.assert_called_once_with(5,wait=False)   # The live loop never waits for a task run.
         assistant.cycle.assert_not_called();assistant.poll_chats.assert_not_called();assistant.poll_channels.assert_not_called()
         status=json.loads((self.root/'status.json').read_text(encoding='utf-8'))
         self.assertFalse(status['running']);self.assertEqual(status['transport'],'webhook')

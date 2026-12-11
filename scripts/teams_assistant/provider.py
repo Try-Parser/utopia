@@ -5,6 +5,7 @@ stdin as untrusted JSON data. Existing provider login is reused; unrelated
 connector credentials are not inherited. No model calls happen on discovery.
 """
 import base64
+import copy
 import json
 import math
 import os
@@ -18,6 +19,8 @@ from datetime import datetime
 
 from agent_world_providers import ProviderRegistry
 from . import grounding, lessons, org_profile
+from .answer_result import AnswerResult, fields_of, noted
+from .provider_shared import ProviderShared, epoch as _epoch
 from .privacy import contains_sensitive_material, blocks_request
 from .behavior import behavior_prompt, reply_behavior
 from .conversation import REACTIONS, validate_images
@@ -635,16 +638,11 @@ def _text(value, limit, label):
 
 
 CREDIT_PROBE_TIMEOUT = 10
-CREDIT_CACHE_SECONDS = 60
 # Codex uses the guarded profile and the trusted work-tool server (ADR 0044).
 # Selection requires a rendered-policy check; every run also requires the sandbox self-check.
 # Response privacy follows ADR 0043. Offline tests do not establish live model or CLI compatibility.
 CODEX_BRAIN_ENABLED = True
 CODEX_POLICY_RECHECK_SECONDS = 3600
-
-
-def _epoch(value):
-    return value if type(value) in (int, float) and 0 < value < 1e11 else None
 
 
 def _read_credit_reply(pipe, found):
@@ -753,59 +751,34 @@ class LocalAI:
         self.clock = clock if clock is not None else time.monotonic
         self.wall_clock = wall_clock if wall_clock is not None else time.time
         self.credit_probe = credit_probe if credit_probe is not None else codex_credit_probe
-        self._cooldown = {}
-        # Observed credit state: codex from its app-server probe, claude from its rate_limit_event.
-        self._credit = {}
-        self.claim_repairs = 0
+        self.shared = ProviderShared()   # Cooldowns, credit, the Codex brain check: one locked object every lane shares.
         self._catalog_path = Path.home() / ".codex" / "models_cache.json"
         # Start-up assert for Codex as a brain: the rendered guarded policy must carry every credential deny.
         self.codex_policy = None   # Test seam: (command, scratch) -> policy dict; production renders it with Codex.
-        self._codex_brain = None   # {'ready': bool, 'note': str|None, 'until': monotonic seconds}
+
+    claim_repairs = property(lambda self: self.shared.claim_repairs)
+
+    def lane_copy(self):
+        """This provider for one answer lane: its own selection, the same shared cooldown, credit and checks."""
+        return copy.copy(self)
 
     def _cooling(self):
-        """Seconds left per provider marked unavailable; expired marks are dropped."""
-        now = self.clock()
-        self._cooldown = {name: until for name, until in self._cooldown.items() if until > now}
-        return {name: until - now for name, until in self._cooldown.items()}
+        return self.shared.cooling(self.clock())
 
     def _record_claude_limit(self, info):
-        """Keep the latest Claude rate-limit status; any allowed* status (e.g. allowed_warning) is usable."""
-        if not isinstance(info, dict) or not isinstance(info.get('status'), str):
-            return
-        exhausted = not info['status'].startswith('allowed')
-        self._credit['claude'] = {'state': 'exhausted' if exhausted else 'available',
-                                  'resets_at': _epoch(info.get('resetsAt')),
-                                  'until': None}
+        self.shared.record_claude_limit(info)
 
     def _credit_state(self, provider, probe=True):
         """available, unknown or exhausted, from real credit state rather than a failed inference.
 
         probe=False never starts the Codex app-server: a fresh cached result or unknown.
         """
-        now, wall = self.clock(), self.wall_clock()
-        entry = self._credit.get(provider)
-        if provider == 'claude':
-            if entry and entry['state'] == 'exhausted' and entry['resets_at'] is not None and entry['resets_at'] <= wall:
-                self._credit.pop('claude', None)
-                entry = None
-            return dict(entry) if entry else {'state': 'unknown', 'resets_at': None}
-        if (entry is None or entry['until'] <= now) and not probe:
-            return {'state': 'unknown', 'resets_at': None}
-        if entry is None or entry['until'] <= now:
-            command = self.registry.command(provider)
-            try:
-                observed = self.credit_probe(command, env=_environment(provider)) if command else None
-            except Exception:
-                observed = None
-            if not isinstance(observed, dict) or observed.get('state') not in ('available', 'exhausted', 'unknown'):
-                observed = {'state': 'unknown', 'resets_at': None}
-            resets_at = _epoch(observed.get('resets_at'))
-            hold = CREDIT_CACHE_SECONDS
-            if observed['state'] == 'exhausted':
-                # Unavailable until the reported reset or the cooldown, whichever is later.
-                hold = max(self.cooldown, resets_at - wall if resets_at is not None else 0)
-            entry = self._credit[provider] = {'state': observed['state'], 'resets_at': resets_at, 'until': now + hold}
-        return {'state': entry['state'], 'resets_at': entry['resets_at']}
+        return self.shared.credit_state(provider, probe, now=self.clock(), wall=self.wall_clock(),
+                                        cooldown=self.cooldown, probe_credit=self._probe_credit)
+
+    def _probe_credit(self, provider):
+        command = self.registry.command(provider)
+        return self.credit_probe(command, env=_environment(provider)) if command else None
 
     def _select(self, exclude=(), native=False):
         choices = (self.selected_provider,) if self.selected_provider else (
@@ -1023,7 +996,7 @@ class LocalAI:
             except ProviderUnavailable as failure:
                 tried.append(provider)
                 if self.provider!='auto':raise
-                self._cooldown[provider]=self.clock()+self.cooldown
+                self.shared.cool(provider,self.clock()+self.cooldown)
                 try:provider,base=self._select(exclude=tried)
                 except ProviderError:raise failure from None
 
@@ -1146,17 +1119,17 @@ class LocalAI:
                     conversational=False,browser_required=None,needed_accounts=(),reply_lessons=()):
         """One path: the brain (the local Claude CLI with the owner's configuration) answers this message.
 
-        BrainUnavailable (a retryable ProviderUnavailable) when it cannot start: the message waits and the owner's
-        History says why. NativeWithheld when a coworker's run started but produced nothing he may see.
-        last_native_note carries the owner-only reason.
+        Returns an AnswerResult (unpacks as (answer, sources)): provider, native flag, this run's observed tool
+        results and the owner-only note. BrainUnavailable (a retryable ProviderUnavailable) when it cannot start;
+        NativeWithheld when a coworker's run produced nothing he may see. Their note rides the exception (native_note).
         """
         if blocks_request(question):raise SensitiveOutput('Private data request withheld.')
-        self.last_answer_native,self.last_native_note,self.last_observed=False,None,()
         owner=isinstance(requester,dict) and requester.get('owner') is True
+        reconcile=lambda:self._result(self._read_only_reconcile(question, knowledge, history, images=images, context=context,
+            learned_context=learned_context, request_id=request_id, requester=requester, reply_lessons=reply_lessons))
         prior = self._execution_context(knowledge, request_id, requester)
         if prior.get('read_only') is not False:
-            return self._read_only_reconcile(question, knowledge, history, images=images, context=context,
-                                             learned_context=learned_context, request_id=request_id, requester=requester, reply_lessons=reply_lessons)
+            return reconcile()
         result=self.native_cached_completion(knowledge,request_id,question,images=images)
         if result is None:
             from .native_agent import NativeAgentError
@@ -1168,16 +1141,27 @@ class LocalAI:
                                         browser_required=browser_required,needed_accounts=needed_accounts,reply_lessons=reply_lessons)
             except (NativeAgentError,ProviderError,ActionStateError,ExecutionStateError) as error:
                 if self._execution_context(knowledge, request_id, requester).get('read_only') is not False:
-                    return self._read_only_reconcile(question, knowledge, history, images=images, context=context,
-                                                     learned_context=learned_context, request_id=request_id, requester=requester, reply_lessons=reply_lessons)
-                self.last_native_note='Brain could not start ('+str(error)[:160]+')'
-                raise BrainUnavailable('The local AI could not start for this message; it waits for a retry.') from None
+                    return reconcile()
+                raise noted(BrainUnavailable('The local AI could not start for this message; it waits for a retry.'),
+                            'Brain could not start ('+str(error)[:160]+')') from None
         if (result[2].get('failure_reason') == 'prior_uncertain'
                 or conversational is True and result[2].get('held') is True
                 and result[2].get('failure_reason') == 'integrity_alarm'):
-            return self._read_only_reconcile(question, knowledge, history, images=images, context=context,
-                                             learned_context=learned_context, request_id=request_id, requester=requester, reply_lessons=reply_lessons)
-        return self._native_outcome(question,history,*result,owner=owner,knowledge=knowledge,request_id=request_id)
+            return reconcile()
+        outcome=self._native_outcome(question,history,*result,owner=owner,knowledge=knowledge,request_id=request_id)
+        run=fields_of(result)
+        return self._result(outcome,observed=run['observed'],note=fields_of(outcome)['note'] or run['note'])
+
+    def _result(self,value,**fields):
+        """(answer, sources) as an AnswerResult naming the provider this lane's copy actually used."""
+        return AnswerResult(tuple(value)[:2],**{**fields_of(value),**fields,'provider':self.selected_provider})
+
+    def answer_without_tools(self,question,history=(),*,images=(),context=(),learned_context=(),project_context=()):
+        """The same answer prompt with no tools and no native run: the quick reply while a task runs (ADR 0042)."""
+        if blocks_request(question):raise SensitiveOutput('Private data request withheld.')
+        answer=self._infer('answer',question,list(history)[-20:],[],images=images,context=context,
+                           learned_context=learned_context,project_context=project_context)
+        return AnswerResult((answer,[]),provider=self.selected_provider)
 
     def _execution_context(self, knowledge, request_id, requester=None):
         from .execution_state import inspect_context
@@ -1199,8 +1183,7 @@ class LocalAI:
         return ReadGateway(knowledge, seconds)
 
     def _record_proposal_recovery(self, error, read_calls):
-        """Safe local diagnostic; replay overrides this to retain each failed inference."""
-        self.last_proposal_failure = failure_diagnostic(error, 'readonly_validation')
+        """Hook for one failed proposal; replay overrides it to retain each failed inference."""
 
     def _read_only_reconcile(self, question, knowledge, history, *, images, context, learned_context, request_id, requester, reply_lessons=()):
         from . import readonly_research
@@ -1230,10 +1213,13 @@ class LocalAI:
                                    learned_context=learned_context, reply_lessons=reply_lessons,
                                    research=readonly_research.inference_metadata(schema, tools, exchanges, coordinator, repair=repair),
                                    **({'timeout': timeout} if timeout is not None else {}))
-            answer, sources = readonly_research.run(infer, gateway, refresh, seconds=seconds,
-                                                  on_recovery=self._record_proposal_recovery)
-            self.last_native_note = 'Read-only reconciliation; prior execution evidence remains unresolved.'
-            return answer, sources
+            failures = []
+            def recovered(error, read_calls):
+                failures.append(failure_diagnostic(error, 'readonly_validation'))
+                self._record_proposal_recovery(error, read_calls)
+            answer, sources = readonly_research.run(infer, gateway, refresh, seconds=seconds, on_recovery=recovered)
+            return AnswerResult((answer, sources), note='Read-only reconciliation; prior execution evidence remains unresolved.',
+                                last_proposal_failure=failures[-1] if failures else None)
         except ProviderError as error:
             error.diagnostic = failure_diagnostic(error, 'readonly_inference')
             raise
@@ -1249,7 +1235,7 @@ class LocalAI:
         from .native_agent import STARTUP_HOLDS
         if metadata.get('held'):
             reason=str(metadata.get('failure_reason') or 'unknown_completion')[:40]
-            self.last_native_note='Brain run held ('+reason+')'
+            note='Brain run held ('+reason+')'
             if reason in STARTUP_HOLDS:
                 # A label alone is not proof that no tools ran. Only the ledger's explicit
                 # pre-CLI state may release an existing reservation for automatic retry.
@@ -1258,35 +1244,33 @@ class LocalAI:
                     directory = knowledge.action_state
                     attempted, _ = retained_attempt(directory, request_id, native_only=True)
                     if attempted and not release_native_startup(directory, request_id):
-                        raise NativeWithheld('Earlier local work requires owner review before retry')
+                        raise noted(NativeWithheld('Earlier local work requires owner review before retry'),note)
                 except (ActionStateError,AttributeError,OSError,ValueError):
-                    raise NativeWithheld('Earlier local work could not be reconciled for retry') from None
+                    raise noted(NativeWithheld('Earlier local work could not be reconciled for retry'),note) from None
                 if (attempted and self.provider=='auto' and metadata.get('provider')=='codex'
                         and reason=='sandbox_unavailable'):
                     # The ledger has proved that no CLI/actions started. Avoid
                     # repeatedly selecting the same failing native sandbox.
-                    self._codex_brain={'ready':False,'note':'Codex sandbox startup check failed',
-                                       'until':self.clock()+self.cooldown}
-                    self._cooldown['codex']=self.clock()+self.cooldown
-                raise BrainUnavailable('The local AI could not start for this message ('+reason.replace('_',' ')+'); it waits for a retry.')
+                    with self.shared.lock:
+                        self.shared.codex_brain={'ready':False,'note':'Codex sandbox startup check failed',
+                                                 'until':self.clock()+self.cooldown,'reported':True}
+                        self.shared.cooldown['codex']=self.clock()+self.cooldown
+                raise noted(BrainUnavailable('The local AI could not start for this message ('+reason.replace('_',' ')+'); it waits for a retry.'),note)
             if owner:
-                self.last_answer_native=True
-                return answer,sources   # The owner gets the honest short reason.
-            raise NativeWithheld('Native run withheld from the coworker ('+reason.replace('_',' ')+')')
-        self.last_answer_native=True
-        return self.review_native(question,history,answer,sources,metadata)
+                return AnswerResult((answer,sources),native=True,note=note)   # The owner gets the honest short reason.
+            raise noted(NativeWithheld('Native run withheld from the coworker ('+reason.replace('_',' ')+')'),note)
+        return AnswerResult(self.review_native(question,history,answer,sources,metadata),native=True)
 
     def review_native(self,question,history,answer,sources,metadata):
         """The length limit is the only post-check: one "rewrite shorter" repair, never truncation."""
         if metadata.get('held') or not isinstance(answer,dict) or not isinstance(answer.get('reply'),str) or len(answer['reply'])<=MAX_REPLY:
-            return answer,sources
+            return AnswerResult((answer,sources))
         length=len(answer['reply'])
         shorter=self._rewrite_shorter(question,history,answer,length)
         if shorter is None:
-            self.last_native_note='Reply exceeded the length limit after one rewrite'
-            raise ReplyTooLong(length)
-        self.claim_repairs+=1
-        return {**answer,'reply':shorter},sources
+            raise noted(ReplyTooLong(length),'Reply exceeded the length limit after one rewrite')
+        self.shared.add_repair()
+        return AnswerResult(({**answer,'reply':shorter},sources),provider=self.selected_provider)
 
     def _rewrite_shorter(self,question,history,answer,length):
         """The brain's reply rewritten under MAX_REPLY by one tool-free inference, or None."""
@@ -1341,8 +1325,8 @@ class LocalAI:
                 learned_context=learned_context,project_context=project_context,request_id=request_id,requester=requester,reply_lessons=reply_lessons,
                 seed_sources=seeds,conversational=conversational,browser_required=requires_browser,needed_accounts=needed_accounts,
                 tool_server=self._tool_server(knowledge,question,history,request_id))
-        self.last_observed=tuple(getattr(agent,'observed',()))   # This run's tool results: memory only, grounding only.
-        return result
+        # This run's tool results (memory only, grounding only) and a fresh Codex brain check's owner note.
+        return AnswerResult(result,observed=getattr(agent,'observed',()),note=self.shared.take_codex_note())
 
     def _codex_brain_ready(self, private_dir):
         """True when Codex may be a brain: enabled, installed, and its rendered guarded policy denies every credential path.
@@ -1352,8 +1336,12 @@ class LocalAI:
         command = self.registry.command('codex') if CODEX_BRAIN_ENABLED else None
         if not command or self.provider == 'claude':
             return False
+        with self.shared.lock:   # One check at a time; both lanes read its answer.
+            return self._codex_brain_locked(command, private_dir)
+
+    def _codex_brain_locked(self, command, private_dir):
         now = self.clock()
-        if self._codex_brain is None or self._codex_brain['until'] <= now:
+        if self.shared.codex_brain is None or self.shared.codex_brain['until'] <= now:
             from . import native_isolation
             render = self.codex_policy or native_isolation.effective_policy
             note = None
@@ -1369,10 +1357,10 @@ class LocalAI:
                             if missing else 'Codex not used as brain: its sandbox policy did not pass the guarded check')
             except (native_isolation.IsolationError, OSError, subprocess.SubprocessError, ValueError, TypeError):
                 ready, note = False, 'Codex not used as brain: its sandbox policy could not be verified'
-            self._codex_brain = {'ready': ready, 'note': note, 'until': now + CODEX_POLICY_RECHECK_SECONDS}
-            if note:
-                self.last_native_note = note   # Reported once per check; Claude answers meanwhile.
-        return self._codex_brain['ready']
+            # The note is reported once per check (take_codex_note); Claude answers meanwhile.
+            self.shared.codex_brain = {'ready': ready, 'note': note, 'until': now + CODEX_POLICY_RECHECK_SECONDS,
+                                       'reported': False}
+        return self.shared.codex_brain['ready']
 
     @staticmethod
     def _tool_server(knowledge,question,history,request_id):

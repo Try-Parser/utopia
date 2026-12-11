@@ -235,9 +235,9 @@ class InterruptedMessageTests(unittest.TestCase):
             self.assertEqual(teams_reply.run_worker(config, Path(root), MagicMock(), MagicMock(), MagicMock(), store,
                                                     once=True), 0)
         recover.assert_called_once_with(store)
-        watchdog.start.assert_called_once()
+        self.assertEqual(watchdog.start.call_count, 3)   # The loop's watchdog and one per answer lane.
         watchdog.stamp.assert_called()
-        watchdog.stop.assert_called_once()
+        self.assertEqual(watchdog.stop.call_count, 3)
 
 
 class ObservedToolResultTests(unittest.TestCase):
@@ -312,7 +312,7 @@ class ObservedToolResultTests(unittest.TestCase):
             self.addCleanup(store.close)
             graph, ai = FakeGraph(), GroundingAI()
             ai.verdict = {'safe': True, 'grounded': False, 'unsupported': [CLAIM]}
-            ai.last_answer_native, ai.last_observed = True, ({'tool': 'jira', 'text': 'PROJ-12 In Review'},)
+            ai.native, ai.observed = True, ({'tool': 'jira', 'text': 'PROJ-12 In Review'},)
             worker = Assistant({'tenant_id': TENANT, 'send_mode': 'auto'}, graph, FakeKnowledge(), ai, store, clock=lambda: now[0])
             worker.initialize()
             now[0] = 1100
@@ -341,9 +341,10 @@ class ObservedToolResultTests(unittest.TestCase):
                 patch.object(ai, '_codex_brain_ready', return_value=False), \
                 patch.object(ai, '_select', return_value=('claude', ['/trusted/claude'])), \
                 patch.object(ai, '_tool_server', return_value=None):
-            ai._native_run('Status?', knowledge, [], images=(), context=(), learned_context=(), project_context=(),
-                           request_id='r1', requester=None)
-        self.assertEqual(ai.last_observed, ({'tool': 'Read', 'text': 'seen'},))
+            result = ai._native_run('Status?', knowledge, [], images=(), context=(), learned_context=(), project_context=(),
+                                    request_id='r1', requester=None)
+        self.assertEqual(result.observed, ({'tool': 'Read', 'text': 'seen'},))   # On this run's result, never the provider.
+        self.assertFalse(hasattr(ai, 'last_observed'))
 
 
 if __name__ == '__main__':

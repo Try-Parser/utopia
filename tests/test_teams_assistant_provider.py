@@ -155,7 +155,7 @@ class LocalProviderTests(unittest.TestCase):
             with patch('teams_assistant.native_agent.NativeAgent') as executor:
                 executor.return_value.investigate.return_value = (answer, [], {'native': True})
                 try:
-                    ai.investigate(question, knowledge, [], request_id='codex-brain-fixture',browser_required=browser_required)
+                    self.result = ai.investigate(question, knowledge, [], request_id='codex-brain-fixture',browser_required=browser_required)
                 finally:
                     self.assertEqual(list(Path(private).glob('native-policy-*')), [])   # The assert's scratch is never left behind.
             return executor.call_args.args[1] if executor.called else None
@@ -163,7 +163,7 @@ class LocalProviderTests(unittest.TestCase):
     def test_codex_is_a_credit_aware_brain_once_its_credential_denies_are_asserted(self):
         ai, renders = self.codex_brain()
         self.assertEqual(self.run_brain(ai), 'codex')
-        self.assertIsNone(ai.last_native_note)
+        self.assertIsNone(self.result.note)
         self.assertEqual(self.run_brain(ai), 'codex')
         self.assertEqual(len(renders), 1)   # The start-up assert is cached, not re-rendered per message.
         ai, _ = self.codex_brain(codex_credit='exhausted', claude_status='allowed')
@@ -176,8 +176,8 @@ class LocalProviderTests(unittest.TestCase):
             with self.subTest(policy=policy):
                 ai, _ = self.codex_brain(policy=policy)
                 self.assertEqual(self.run_brain(ai), 'claude')
-                self.assertTrue(ai.last_native_note.startswith('Codex not used as brain'))
-                self.assertNotIn('/fixture/profile', ai.last_native_note)
+                self.assertTrue(self.result.note.startswith('Codex not used as brain'))
+                self.assertNotIn('/fixture/profile', self.result.note)
 
     def test_codex_brain_stays_off_without_the_enable_or_with_a_claude_configuration(self):
         ai = LocalAI({'reply_behavior': {'native_execution': True}}, registry=Registry(), runner=Runner(),
@@ -203,7 +203,7 @@ class LocalProviderTests(unittest.TestCase):
         with patch('teams_assistant.work_browser_transport.available', return_value=False), self.assertRaises(BrainUnavailable) as raised:
             self.run_brain(ai, browser,browser_required=True)
         self.assertNotIn('credit', str(raised.exception).lower())   # Coworker-facing text carries no internal reason.
-        self.assertIn('No eligible browser provider', ai.last_native_note)
+        self.assertIn('No eligible browser provider', raised.exception.native_note)
 
     def test_browser_bridge_does_not_bypass_codex_guard_credit_or_explicit_provider(self):
         browser = 'Run the stage1 browser checks'
@@ -293,10 +293,10 @@ class LocalProviderTests(unittest.TestCase):
         import test_teams_assistant_engine as fixtures
         runner=SequenceRunner({'project_related':True,'query':'approved project work history',
                        'sensitive':False,'banter':False,'acknowledgement':''}, {'safe':True})
+        seen={}   # The answer runs on the lane's own provider copy, so it records here, not on one instance.
         class HistoryFixtureAI(LocalAI):
             def investigate(self,question,knowledge,history=(),*,request_id=None,**options):
-                self.investigated=(question,history)
-                self.request_id=request_id
+                seen.update(investigated=(question,history),request_id=request_id)
                 return ({'decision':'answer','reply':'The retained work report covers yesterday [activity-1].',
                          'source_ids':['activity-1']},
                         [Source('activity-1','Approved work report','Yesterday work activity.','','activity')])
@@ -316,9 +316,9 @@ class LocalProviderTests(unittest.TestCase):
                 question="Why can't you access the Claude or Codex work history?"
                 graph.incoming=[fixtures.message(when=1030,text=question)]
                 worker.cycle()
-                self.assertEqual(ai.investigated[0],question)
-                self.assertEqual(ai.investigated[1][0]['content'],'DSM yesterday please')
-                self.assertEqual(ai.request_id,store.db.execute("SELECT key FROM messages WHERE source_id='m1'").fetchone()[0])
+                self.assertEqual(seen['investigated'][0],question)
+                self.assertEqual(seen['investigated'][1][0]['content'],'DSM yesterday please')
+                self.assertEqual(seen['request_id'],store.db.execute("SELECT key FROM messages WHERE source_id='m1'").fetchone()[0])
                 self.assertEqual(len(graph.sent),1)
                 self.assertIn('retained work report',graph.sent[0][1])
                 self.assertEqual(len(runner.calls),2)

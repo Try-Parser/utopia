@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import example_organization  # noqa: F401  Installs the neutral example organization profile.
 from teams_assistant import grounding
+from teams_assistant.answer_result import AnswerResult
 from teams_assistant.engine import Assistant
 from teams_assistant.provider import LocalAI, ReplyPrivacyUnavailable
 from teams_assistant.privacy import REFUSAL
@@ -27,6 +28,10 @@ class GroundingAI(FakeAI):
         self.verdict = {'safe': True, 'grounded': True, 'unsupported': []}
         self.repair_text, self.repair_error, self.post_repair_safe = 'Repaired: the deployment could not be confirmed.', None, True
         self.reply = None
+        self.native, self.observed = False, ()   # What this fake's investigate result carries (no provider attributes).
+
+    def investigate(self, q, knowledge, history=(), **inputs):
+        return AnswerResult(super().investigate(q, knowledge, history, **inputs), native=self.native, observed=self.observed)
 
     def answer(self, q, sources, history=(), allow_banter=False, allow_general=False):
         result = super().answer(q, sources, history, allow_banter, allow_general)
@@ -121,7 +126,7 @@ class GroundingEngineTests(unittest.TestCase):
     def native_receipt(self):
         """A native run whose broker receipt is in its metadata (S3: the check is built from it, not from text)."""
         self.ai.reply = ORIGINAL + '\n\nAction results:\n- pull request accepted: example/repo#7 (abc123)'
-        self.ai.last_answer_native = True
+        self.ai.native = True
         metadata = {'audit': {'invoked_tools': ['git'], 'tool_counts': {'git': 1}},
                     'deliveries': [{'kind': 'pull_request', 'target': 'example/repo#7', 'sha': 'abc123', 'url': ''}]}
         patcher = patch.object(grounding, 'native_metadata', return_value=metadata)

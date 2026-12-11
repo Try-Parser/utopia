@@ -32,7 +32,7 @@ Every native run is a guarded run with these layers:
    The prompt also carries the owner's saved provider memory (`owner_memory.relevant`) as "OWNER PROCEDURES", to be followed unless it conflicts with the hard blocks.
 9. **N9: no rejection loop.** A retained native completion that fails restore, or fails final reply validation once, is marked `rejected`. Its last error is a fixed owner-visible reason, which desktop History shows as "Not sent — …". It is never re-queued.
 
-Browser runs are serialized: the engine answers on a single worker (`ThreadPoolExecutor(max_workers=1)`), so native runs are strictly one at a time.
+Browser runs are serialized: native runs are strictly one at a time (answer lane N; see the 2026-12-11 amendment).
 
 ## Consequences
 
@@ -146,3 +146,14 @@ fail-closed wording check. Owner verdict: deterministic layers were overriding t
 - **Budgets** default to 20/sender/hour, 100/sender/day, 300/day, never mentioned in Teams.
 - **Models:** `native_model_order` (default `claude-fable-5-1`, then `claude-opus-5-5`, passed as `--model` and
   `--fallback-model`) and `native_effort` (`work: high`, `conversation: medium`, chosen by `needs_execution`).
+
+## Amendment: quick answers while a task runs (2026-12-11)
+
+The owner ruled (2026-12-11, "yes allow quick answer") that a quick reply must not wait behind a long native run. This is the one exception to "every reply is a native run":
+
+- The engine has two answer lanes (`lanes.py`). Lane N runs the native run, still one at a time. Lane Q runs one other answer inference at a time while N is busy. The main thread keeps all SQLite and Graph work; a lane thread runs only the answer inference, on its own `LocalAI` copy (`lane_copy`). Cooldown, credit and the Codex brain check live in one locked `ProviderShared`.
+- A message the classifier marks `needs_execution: false` that arrives while lane N is busy gets a tool-free answer in lane Q (`LocalAI.answer_without_tools`): the same answer prompt with no tools and no native run. It then takes the same review, privacy, grounding and send path as every reply. It has no tool evidence, so grounding judges it against the `tool-free-answer` marker and any specific project claim gets the existing one repair; it is never held for grounding. When lane N is idle, the message takes the normal native path.
+- Order within one chat or channel holds: the store never offers a message while an earlier one in the same conversation is unanswered. A message that needs a busy lane stays `generating` with its classification kept in memory, and is re-queued once only if its row changed meanwhile.
+- Provider calls return an `AnswerResult` (provider, native flag, observed tool results, note, last proposal failure); nothing about a run is kept on the provider. A note that explains a failure rides the raised exception.
+- Each lane marks its message for the watchdog (`in-progress:N`, `in-progress:Q`) and has its own stall limit (N: the native limit; Q: provider calls only). Residual: a stall exit of one lane also counts the message the other lane was answering as interrupted.
+- Not built: a second native slot, per-lane database connections, a separate quick-reply prompt or model setting, a new queue.

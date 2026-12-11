@@ -1671,7 +1671,7 @@ class OnePathTests(unittest.TestCase):
             for _ in range(2):
                 with self.assertRaisesRegex(ProviderError, r'^Read-only reconciliation could not produce a checked reply\.$'):
                     ai.investigate(question, knowledge, request_id=request_id, requester=self.coworker(), conversational=True)
-                self.assertFalse(ai.last_answer_native)
+                self.assertFalse(hasattr(ai, 'last_answer_native'))   # No run state is kept on the provider.
                 self.assertEqual(len(runner.calls), 1)
                 self.assertEqual(broker, [])
                 self.assertIn('integrity_alarm', held_reason(self.private, request_id))
@@ -1742,16 +1742,16 @@ class OnePathTests(unittest.TestCase):
 
     def test_a_run_that_cannot_start_waits_for_a_retry(self):
         ai, knowledge, runner, broker = self.ai(native_runs_per_sender_hour=0)
-        with self.assertRaises(BrainUnavailable):   # Over budget: never mentioned in Teams.
+        with self.assertRaises(BrainUnavailable) as raised:   # Over budget: never mentioned in Teams.
             ai.investigate('Retest ENG-1204 on stage1', knowledge, request_id='limited', requester=self.coworker())
         self.assertEqual(runner.calls, [])
-        self.assertIn('budget', ai.last_native_note)
+        self.assertIn('budget', raised.exception.native_note)   # The owner-only note rides the exception.
         def missing_cli(args, **kwargs):
             raise native_agent.NativeStartError('Native CLI could not start; check its installation and sign-in.')
         ai.native_runner = missing_cli
-        with self.assertRaises(BrainUnavailable):   # The owner too: a CLI that cannot start is answered by research.
+        with self.assertRaises(BrainUnavailable) as raised:   # The owner too: a CLI that cannot start is answered by research.
             ai.investigate('Retest ENG-1204 on stage1', knowledge, request_id='no-cli', requester=self.coworker(owner=True))
-        self.assertIn('cli_unavailable', ai.last_native_note)
+        self.assertIn('cli_unavailable', raised.exception.native_note)
         self.assertEqual(reply_behavior({})['native_runs_per_sender_hour'], 20)
         self.assertEqual((reply_behavior({})['native_runs_per_sender_day'], reply_behavior({})['native_runs_per_day']), (100, 300))
 

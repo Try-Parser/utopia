@@ -58,8 +58,9 @@ def control(controller, command):
 def stop_worker(controller):
     """Pause, Quit and close end the owned worker; an owner stop is never an interruption of its message.
 
-    Only the retained Popen handle is touched. Once a worker that was alive has ended, its in-progress mark is
-    removed (best effort; nothing races a dead worker), so a later crash is that message's first interruption.
+    Only the retained Popen handle is touched. Once a worker that was alive has ended, its in-progress marks (the
+    loop's and both answer lanes') are removed (best effort; nothing races a dead worker), so a later crash is that
+    message's first interruption.
     """
     worker = controller.worker
     if worker is not None and worker.poll() is None:
@@ -76,12 +77,12 @@ def stop_worker(controller):
 
 def _clear_in_progress(controller):
     from .desktop_learning import _database
-    from .worker_watchdog import IN_PROGRESS
+    from .worker_watchdog import MARKS
     try:
         db = _database(controller, 'rw')   # The same read-write open as Forget all learning.
         if db is not None:
             with closing(db), db:
-                db.execute('DELETE FROM metadata WHERE key=?', (IN_PROGRESS,))
+                db.execute('DELETE FROM metadata WHERE key IN (%s)' % ','.join('?' * len(MARKS)), MARKS)
     except (OSError, ValueError, sqlite3.Error):
         pass  # The worker is stopped either way; a mark left behind counts one interruption at the next start.
 

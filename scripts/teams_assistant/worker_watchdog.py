@@ -9,7 +9,12 @@ it. The watchdog writes nothing: SQLite rolls back, the vault writes atomically,
 
 process() marks the message it is working on; a mark left at the next start is an interruption. The second
 interruption of the same message holds it for the owner instead of running it again. An owner Pause or Quit is no
-interruption: desktop_supervisor.stop_worker removes the mark once the stopped worker has ended.
+interruption: desktop_supervisor.stop_worker removes the marks once the stopped worker has ended.
+
+Answer lanes (lanes.py) run beside the loop, so each lane has its own mark (in-progress:N, in-progress:Q) and its own
+watchdog that counts awake time only while the lane is busy: lane N up to stall_limit, lane Q up to quick_limit (its
+provider calls only). Residual: a stall exit of one lane, or of the loop, also counts the row the other lane was
+answering as interrupted, so that row is held after a second such exit even if it never stalled itself.
 """
 import os
 import sqlite3
@@ -21,6 +26,8 @@ MAX_WAKE_CREDIT = 35
 SLACK_SECONDS = 600
 PROVIDER_CALLS = 8
 IN_PROGRESS = 'in-progress'
+LANE_MARKS = {'N': IN_PROGRESS + ':N', 'Q': IN_PROGRESS + ':Q'}
+MARKS = (IN_PROGRESS, *LANE_MARKS.values())
 INTERRUPTED = 'interrupted:'
 HELD_AFTER = 2
 HELD_REASON = 'Answering stopped twice before it finished, so this message is held for you and not retried'
@@ -33,14 +40,23 @@ def stall_limit(config):
     from .native_delivery import GIT_TIMEOUT
     behavior = reply_behavior(config)
     native = max(behavior['native_timeout_seconds'], behavior['native_chat_timeout_seconds'])
+    return native + PROVIDER_CALLS * _provider_timeout(config) + MAX_DELIVERIES * GIT_TIMEOUT + SLACK_SECONDS
+
+
+def quick_limit(config):
+    """Seconds of awake time lane Q may spend on one answer: its provider calls only (no native run, no Git)."""
+    return PROVIDER_CALLS * _provider_timeout(config) + SLACK_SECONDS
+
+
+def _provider_timeout(config):
     provider = config.get('provider_timeout', 120)
-    provider = provider if type(provider) in (int, float) and 0 < provider <= 3600 else 120
-    return native + PROVIDER_CALLS * provider + MAX_DELIVERIES * GIT_TIMEOUT + SLACK_SECONDS
+    return provider if type(provider) in (int, float) and 0 < provider <= 3600 else 120
 
 
 class LoopWatchdog:
-    def __init__(self, limit, *, clock=time.monotonic, exit=os._exit):
-        self.limit, self.clock, self.exit = limit, clock, exit
+    def __init__(self, limit, *, clock=time.monotonic, exit=os._exit, idle=None):
+        """idle: for a lane, a callable that is True while the lane runs nothing (its time never counts then)."""
+        self.limit, self.clock, self.exit, self.idle = limit, clock, exit, idle
         self.stopped = threading.Event()
         self.advanced = True
         self.awake = 0.0
@@ -54,7 +70,7 @@ class LoopWatchdog:
         now = self.clock()
         credit = min(max(0.0, now - self.previous), MAX_WAKE_CREDIT)   # A long gap between wakes was sleep.
         self.previous = now
-        if self.advanced:
+        if self.advanced or (self.idle is not None and self.idle()):
             self.advanced, self.awake = False, 0.0
             return False
         self.awake += credit
@@ -83,31 +99,35 @@ def _meta(store, key, value):
                 ON CONFLICT(key) DO UPDATE SET value=excluded.value''', (key, value))
 
 
-def mark(store, key):
+def mark(store, key, lane=None):
     """Best effort, like recover_interrupted: a locked database never stops the loop; retry rules stay as they are."""
     try:
-        _meta(store, IN_PROGRESS, key)
+        _meta(store, LANE_MARKS[lane] if lane else IN_PROGRESS, key)
     except sqlite3.Error:
         pass
 
 
-def finished(store):
+def finished(store, lane=None):
     try:
-        _meta(store, IN_PROGRESS, None)
+        _meta(store, LANE_MARKS[lane] if lane else IN_PROGRESS, None)
     except sqlite3.Error:
         pass
 
 
 def recover_interrupted(store):
-    """At worker start: count the interruption of the message that was in progress; hold it at the second."""
-    key = store.get_meta(IN_PROGRESS)
-    if key is None:
-        return None
-    raw = store.get_meta(INTERRUPTED + key)
-    count = (int(raw) if raw is not None and raw.isdigit() else 0) + 1
-    _meta(store, INTERRUPTED + key, str(count))
-    _meta(store, IN_PROGRESS, None)   # Not best effort: a mark that cannot be cleared must not be counted again.
-    row = store.get(key)
-    if count >= HELD_AFTER and row is not None and row['state'] in ('queued', 'generating'):
-        store.update(key, 'rejected', next_attempt=0, last_error=HELD_REASON)
-    return count
+    """At worker start: count one interruption of each message a mark names (the loop's and both lanes'); hold a
+    message at its second. Returns the highest count, or None when nothing was in progress."""
+    keys = {mark: store.get_meta(mark) for mark in MARKS}
+    counts = []
+    for key in dict.fromkeys(key for key in keys.values() if key is not None):   # One count per message.
+        raw = store.get_meta(INTERRUPTED + key)
+        count = (int(raw) if raw is not None and raw.isdigit() else 0) + 1
+        _meta(store, INTERRUPTED + key, str(count))
+        counts.append(count)
+        row = store.get(key)
+        if count >= HELD_AFTER and row is not None and row['state'] in ('queued', 'generating'):
+            store.update(key, 'rejected', next_attempt=0, last_error=HELD_REASON)
+    for mark, key in keys.items():
+        if key is not None:
+            _meta(store, mark, None)   # Not best effort: a mark that cannot be cleared must not be counted again.
+    return max(counts) if counts else None

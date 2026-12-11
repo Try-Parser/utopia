@@ -1,11 +1,10 @@
 """Conversational replies with protected data, fixed recipients and durable recovery.
 
 The Assistant composes the reply: intake (intake.py) decides what is queued, this module turns a queued row into a
-reply, and delivery (delivery.py) runs the last checks and sends it. The old intake/delivery method names stay
+reply on an answer lane (lanes.py), and delivery (delivery.py) runs the last checks and sends it. The old intake/delivery method names stay
 here as delegates because callers and tests use or replace them on the Assistant.
 """
 from datetime import datetime, timedelta, timezone
-from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
 import json
 import time
@@ -16,6 +15,8 @@ from .privacy import REFUSAL, WITHHELD, blocks_request, contains_sensitive_mater
 from .provider import NativeWithheld, SensitiveOutput, ReplyPrivacyUnavailable
 from .behavior import reply_behavior
 from .provider import ProviderError, ProviderUnavailable, LocalAI
+from .answer_result import note_of
+from .lanes import Lanes, Pending
 from .behavior_settings import behavior_revision
 from .formatting import canonical_reply, display_name, text_body, timestamp, utc
 from .conversation import engagement_action
@@ -74,10 +75,11 @@ class Assistant:
         self.account_name=self.behavior['display_name']
         self.authenticated_name=''
         self.applied_behavior_revision=behavior_revision(config)
-        self.before_message=self.after_message=self.learning=None   # Live worker hooks; learning: lesson_learner
+        self.before_message=self.after_message=self.learning=self.on_lane=None   # Live worker hooks; learning: lesson_learner
         self.session_started=utc(datetime.fromtimestamp(self.clock(),timezone.utc))
         self.intake=Intake(self)
         self.delivery=Delivery(self)
+        self.lanes=Lanes(self)
 
     # Intake state and steps (intake.py). These names are used and replaced by callers and tests.
     member_cache=property(lambda self:self.intake.member_cache)
@@ -144,6 +146,7 @@ class Assistant:
         if own_name and not self.behavior['display_name'] and isinstance(getattr(self.ai,'config',None),dict):
             self.ai.config={**self.ai.config,'reply_behavior':{**self.behavior,'display_name':own_name}}
         self.store.bind(self.config['tenant_id'],self.user,utc(datetime.fromtimestamp(self.clock(),timezone.utc)))
+        self.lanes.reclaim()   # A reconnect's bind re-queues 'generating' rows; an answer still running keeps its row.
 
     def _error(self,key,message):
         self.errors.pop(key,None)
@@ -314,7 +317,7 @@ class Assistant:
             retained_provider=cached[2].get('provider')
             provider=retained_provider if retained_provider in ('codex','claude') else row.get('provider')
             self.store.update(row['key'],'generating',provider=provider,reply_route='project')
-            return self._answer(row,history,{'project_related':True},provider,images=images,context=context)
+            return Pending(row,history,{'project_related':True},provider,{'images':images,'context':context})
         provider=self.ai.pin(row.get('provider'))
         self.store.update(row['key'],'generating',provider=provider)
         inputs={}
@@ -351,50 +354,60 @@ class Assistant:
         except SensitiveOutput:
             self.store.update(row['key'],'generating',reply_route='blocked')
             return REFUSAL,True,provider
-        if not progress_eligible(row['question'],verdict,self.auto_send and self.behavior['acknowledgement']):return self._answer(row,history,verdict,provider,reply_lessons=lessons,**inputs)
+        inputs['reply_lessons']=lessons
+        if not progress_eligible(row['question'],verdict,self.auto_send and self.behavior['acknowledgement']):
+            return Pending(row,history,verdict,provider,inputs)
         delay=self.behavior['acknowledgement_delay']
         if isinstance(delay,bool) or not isinstance(delay,(int,float)) or not 0<=delay<=60:raise ValueError('Invalid progress delay')
-        destination=json.loads(row['destination'])
-        with ThreadPoolExecutor(max_workers=1,thread_name_prefix='teams-answer') as executor:
-            future=executor.submit(self._answer,row,history,verdict,provider,reply_lessons=lessons,**inputs)
-            try:return self.wait_for(future,delay)
-            except TimeoutError:
-                if not future.done():self._send_progress(row,destination,future.done,verdict.get('acknowledgement'))
-                return future.result()
+        return Pending(row,history,verdict,provider,inputs,progress=delay)
 
-    def _produced_by(self,provider):
-        """The provider that actually produced the inference, after any automatic failover."""
-        selected=getattr(self.ai,'selected_provider',None) if isinstance(self.ai,LocalAI) else None
+    def _produced_by(self,provider,result=None):
+        """The provider that produced the inference after any failover: an answer reads its own result (each lane has
+        its own provider copy); classify, on the main thread, reads the main provider's selection."""
+        selected=(getattr(result,'provider',None) if result is not None
+                  else getattr(self.ai,'selected_provider',None) if isinstance(self.ai,LocalAI) else None)
         return selected if selected in ('codex','claude') else provider
 
-    def _answer(self,row,history,verdict,provider,*,images=(),context=(),learned_context=(),project_context=(),reply_lessons=()):
-        """The brain's reply: no SQLite or Graph operations on this thread. Only secrets stop what it wrote."""
+    def _answer(self,row,history,verdict,provider,*,images=(),context=(),learned_context=(),project_context=(),reply_lessons=(),
+                ai=None,tool_free=False):
+        """The brain's reply on an answer lane: no SQLite or Graph operations here. Only secrets stop what it wrote.
+
+        ai is the lane's own provider copy. tool_free is the quick answer while a task runs: the same answer prompt with
+        no tools and no native run; it has no tool evidence, so grounding judges every project claim in it.
+        """
+        ai=self.ai if ai is None else ai
+        result=()   # A retained completion without a review keeps its provider.
         try:
             if row.get('_native_cached_result') is not None:
                 answer,sources,metadata=row['_native_cached_result']
-                if callable(getattr(self.ai,'review_native',None)):
-                    answer,sources=self.ai.review_native(row['question'],history,answer,sources,metadata)
+                if callable(getattr(ai,'review_native',None)):
+                    result=ai.review_native(row['question'],history,answer,sources,metadata)
+                    answer,sources=result
             else:
-                if callable(getattr(self.knowledge,'bind_requester',None)):
-                    from .atlassian_actions import teams_message_link
-                    self.knowledge.bind_requester(row['key'],row.get('sender_name') or '',teams_message_link(row.get('destination'),row.get('source_id')))
-                from .native_agent import native_requester
                 inputs={key:value for key,value in (('images',images),('context',context),('learned_context',learned_context),
-                                                   ('project_context',project_context),('reply_lessons',reply_lessons)) if value}
-                answer,sources=self.ai.investigate(row['question'],self.knowledge,history,**inputs,request_id=row['key'],
-                    conversational=verdict.get('needs_execution') is False,
-                    browser_required=verdict.get('needs_browser'),
-                    needed_accounts=verdict.get('needed_accounts',()),
-                    requester=native_requester(row,json.loads(row['destination']),self.user,self.behavior.get('native_owner_user_ids',())))
-                row.update(_evidence=sources,_native=getattr(self.ai,'last_answer_native',False) is True,   # Memory only,
-                           _observed=tuple(getattr(self.ai,'last_observed',()) or ()))   # never persisted or logged.
-            provider=self._produced_by(provider)
-        except SensitiveOutput:
-            return REFUSAL,True,provider
-        finally:
-            note=getattr(self.ai,'last_native_note',None)
-            if isinstance(note,str) and note:
-                row['_provider_diagnostic']=note[:200]   # Owner-only: desktop History, never the coworker's reply.
+                                                   ('project_context',project_context)) if value}
+                if tool_free:
+                    result=ai.answer_without_tools(row['question'],history,**inputs)
+                else:
+                    if callable(getattr(self.knowledge,'bind_requester',None)):
+                        from .atlassian_actions import teams_message_link
+                        self.knowledge.bind_requester(row['key'],row.get('sender_name') or '',teams_message_link(row.get('destination'),row.get('source_id')))
+                    from .native_agent import native_requester
+                    result=ai.investigate(row['question'],self.knowledge,history,**inputs,request_id=row['key'],
+                        **({'reply_lessons':reply_lessons} if reply_lessons else {}),
+                        conversational=verdict.get('needs_execution') is False,
+                        browser_required=verdict.get('needs_browser'),
+                        needed_accounts=verdict.get('needed_accounts',()),
+                        requester=native_requester(row,json.loads(row['destination']),self.user,self.behavior.get('native_owner_user_ids',())))
+                answer,sources=result
+                row.update(_evidence=sources,_native=getattr(result,'native',False) is True,_tool_free=tool_free,   # Memory only,
+                           _observed=tuple(getattr(result,'observed',()) or ()))   # never persisted or logged.
+            provider=self._produced_by(provider,result)
+        except Exception as error:
+            if note_of(error):row['_provider_diagnostic']=note_of(error)[:200]   # Owner-only: desktop History, never Teams.
+            if isinstance(error,SensitiveOutput):return REFUSAL,True,provider
+            raise
+        if note_of(result):row['_provider_diagnostic']=note_of(result)[:200]
         if not isinstance(answer,dict) or answer.get('decision') not in ('answer','general','clarify','banter','blocked'):
             raise ValueError('Invalid decision')
         body=answer.get('reply','').strip() if isinstance(answer.get('reply'),str) else ''
@@ -423,58 +436,49 @@ class Assistant:
         from .lesson_learner import remember_native_learning
         remember_native_learning(self,message_key)
 
-    def process(self,limit=5):
-        import json
-        for row in self.store.pending(limit):
-            destination=json.loads(row['destination'])
-            try:
-                if self.before_message is not None:self.before_message(row['key'])
-                if row['state']=='uncertain':
-                    self.reconcile(row,destination)
-                    self._remember_native_learning(row['key'])
-                    continue
-                if answer_age.skip_too_old(self,row):continue   # Queued or retained reply over the age bound.
-                if row['state']=='queued':
-                    self.store.update(row['key'],'generating',attempts=row['attempts']+1)
-                    body,private,provider=self._reply(row)
-                    if self.store.get(row['key'])['state'] in ('ignored','rejected'):continue
-                    if body is None:
-                        self.store.update(row['key'],'ignored',last_error='General chat disabled in reply settings')
-                        continue
-                    values={'reply':body,'provider':provider,'last_error':row.get('_provider_diagnostic')}
-                    if row.get('_reply_route'):values['reply_route']=row['_reply_route']
-                    if private:values.update(question=WITHHELD,reply_route='blocked')
-                    self.store.update(row['key'],'prepared',**values)
-                    row.update(reply=body,state='prepared')
-                self._send(row,destination)
-                self._remember_native_learning(row['key'])
-            except Exception as error:
-                # Internal/raw provider/source exceptions never become a Teams reply or console secret.
-                saved=self.store.get(row['key'])
-                if saved and saved['state'] in ('sending','uncertain'):
-                    self.store.update(row['key'],'uncertain',next_attempt=self.clock()+120,last_error='Delivery reconciliation unavailable')
-                elif row['state']=='prepared':
-                    reason=('Reply privacy check unavailable; retry scheduled'
-                            if isinstance(error,(ReplyPrivacyUnavailable,PrivacyRegistryUnavailable)) else 'Reply delivery deferred')
-                    self.store.update(row['key'],'prepared',next_attempt=self.clock()+120,last_error=reason)
-                elif isinstance(error,NativeWithheld):
-                    # A coworker's run that produced no reply he may see: nothing is sent, the owner's History has why.
-                    self.store.update(row['key'],'rejected',next_attempt=0,last_error=str(error)[:200])
-                elif row.get('_native_cached_result') is not None or row.get('_native_restore_failed'):
-                    # N9: a retained native completion that fails restore or final reply validation once is
-                    # discarded and run fresh ONCE when its request recorded no owner action; otherwise (or on
-                    # the second failure) it is held for the owner, since re-queueing would loop forever.
-                    if self._discard_retained_native(row['key']):
-                        self.store.update(row['key'],'queued',next_attempt=0,last_error=NATIVE_RETAINED_RERUN)
-                    else:
-                        self.store.update(row['key'],'rejected',next_attempt=0,last_error=NATIVE_RETAINED_REJECTED)
-                else:
-                    state,reason=generation_failure(error,row.get('last_error'))
-                    self.store.update(row['key'],state,next_attempt=0 if state=='rejected' else self.clock()+min(900,60*(row['attempts']+1)),
-                                      last_error=reason)
-            finally:
-                if self.after_message is not None:self.after_message(row['key'])   # The worker's in-progress mark.
-        if self.learning is not None:self.learning.step()   # After delivery; starts or collects one background pass.
+    def process(self,limit=5,wait=True):
+        """Answer pending rows on the two answer lanes (lanes.py); wait=False returns while a task run continues."""
+        self.lanes.process(limit,wait)
+
+    def _complete(self,row,destination,outcome):
+        """Main thread: keep a finished answer as prepared and send it."""
+        body,private,provider=outcome
+        if self.store.get(row['key'])['state'] in ('ignored','rejected'):return
+        if body is None:
+            self.store.update(row['key'],'ignored',last_error='General chat disabled in reply settings')
+            return
+        values={'reply':body,'provider':provider,'last_error':row.get('_provider_diagnostic')}
+        if row.get('_reply_route'):values['reply_route']=row['_reply_route']
+        if private:values.update(question=WITHHELD,reply_route='blocked')
+        self.store.update(row['key'],'prepared',**values)
+        row.update(reply=body,state='prepared')
+        self._send(row,destination)
+        self._remember_native_learning(row['key'])
+
+    def _failed(self,row,error):
+        """Internal/raw provider/source exceptions never become a Teams reply or console secret."""
+        saved=self.store.get(row['key'])
+        if saved and saved['state'] in ('sending','uncertain'):
+            self.store.update(row['key'],'uncertain',next_attempt=self.clock()+120,last_error='Delivery reconciliation unavailable')
+        elif row['state']=='prepared':
+            reason=('Reply privacy check unavailable; retry scheduled'
+                    if isinstance(error,(ReplyPrivacyUnavailable,PrivacyRegistryUnavailable)) else 'Reply delivery deferred')
+            self.store.update(row['key'],'prepared',next_attempt=self.clock()+120,last_error=reason)
+        elif isinstance(error,NativeWithheld):
+            # A coworker's run that produced no reply he may see: nothing is sent, the owner's History has why.
+            self.store.update(row['key'],'rejected',next_attempt=0,last_error=str(error)[:200])
+        elif row.get('_native_cached_result') is not None or row.get('_native_restore_failed'):
+            # N9: a retained native completion that fails restore or final reply validation once is
+            # discarded and run fresh ONCE when its request recorded no owner action; otherwise (or on
+            # the second failure) it is held for the owner, since re-queueing would loop forever.
+            if self._discard_retained_native(row['key']):
+                self.store.update(row['key'],'queued',next_attempt=0,last_error=NATIVE_RETAINED_RERUN)
+            else:
+                self.store.update(row['key'],'rejected',next_attempt=0,last_error=NATIVE_RETAINED_REJECTED)
+        else:
+            state,reason=generation_failure(error,row.get('last_error'))
+            self.store.update(row['key'],state,next_attempt=0 if state=='rejected' else self.clock()+min(900,60*(row['attempts']+1)),
+                              last_error=reason)
 
     def cycle(self):
         if self.user is None:self.initialize()
