@@ -6,6 +6,7 @@ import threading
 import uuid
 import urllib.parse
 
+from .desktop_org_import import BUTTON as PROFILE_BUTTON, HELP as PROFILE_HELP, import_profile
 from .behavior import reply_behavior
 from .behavior_settings import behavior_revision
 from .behavior_updates import config_edit_lock, read_config_snapshot, atomic_write_config
@@ -239,6 +240,8 @@ class SetupWizard:
             folder_actions=self.ttk.Frame(self.body);folder_actions.pack(fill='x')
             self.ttk.Button(folder_actions,text='Add project folder',command=self._add_folder).pack(side='left')
             self.ttk.Button(folder_actions,text='Remove selected',command=self._remove_folder).pack(side='left',padx=8)
+            self.ttk.Label(self.body,text=PROFILE_HELP,wraplength=610).pack(anchor='w',pady=(16,4))
+            self.ttk.Button(self.body,text=PROFILE_BUTTON,command=self._import_profile).pack(anchor='w')
             self._entry('atlassian_site','Atlassian site (optional)');self._entry('atlassian_env','Existing credential file path (optional; no token pasted here)')
             self._entry('jira_projects','Jira project keys, separated by commas (optional)')
             self.ttk.Label(self.body,text='Existing Codex and Claude installations are detected automatically. Existing work connectors are preserved.',wraplength=610).pack(anchor='w',pady=12)
@@ -270,6 +273,18 @@ class SetupWizard:
         selected=self.folder_list.curselection()
         if selected:
             self.folders.pop(selected[0]);self.folder_list.delete(selected[0])
+
+    def _import_profile(self):
+        """Fill the work settings from the team owner's profile file after the owner reviews each change."""
+        if self.busy or self.login_active:return
+        message,saved=import_profile(self.root,self.tk,self.ttk,self.controller.path)
+        if saved is not None:
+            self.current=saved;atlassian=saved.get('atlassian',{})
+            self.variables['atlassian_site'].set(atlassian.get('base_url',''))
+            self.variables['atlassian_env'].set(atlassian.get('env_file',''))
+            self.variables['jira_projects'].set(','.join(atlassian.get('projects',[])))
+            self._show_step()
+        self.note.configure(text=message)
 
     def _back(self):
         if not self.busy and not self.login_active and self.step:self.step-=1;self._show_step()

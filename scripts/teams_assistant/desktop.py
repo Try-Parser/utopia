@@ -36,6 +36,7 @@ from .desktop_learning import (LEARNING_COMMANDS, confirm_forget, forget_notes, 
                                review_notes, show_learning_review)
 from .desktop_supervisor import clear_owner_pause, control, stop_worker, supervise
 from .desktop_local_ai import build_local_ai_section
+from .desktop_org_import import add_profile_import
 from .win32_types import MonitorInfo, MONITOR_INFO_POINTER, Point
 from .characters import character_code, character_picker, load_pose, POSES
 
@@ -1803,6 +1804,7 @@ class Companion:
         self.settings['reduced_motion'] = tk.BooleanVar(value=False)
         self.setup_button = ttk.Button(frame, text='Open setup wizard', command=self._open_setup)
         self.setup_button.pack(anchor='w', pady=(4, 8))
+        add_profile_import(self, frame)
         ttk.Label(frame, text='Chibi appearance').pack(anchor='w', pady=(8, 4))
         ttk.Label(frame, text='Choose a companion. Your choice saves immediately and keeps replies connected.').pack(anchor='w')
         characters = ttk.Frame(frame)

@@ -81,6 +81,8 @@ The repository contains no organization data. Everything that names one organiza
 
 [`tests/fixtures/example-organization.json`](../../tests/fixtures/example-organization.json) is a complete example; the tests run under it.
 
+To share these values with coworkers, the owner gives them a JSON file holding only these sections (the same shape as the example). Coworkers choose **Import organization profile** in Settings or in the setup wizard's Project knowledge step. The import accepts only the keys in the table, refuses anything that looks like a password or token (credential files are named, never copied), validates the result with the same rules as the worker, lists every value it adds or replaces, and writes nothing until the coworker chooses Import.
+
 ## Operation
 
 Open the desktop companion with `pythonw scripts/teams_desktop.py`. It requires Windows and an installed Python with Tkinter. Drag the character to move it. Both idle and active views keep the controls out of the way: hover over the character for a small **More** badge, or right-click/press Shift+F10 to open **History**, **Settings**, **Hide** and **Quit**. Hide keeps the notification-area icon available; right-click that icon to Show or Quit. Double-click the character or press Ctrl+H for History; Ctrl+, opens Settings. Quit stops only a worker started by this desktop app. Opening the app does not start automatic replies.
