@@ -82,3 +82,5 @@ ADRs describe rationale and intended design. Applicable project instructions and
 - [0051: Recover checked model proposals without repeating work](0051-checked-model-proposals.md)
 
 - [0052: Recover historical runs and use an owned work browser](0052-owner-recovery-and-owned-work-browser.md)
+
+- [0053: Read files a coworker attaches as input for one reply](0053-attached-files-as-reply-input.md)

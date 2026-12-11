@@ -20,6 +20,7 @@ SCREEN_WINDOW = 4096
 SCREEN_OVERLAP = 1024
 TEXT_SUFFIXES = ('.txt', '.md', '.csv', '.json', '.log')
 WORD_SUFFIX = '.docx'
+WORD_COMPRESSION = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 _WORD = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 _DECLARATIONS = re.compile(r'<!\s*(?:DOCTYPE|ENTITY)', re.I)
 _ENCODING = re.compile(r'''\A\s*<\?xml[^>]*\bencoding\s*=\s*["']([^"']+)["']''')
@@ -63,6 +64,8 @@ def _word_text(data):
             info = archive.getinfo('word/document.xml')
             if info.flag_bits & 0x1 or info.file_size > MAX_WORD_XML:
                 raise FileRefused('encrypted or oversized Word document')
+            if info.compress_type not in WORD_COMPRESSION:   # Only these bound their output; bzip2/LZMA do not.
+                raise FileRefused('unsupported Word compression')
             with archive.open(info) as stream:
                 xml = stream.read(MAX_WORD_XML + 1)   # Bounded even when the archive header understates the size.
     except (KeyError, zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, OSError, ValueError) as error:

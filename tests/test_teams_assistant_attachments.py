@@ -21,6 +21,7 @@ from teams_assistant.graph import BASE_SCOPES, FILE_SCOPES, GraphClient, OAuthCl
 from test_teams_assistant_engine import TENANT, message
 
 HOST = 'files.example.com'
+RESERVED = ":/?#[]@!$&'()*+,;=%"
 DRIVE_URL = 'https://' + HOST + '/personal/owner/Documents'
 CHAT = {'kind': 'chat', 'chat_id': 'chat'}
 WORD = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/'
@@ -47,6 +48,19 @@ def docx(xml, *, encrypted=False):
     return bytes(data)
 
 
+def packed(xml, compression, *, stated_size=None):
+    """A Word file whose document.xml uses one compression method; stated_size rewrites the size both headers claim."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', compression) as archive:
+        archive.writestr('word/document.xml', xml)
+    data = bytearray(buffer.getvalue())
+    if stated_size is not None:   # Local header size at offset 22, central directory size at offset 24.
+        for signature, offset in ((b'PK\x03\x04', 22), (b'PK\x01\x02', 24)):
+            start = data.find(signature)
+            data[start + offset:start + offset + 4] = stated_size.to_bytes(4, 'little')
+    return bytes(data)
+
+
 def share(url):
     return 'u!' + base64.urlsafe_b64encode(url.encode()).decode().rstrip('=')
 
@@ -67,18 +81,23 @@ class SignIn:
 
 
 class FileWorld:
-    """Graph and the file host: /me/drive, /shares, /drives and one redirect to the download."""
-    def __init__(self):
-        self.entries, self.calls, self.on_call = {}, [], None
+    """Graph and the file host: /me/drive, /shares, /drives/{d}/items/{id}/content and one redirect to the download.
+
+    Each file is keyed by the share id of its percent-encoded URL, as Graph resolves it; label is the sender's own
+    attachment name, real_name the driveItem's.
+    """
+    def __init__(self, host=HOST, drive_url=DRIVE_URL):
+        self.host, self.drive_url, self.entries, self.calls, self.on_call = host, drive_url, {}, [], None
 
     def add(self, name, data, *, owner='colleague', created='colleague', modified='colleague', size=None,
-            location=None, second=None):
-        url = 'https://' + HOST + '/personal/colleague/Documents/' + urllib.parse.quote(name)
+            location=None, second=None, url=None, label=None):
+        url = url or 'https://' + self.host + '/personal/colleague/Documents/' + urllib.parse.quote(name)
+        number = str(len(self.entries))
         entry = {'url': url, 'name': name, 'data': data, 'owner': owner, 'created': created, 'modified': modified,
-                 'size': len(data) if size is None else size, 'drive': 'b!drive-' + str(len(self.entries)),
-                 'location': location or 'https://' + HOST + '/download/' + str(len(self.entries)), 'second': second}
-        self.entries[share(url)] = entry
-        return {'contentType': 'reference', 'contentUrl': url, 'name': name}
+                 'size': len(data) if size is None else size, 'drive': 'b!drive-' + number, 'id': '01ITEM' + number,
+                 'location': location or 'https://' + self.host + '/download/' + number, 'second': second}
+        self.entries[share(urllib.parse.quote(url, safe=RESERVED))] = entry
+        return {'contentType': 'reference', 'contentUrl': url, 'name': label or name}
 
     def __call__(self, method, url, *, headers, body, timeout):
         self.calls.append((url, dict(headers)))
@@ -90,16 +109,17 @@ class FileWorld:
             assert headers.get('Authorization') == 'Bearer fixture-file-token'
             path = parsed.path[len('/v1.0'):]
             if path == '/me/drive':
-                return 200, {}, json.dumps({'webUrl': DRIVE_URL}).encode()
-            found = re.fullmatch(r'/shares/(u![^/]+)/driveItem(/content)?', path)
+                return 200, {}, json.dumps({'webUrl': self.drive_url}).encode()
+            found = re.fullmatch(r'/shares/(u![^/]+)/driveItem', path)
             if found:
                 entry = self.entries[found[1]]
-                if found[2]:
-                    return 302, {'Location': entry['location']}, b''
-                return 200, {}, json.dumps({'size': entry['size'], 'file': {'mimeType': 'text/plain'},
-                    'createdBy': person(entry['created']), 'lastModifiedBy': person(entry['modified']),
-                    'parentReference': {'driveId': entry['drive']}}).encode()
-            entry = next(item for item in self.entries.values() if path == '/drives/' + item['drive'])
+                return 200, {}, json.dumps({'id': entry['id'], 'name': entry['name'], 'size': entry['size'],
+                    'file': {'mimeType': 'text/plain'}, 'createdBy': person(entry['created']),
+                    'lastModifiedBy': person(entry['modified']), 'parentReference': {'driveId': entry['drive']}}).encode()
+            entry = next(item for item in self.entries.values() if path.startswith('/drives/' + item['drive']))
+            if path == '/drives/' + entry['drive'] + '/items/' + entry['id'] + '/content':
+                return 302, {'Location': entry['location']}, b''
+            assert path == '/drives/' + entry['drive'], path
             return 200, {}, json.dumps({'owner': person(entry['owner'])}).encode()
         entry = next(item for item in self.entries.values() if item['location'] == url)
         return entry['second'] or (200, {'Content-Type': 'application/octet-stream'}, entry['data'])
@@ -135,8 +155,41 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(context, [])
         (url, headers), = world.downloads()
         self.assertNotIn('Authorization', headers)   # The pre-authenticated download never gets the bearer token.
-        self.assertIn('/shares/' + share(item['contentUrl']) + '/driveItem?$select=size,file,createdBy,lastModifiedBy,parentReference',
-                      [call[0][len('https://graph.microsoft.com/v1.0'):] for call in world.calls])
+        paths = [call[0][len('https://graph.microsoft.com/v1.0'):] for call in world.calls]
+        self.assertIn('/shares/' + share(item['contentUrl']) + '/driveItem?$select=id,name,size,file,createdBy,'
+                      'lastModifiedBy,parentReference', paths)
+        self.assertIn('/drives/b!drive-0/items/01ITEM0/content', paths)   # The checked item, not the share again.
+        self.assertEqual(UNREAD_NOTE, "I couldn't read the attached file. Could you paste the part you need?")
+
+    def test_teams_chat_file_shapes_are_read(self):
+        """Documented chatMessage shapes: raw spaces in contentUrl, GUID user ids, a personal OneDrive site."""
+        sender = '6f1c3a52-0d4b-4f6e-9a1b-2c3d4e5f6a7b'
+        host = 'example-my.sharepoint.com'
+        world = FileWorld(host, 'https://' + host + '/personal/owner_example_com/Documents')
+        url = 'https://' + host + '/personal/alex_example_com/Documents/Microsoft Teams Chat Files/Release notes.docx'
+        item = world.add('Release notes.docx', docx(WORD), url=url, owner=sender.upper(), created=sender,
+                         modified=sender)
+        files, context = self.read(router(world), attached(item, sender=sender))
+        self.assertEqual((files, context), ([{'name': 'Release notes.docx', 'text': 'Build notes\nStep two'}], []))
+        encoded = url.replace(' ', '%20')
+        self.assertTrue(any('/shares/' + share(encoded) + '/driveItem' in call[0] for call in world.calls))
+        for label, bad in (('control character', url + '\n'), ('backslash', 'https://' + host + '\\@evil.example/x.txt'),
+                           ('other host after encoding', 'https://other host.example/x.txt')):
+            with self.subTest(label):
+                world.calls.clear()
+                files, context = self.read(router(world), attached(dict(item, contentUrl=bad), sender=sender))
+                self.assertEqual(([call for call in world.calls if '/shares/' in call[0]], files), ([], []))
+                self.assertIn(UNREAD_NOTE, context[0]['content'])
+
+    def test_type_and_name_come_from_the_drive_item_not_the_senders_label(self):
+        world = FileWorld()
+        item = world.add('tool.exe', b'plain words', label='notes.txt')
+        files, context = self.read(router(world), attached(item))
+        self.assertEqual((files, world.downloads()), ([], []))
+        self.assertIn(UNREAD_NOTE, context[0]['content'])
+        world = FileWorld()
+        item = world.add('notes.txt', b'plain words', label='holiday.pdf')
+        self.assertEqual(self.read(router(world), attached(item))[0], [{'name': 'notes.txt', 'text': 'plain words'}])
 
     def test_a_link_to_someone_elses_file_is_refused_before_any_download(self):
         for field in ('owner', 'created', 'modified'):
@@ -220,6 +273,13 @@ class ReaderTests(unittest.TestCase):
         self.read(graph, attached(world.add('m.txt', b'x')))
         self.assertEqual(len(calls), 1)
 
+    def test_a_credential_across_the_character_cut_still_drops_the_file(self):
+        world = FileWorld()
+        text = 'x' * (MAX_TOTAL_CHARS - 12) + ' TOKEN ' + token() + ' tail'
+        files, context = self.read(router(world), attached(world.add('long.txt', text.encode())))
+        self.assertEqual(files, [])
+        self.assertIn(UNREAD_NOTE, context[0]['content'])
+
     def test_at_most_two_files_and_twenty_thousand_characters(self):
         world = FileWorld()
         items = [world.add(name, b'x' * 15000) for name in ('one.txt', 'two.txt', 'three.txt')]
@@ -270,6 +330,28 @@ class FormatTests(unittest.TestCase):
         for label, data in refused.items():
             with self.subTest(label), self.assertRaises(FileRefused):
                 extract('notes.docx', data)
+
+    def test_only_stored_and_deflated_word_entries_are_opened(self):
+        """bzip2 and LZMA output is not bounded by zipfile: such an entry is refused before any byte is expanded."""
+        import tracemalloc
+        for compression in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            self.assertEqual(extract('notes.docx', packed(WORD, compression)), 'Build notes\nStep two')
+        for label, compression in (('bzip2', zipfile.ZIP_BZIP2), ('lzma', zipfile.ZIP_LZMA)):
+            with self.subTest(label):
+                with self.assertRaises(FileRefused):
+                    extract('notes.docx', packed(WORD, compression))
+                bomb = packed('<a>' + 'A' * (32 * 1024 * 1024) + '</a>', compression, stated_size=100)
+                self.assertLessEqual(len(bomb), MAX_FILE_BYTES)
+                tracemalloc.start()
+                started = time.perf_counter()
+                try:
+                    with self.assertRaises(FileRefused):
+                        extract('notes.docx', bomb)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.assertLess(time.perf_counter() - started, 1.0)
+                self.assertLess(peak, 4 * 1024 * 1024)   # Far below the 32 MB the entry expands to.
 
     def test_secret_screening_finishes_quickly_on_crafted_twenty_thousand_characters(self):
         crafted = {'xml opens': '<password>' * 2000, 'entries': '<entry key="password" ' * 900,

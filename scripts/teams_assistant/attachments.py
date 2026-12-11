@@ -8,7 +8,11 @@ Reading uses its own optional sign-in (FileAccess: a separate vault, the channel
 never in the chat sign-in. A coworker message never starts a sign-in: without approval the reply only asks for the
 text (UNREAD_NOTE); 'needs approval' shows only in the owner's app. The text is transient: it rides one answer as
 attached_file_text and is never stored, logged or cached; a retry reads the file again. Neither the download URL nor
-a file name or error detail reaches status, history or logs.
+a file name or error detail reaches status, history or logs. ADR 0053.
+
+The file type and name come from the checked driveItem, never the sender's label, and the download is that exact item.
+Residual: once the owner approves, Microsoft Entra may also list Files.Read.All in tokens the chat sign-in receives;
+the separate vault is a boundary in this code (only FileAccess reads files), not in the tokens Microsoft issues.
 """
 import base64
 import re
@@ -17,17 +21,19 @@ import urllib.parse
 import uuid
 
 from .channels import granted_scopes, sign_in_status, vault_revision
-from .file_text import MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_CHARS, FileRefused, clean_name, extract, screened, supported
+from .file_text import (MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_CHARS, SCREEN_OVERLAP, FileRefused, clean_name, extract,
+                        screened, supported)
 from .graph import FILE_SCOPES, GRAPH, ApiError, GraphClient, RequestDeadline, deadline_transport, default_transport
 from .media import IMAGE_NAMES
 
 READ_SECONDS = 30
 MAX_URL = 2048
-UNREAD_NOTE = "I couldn't open the attached file; please paste the relevant text."
+UNREAD_NOTE = "I couldn't read the attached file. Could you paste the part you need?"
 UNREAD_TURN = {'role': 'user', 'content': '[A file attached to this message could not be opened. Answer the text, and '
                'include this sentence once, word for word: "' + UNREAD_NOTE + '"]'}
 _REDIRECTS = (301, 302, 303, 307, 308)
-_DRIVE_ID = re.compile(r'[A-Za-z0-9!_\-]{1,256}\Z')
+_DRIVE_ID = re.compile(r'[A-Za-z0-9!_\-]{1,256}\Z')   # Drive and item ids.
+_URL_RESERVED = ":/?#[]@!$&'()*+,;=%"   # RFC 3986 reserved characters and existing escapes stay as they are.
 
 
 class FileAccess:
@@ -105,9 +111,10 @@ def _read(access, message, found):
     for item in found[:MAX_FILES]:
         try:
             name, data = _fetch(client, item, sender, drive_host, deadline)
-            text = extract(name, data)[:MAX_TOTAL_CHARS - total]
-            if screened(name, text):
+            text, limit = extract(name, data), MAX_TOTAL_CHARS - total
+            if screened(name, text[:limit + SCREEN_OVERLAP]):   # A credential across the cut still drops the file.
                 raise FileRefused('possible credential')   # The whole file is dropped, never redacted.
+            text = text[:limit]
         except RequestDeadline:
             return files, False
         except (ApiError, FileRefused):
@@ -119,26 +126,32 @@ def _read(access, message, found):
 
 
 def _fetch(client, item, sender, drive_host, deadline):
-    """(name, bytes) of a file the sender owns, created and last edited; FileRefused for anything else."""
-    name = clean_name(item.get('name'))
-    if not supported(name):
-        raise FileRefused('unsupported file type')
-    link = item.get('contentUrl')
+    """(name, bytes) of a file the sender owns, created and last edited; FileRefused for anything else.
+
+    The sender's attachment label is never trusted: the name and type are the driveItem's own, and the bytes come from
+    that checked item by id.
+    """
+    link = _encoded(item.get('contentUrl'))
     if sender is None or _host(link) != drive_host:
         raise FileRefused('unknown sender or another site')
-    share = 'u!' + base64.urlsafe_b64encode(link.encode('utf-8')).decode('ascii').rstrip('=')
-    path = '/shares/' + share + '/driveItem'
-    found = _get(client, path + '?$select=size,file,createdBy,lastModifiedBy,parentReference', deadline)
-    size = found.get('size')
+    share = 'u!' + base64.urlsafe_b64encode(link.encode('ascii')).decode('ascii').rstrip('=')
+    found = _get(client, '/shares/' + share + '/driveItem?$select=id,name,size,file,createdBy,lastModifiedBy,'
+                 'parentReference', deadline)
+    name = clean_name(found.get('name'))
+    if not supported(name):
+        raise FileRefused('unsupported file type')
+    size, item_id = found.get('size'), found.get('id')
     drive = (found.get('parentReference') or {}).get('driveId') if isinstance(found.get('parentReference'), dict) else None
     if (type(size) is not int or not 0 <= size <= MAX_FILE_BYTES or not isinstance(found.get('file'), dict)
-            or not isinstance(drive, str) or not _DRIVE_ID.match(drive)):
+            or not all(isinstance(value, str) and _DRIVE_ID.match(value) for value in (drive, item_id))):
         raise FileRefused('not a readable file')
-    owner = (_get(client, '/drives/' + urllib.parse.quote(drive, safe='!') + '?$select=owner', deadline)).get('owner')
+    drive_path = '/drives/' + urllib.parse.quote(drive, safe='!')
+    owner = (_get(client, drive_path + '?$select=owner', deadline)).get('owner')
     if any(person != sender for person in (_person(owner), _person(found.get('createdBy')),
                                            _person(found.get('lastModifiedBy')))):
         raise FileRefused("not the sender's own file")
-    return name, _download(client, GRAPH + path + '/content', drive_host, deadline)
+    content = GRAPH + drive_path + '/items/' + urllib.parse.quote(item_id, safe='!') + '/content'
+    return name, _download(client, content, drive_host, deadline)
 
 
 def _download(client, url, drive_host, deadline):
@@ -182,6 +195,14 @@ def _get(client, path, deadline):
     if not isinstance(value, dict):
         raise ApiError('Invalid file metadata')
     return value
+
+
+def _encoded(url):
+    """The contentUrl percent-encoded (Teams sends raw spaces and non-ASCII names); control characters and backslashes
+    are refused before encoding, so _host still judges the original authority."""
+    if not isinstance(url, str) or '\\' in url or any(ord(c) < 32 or ord(c) == 127 for c in url):
+        raise FileRefused('untrusted file location')
+    return urllib.parse.quote(url, safe=_URL_RESERVED)
 
 
 def _host(url):
