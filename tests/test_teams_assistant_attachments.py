@@ -284,6 +284,9 @@ class FormatTests(unittest.TestCase):
         self.assertTrue(screened('notes.txt', 'value ' + token()))
         self.assertTrue(screened(token() + '.txt', 'plain'))
         self.assertFalse(screened('notes.txt', 'tests passed on the branch'))
+        for at in (3072 - 20, 4096 - 20, MAX_TOTAL_CHARS - 60):   # Window edges and the far end are all checked.
+            with self.subTest(at=at):
+                self.assertTrue(screened('notes.txt', ('x' * at + ' ' + token() + ' ').ljust(MAX_TOTAL_CHARS, 'y')))
 
     def test_model_boundary_rechecks_shape_limits_and_secrets(self):
         self.assertEqual(attached_payload([], ValueError), {})
@@ -294,6 +297,40 @@ class FormatTests(unittest.TestCase):
                       [{'name': 'a.txt', 'text': token()}], 'text'):
             with self.subTest(files=str(files)[:40]), self.assertRaises(ValueError):
                 attached_payload(files, ValueError)
+
+
+class TransportTests(unittest.TestCase):
+    def test_deadline_transport_returns_the_redirect_and_honours_the_read_limit(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from teams_assistant.graph import deadline_transport
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                redirect = self.path == '/first'
+                self.send_response(302 if redirect else 200)
+                if redirect:
+                    self.send_header('Location', 'https://' + HOST + '/download/0')
+                self.send_header('Set-Cookie', 'session=fixture')
+                self.end_headers()
+                if not redirect:
+                    self.wfile.write(b'a' * 64)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = 'http://127.0.0.1:' + str(server.server_port)
+        status, headers, _ = deadline_transport('GET', base + '/first', {}, None, time.monotonic() + 20,
+                                                keep=('location',), limit=11)
+        self.assertEqual((status, {key.lower(): value for key, value in headers.items()}),
+                         (302, {'location': 'https://' + HOST + '/download/0'}))
+        status, headers, body = deadline_transport('GET', base + '/file', {}, None, time.monotonic() + 20,
+                                                   keep=('location',), limit=11)
+        self.assertEqual((status, headers, body), (200, {}, b'a' * 11))   # Read stops at the limit; other headers dropped.
 
 
 class ScopeTests(unittest.TestCase):

@@ -16,6 +16,8 @@ MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_CHARS = 20000
 MAX_WORD_XML = 4 * 1024 * 1024
 MAX_NAME = 200
+SCREEN_WINDOW = 4096
+SCREEN_OVERLAP = 1024
 TEXT_SUFFIXES = ('.txt', '.md', '.csv', '.json', '.log')
 WORD_SUFFIX = '.docx'
 _WORD = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
@@ -102,13 +104,24 @@ def extract(name, data):
     raise FileRefused('unsupported file type')
 
 
+def _windows(text):
+    """Overlapping slices: the message-sized checks stay fast on a crafted 20,000 characters (some are quadratic)."""
+    if len(text) <= SCREEN_WINDOW:
+        yield text
+        return
+    for start in range(0, len(text) - SCREEN_OVERLAP, SCREEN_WINDOW - SCREEN_OVERLAP):
+        yield text[start:start + SCREEN_WINDOW]
+
+
 def screened(name, text):
     """True when the name or text may hold a credential or owner secret: the whole file is dropped, never redacted.
 
-    An inspection that exceeds the privacy module's own bounds also drops the file (fail closed).
+    The text is checked in overlapping windows; residual: a credential-bearing construct longer than the overlap that
+    straddles a window edge. An inspection that exceeds the privacy module's own bounds also drops the file.
     """
     try:
-        return any(contains_sensitive_material(value) or contains_known_secret(value) for value in (name, text))
+        return any(contains_sensitive_material(value) or contains_known_secret(value)
+                   for value in (name, *_windows(text)))
     except PrivacyRegistryUnavailable:
         return True
 
