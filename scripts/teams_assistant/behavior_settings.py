@@ -17,7 +17,14 @@ def behavior_revision(config):
 def merge_behavior_settings(config, preferences):
     if not isinstance(config, dict):
         raise ValueError('Invalid private configuration')
-    normalized = _preferences({'reply_behavior': preferences})
+    # Settings an editor does not show (trigger scope, watched repositories, budgets) keep their saved
+    # values; an unreadable saved section is replaced as before.
+    try:
+        saved = _preferences(config)
+    except ValueError:
+        saved = {}
+    merged = {**saved, **preferences} if isinstance(preferences, dict) else preferences
+    normalized = _preferences({'reply_behavior': merged})
     candidate = {**config, 'reply_behavior': normalized}
     candidate['reply_behavior_revision'] = behavior_revision(candidate)
     return candidate

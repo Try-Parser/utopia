@@ -38,6 +38,16 @@ class BehaviorSettingsContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             merge_behavior_settings(config, {'length': 'unlisted'})
 
+    def test_a_partial_save_keeps_saved_settings_the_editor_does_not_show(self):
+        config = {'reply_behavior': {'native_trigger_scope': 'owner_only', 'native_watched_repositories': ['web-api'],
+                                     'length': 'short'}}
+        candidate = merge_behavior_settings(config, {'length': 'detailed'})
+        self.assertEqual(candidate['reply_behavior']['length'], 'detailed')
+        self.assertEqual(candidate['reply_behavior']['native_trigger_scope'], 'owner_only')
+        self.assertEqual(candidate['reply_behavior']['native_watched_repositories'], ['web-api'])
+        unreadable = merge_behavior_settings({'reply_behavior': {'retired_or_unknown': 1}}, {'length': 'short'})
+        self.assertEqual(unreadable['reply_behavior']['native_trigger_scope'], 'anyone')
+
     def test_each_length_has_explicit_distinct_guidance_and_detailed_keeps_evidence_limits(self):
         guides = [reply_length_guidance({'reply_behavior': {'length': value}})
                   for value in self.vectors()['lengths']]
