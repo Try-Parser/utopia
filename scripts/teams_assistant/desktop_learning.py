@@ -21,6 +21,31 @@ def _database(controller, mode):
     return db
 
 
+def review_notes(controller):
+    """Read private recall candidates on the existing controller queue."""
+    from .state import Store
+    db = _database(controller, 'ro')
+    if db is None:
+        return []
+    with closing(db):
+        db.execute('PRAGMA query_only=ON')
+        store = Store.__new__(Store)
+        store.db, store.clock = db, controller.clock
+        return store.learning_review()
+
+
+def forget_notes(controller):
+    """Only change the private recall cutoff; preserve live delivery state."""
+    from .state import Store
+    db = _database(controller, 'rw')
+    if db is None:
+        return
+    with closing(db):
+        store = Store.__new__(Store)
+        store.db, store.clock = db, controller.clock
+        store.forget_learning()
+
+
 def review_lessons(controller):
     from .state import Store
     db = _database(controller, 'ro')

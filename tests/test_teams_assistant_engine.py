@@ -308,7 +308,7 @@ class AssistantTests(unittest.TestCase):
         worker=Assistant(config,self.graph,self.knowledge,self.ai,self.store,clock=lambda:self.now)
         worker.initialize()
         reloader=BehaviorReloader(path,config)
-        worker.before_message=lambda:reloader.refresh(worker)
+        worker.before_message=lambda key=None:reloader.refresh(worker)
         for number in range(2):
             self.store.ingest_event('chat:boundary-'+str(number),[{'id':'boundary-'+str(number),
                 'sender':'colleague','question':'Project status?','created':utc(datetime.fromtimestamp(1010+number,timezone.utc)),

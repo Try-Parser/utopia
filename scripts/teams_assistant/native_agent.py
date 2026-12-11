@@ -106,6 +106,7 @@ class NativeAudit:
         self.invoked = set()   # Every tool kind the run invoked, completed or not (local-write attribution).
         self.identities = {}
         self.terminal = False
+        self.observed = grounding.ObservedResults()   # Memory only, never in summary(); for the grounding review.
 
     def _tool(self, identity, kind, *, completed=False, successful=True, command='', exit_code=None, output=''):
         if not isinstance(identity, str) or not identity or len(identity) > 160:
@@ -165,6 +166,8 @@ class NativeAudit:
                     self._tool(item.get('id'), tool, completed=kind == 'item.completed',
                                successful=success, command=content, exit_code=code,
                                output=item.get('aggregated_output', '') if item_kind == 'command_execution' else json.dumps(item.get('result', {}), ensure_ascii=False))
+                    if kind == 'item.completed' and item_kind in ('command_execution', 'mcp_tool_call'):
+                        self.observed.add(tool, item.get('aggregated_output') if item_kind == 'command_execution' else item.get('result'))
                 elif item_kind not in ('agent_message', 'reasoning', 'todo_list'):
                     # New dynamic/function/collaboration operations must never look like a tool-free turn.
                     self.invoked.add('unknown_item')
@@ -192,6 +195,7 @@ class NativeAudit:
                     output = block.get('content', '')
                     if not isinstance(output, str): output = json.dumps(output, ensure_ascii=False)
                     self._tool(identity, tool, completed=True, successful=not block.get('is_error'), output=output)
+                    self.observed.add(tool, block.get('content', ''))
         elif kind == 'result':
             self.terminal = True
             if event.get('is_error') or event.get('subtype') not in (None, 'success'):
@@ -1208,6 +1212,7 @@ class NativeAgent:
                 wire = json.dumps({'answer': answer, 'metadata': metadata}, ensure_ascii=True, separators=(',', ':'))
                 receipt = Source(source_id, 'Native local-agent completion', wire, '', 'native')
                 session.complete(ordinal, receipt)
+                self.observed = list(result.audit.observed)   # Read by the provider into memory only.
                 return answer, [self._evidence(source_id, metadata)], metadata
         except Exception as error:
             code, detail = hold_reason(error, tried)

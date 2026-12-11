@@ -14,7 +14,7 @@ from teams_assistant.desktop import DesktopController
 from test_teams_assistant_desktop import Child, config
 
 
-class SupervisorTests(unittest.TestCase):
+class SupervisorBase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -51,6 +51,16 @@ class SupervisorTests(unittest.TestCase):
 
     def spawned(self):
         return len(self.children)
+
+    def crashed_and_due(self):
+        self.controller.start()
+        self.running()
+        self.crash()
+        self.controller.snapshot()
+        self.now += 5
+
+
+class SupervisorTests(SupervisorBase):
 
     def test_crash_after_running_restarts_with_backoff_and_recovers(self):
         self.controller.start()
@@ -135,13 +145,6 @@ class SupervisorTests(unittest.TestCase):
             view = self.controller.snapshot()
             self.now += 400
         self.assertEqual((view['label'], self.spawned()), ('Could not start', 2))
-
-    def crashed_and_due(self):
-        self.controller.start()
-        self.running()
-        self.crash()
-        self.controller.snapshot()
-        self.now += 5
 
     def test_restart_inside_starts_own_snapshot_never_spawns_a_second_worker(self):
         self.crashed_and_due()

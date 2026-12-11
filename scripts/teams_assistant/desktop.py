@@ -32,8 +32,9 @@ from .behavior_settings import behavior_revision, behavior_save_enabled
 from .behavior_updates import atomic_write_config, config_edit_lock, read_config_snapshot, save_reply_behavior
 from .membership import MembershipPolicy
 from .desktop_interaction import PanelWheelRouter, history_position, restore_history_position
-from .desktop_learning import LEARNING_COMMANDS, confirm_forget, learning_command, show_learning_review
-from .desktop_supervisor import supervise
+from .desktop_learning import (LEARNING_COMMANDS, confirm_forget, forget_notes, learning_command, review_notes,
+                               show_learning_review)
+from .desktop_supervisor import clear_owner_pause, control, supervise
 from .win32_types import MonitorInfo, MONITOR_INFO_POINTER, Point
 from .characters import character_code, character_picker, load_pose, POSES
 
@@ -718,6 +719,7 @@ class DesktopController:
         self.started = self.clock()
         self.worker = self._spawn('run', 'worker-desktop')
         self.last_error = ''
+        clear_owner_pause(self)   # Only the owner's Start clears a remembered Pause; supervisor restarts never do.
 
     def stop(self):
         if self.worker is not None and self.worker.poll() is None:
@@ -790,29 +792,10 @@ class DesktopController:
         return candidate
 
     def review_learning(self):
-        """Read private recall candidates on the existing controller queue."""
-        from .state import Store
-        path = state_directory(self.path, self._config()) / 'delivery.sqlite3'
-        if not path.is_file():
-            return []
-        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=.5)) as db:
-            db.row_factory = sqlite3.Row
-            db.execute('PRAGMA query_only=ON')
-            store = Store.__new__(Store)
-            store.db, store.clock = db, self.clock
-            return store.learning_review()
+        return review_notes(self)
 
     def forget_learning(self):
-        """Only change the private recall cutoff; preserve live delivery state."""
-        from .state import Store
-        path = state_directory(self.path, self._config()) / 'delivery.sqlite3'
-        if not path.is_file():
-            return
-        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=rw',uri=True,timeout=2)) as db:
-            db.row_factory = sqlite3.Row
-            store = Store.__new__(Store)
-            store.db, store.clock = db, self.clock
-            store.forget_learning()
+        forget_notes(self)
 
     def close(self):
         self.stop()
@@ -884,7 +867,7 @@ class ControllerQueue:
                 elif command in LEARNING_COMMANDS:
                     self.results.put(('learning_review', learning_command(self.controller, command, payload)))
                 elif command != 'snapshot':
-                    getattr(self.controller, command)()
+                    control(self.controller, command)
                 self.results.put(('snapshot', self.controller.snapshot()))
             except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
                 detail = str(error) if isinstance(error, ValueError) else ''
@@ -1741,7 +1724,7 @@ class Companion:
             return
         self.resume_requested = False
         if view['can_start'] and not view['active'] and not chat_login_active(view):
-            self._command('start')
+            self._command('resume')   # Starts only when the owner did not press Pause before this restart.
 
     def show_panel(self, tab):
         self.presence.activity()
@@ -1844,7 +1827,7 @@ class Companion:
         actions.pack(fill='x')
         self.start_button = ttk.Button(actions, text='Start replies', command=lambda: self._command('start'), state='disabled')
         self.start_button.pack(side='left', padx=(0, 6))
-        self.pause_button = ttk.Button(actions, text='Pause replies', command=lambda: self._command('stop'), state='disabled')
+        self.pause_button = ttk.Button(actions, text='Pause replies', command=lambda: self._command('pause'), state='disabled')
         self.pause_button.pack(side='left', padx=(0, 6))
         self.signin_button = ttk.Button(actions, text='Sign in to Microsoft', command=lambda: self._command('sign_in'))
         self.signin_button.pack(side='left')

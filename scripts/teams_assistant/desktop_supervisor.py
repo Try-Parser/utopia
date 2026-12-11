@@ -11,6 +11,39 @@ import subprocess
 from .recovery import Backoff, report_timestamp
 
 RECOVERED_AFTER = 600   # Ten minutes of fresh running resets the restart delays.
+PAUSED_FLAG = 'replies_paused_by_owner'   # In the desktop's private folder; only Pause sets it, only Start clears it.
+
+
+def _paused_flag(controller):
+    return controller.path.parent / PAUSED_FLAG
+
+
+def owner_paused(controller):
+    return _paused_flag(controller).is_file()
+
+
+def clear_owner_pause(controller):
+    try:
+        _paused_flag(controller).unlink(missing_ok=True)
+    except OSError:
+        pass  # Start already happened; an unremovable flag only keeps the next automatic resume paused.
+
+
+def control(controller, command):
+    """Queue commands beyond the controller's own: Pause is remembered, a shortcut or logon resume honours it.
+
+    Quit, close and shutdown call stop() and never set the flag; a crash or sleep cannot either.
+    """
+    if command == 'pause':
+        try:
+            _paused_flag(controller).write_text('paused\n', encoding='utf-8')
+        finally:
+            controller.stop()   # Pause always stops replies, and cancels a due restart, even if the flag write failed.
+    elif command == 'resume':
+        if not owner_paused(controller):
+            controller.start()
+    else:
+        getattr(controller, command)()
 NOT_STARTED = ('Could not start', 'The worker stopped before it was ready. Check the connection and sign-in in Settings.')
 
 

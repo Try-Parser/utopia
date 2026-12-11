@@ -183,7 +183,7 @@ class Assistant:
         self.account_name=self.behavior['display_name']
         self.authenticated_name=''
         self.applied_behavior_revision=behavior_revision(config)
-        self.before_message=self.learning=None   # learning: lesson_learner.LessonLearner, live worker only
+        self.before_message=self.after_message=self.learning=None   # Live worker hooks; learning: lesson_learner
         self.session_started=utc(datetime.fromtimestamp(self.clock(),timezone.utc))
         self.channel_discovery=None
         self._channel_discovery_error=False
@@ -1106,7 +1106,8 @@ class Assistant:
                     browser_required=verdict.get('needs_browser'),
                     needed_accounts=verdict.get('needed_accounts',()),
                     requester=native_requester(row,json.loads(row['destination']),self.user,self.behavior.get('native_owner_user_ids',())))
-                row.update(_evidence=sources,_native=getattr(self.ai,'last_answer_native',False) is True)   # Memory only, never persisted.
+                row.update(_evidence=sources,_native=getattr(self.ai,'last_answer_native',False) is True,   # Memory only,
+                           _observed=tuple(getattr(self.ai,'last_observed',()) or ()))   # never persisted or logged.
             provider=self._produced_by(provider)
         except SensitiveOutput:
             return REFUSAL,True,provider
@@ -1147,7 +1148,7 @@ class Assistant:
         for row in self.store.pending(limit):
             destination=json.loads(row['destination'])
             try:
-                if self.before_message is not None:self.before_message()
+                if self.before_message is not None:self.before_message(row['key'])
                 if row['state']=='uncertain':
                     self.reconcile(row,destination)
                     self._remember_native_learning(row['key'])
@@ -1190,6 +1191,8 @@ class Assistant:
                     state,reason=generation_failure(error,row.get('last_error'))
                     self.store.update(row['key'],state,next_attempt=0 if state=='rejected' else self.clock()+min(900,60*(row['attempts']+1)),
                                       last_error=reason)
+            finally:
+                if self.after_message is not None:self.after_message(row['key'])   # The worker's in-progress mark.
         if self.learning is not None:self.learning.step()   # After delivery; starts or collects one background pass.
 
     def cycle(self):

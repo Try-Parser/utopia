@@ -23,7 +23,7 @@ from teams_assistant.recovery import Backoff, StatusPublisher, PHASES, fresh_hea
 from teams_assistant.behavior import reply_behavior
 from teams_assistant.behavior_settings import behavior_revision
 from teams_assistant.behavior_updates import config_edit_lock, atomic_write_config, read_config_snapshot, BehaviorReloader
-from teams_assistant import org_profile
+from teams_assistant import org_profile, worker_watchdog
 
 
 def hidden_process_options():
@@ -203,6 +203,11 @@ def run_worker(config, root, oauth, knowledge, ai, store, *, once=False, config_
         pass  # A restricted OS probe must not interrupt message delivery.
     backoff=Backoff()
     reloader=BehaviorReloader(config_path,config) if config_path is not None else None
+    try:
+        worker_watchdog.recover_interrupted(store)   # A message that stopped the worker twice is held, not rerun.
+    except Exception:
+        pass  # Unreadable marks never stop replies; the message keeps its normal retry rules.
+    watchdog=worker_watchdog.LoopWatchdog(worker_watchdog.stall_limit(config))
     with StatusPublisher(root,base) as publisher:
         def behavior_status():
             return reloader.status() if reloader else {'applied_behavior_revision':behavior_revision(config),'behavior_reload_error':None}
@@ -219,9 +224,15 @@ def run_worker(config, root, oauth, knowledge, ai, store, *, once=False, config_
                 coverage=assistant.channel_status() if callable(getattr(assistant,'channel_status',None)) else {}
                 return {'channel_access':access if isinstance(access,dict) else {},
                         'channel_discovery':coverage if isinstance(coverage,dict) else {}}
+            watchdog.start()
             def refresh_behavior():
+                watchdog.stamp()   # Loop progress: every pass, every message and every backoff wait.
                 if reloader:publisher.publish(reloader.refresh(assistant))
-            assistant.before_message=refresh_behavior
+            def before_message(key=None):
+                refresh_behavior()
+                if key is not None:worker_watchdog.mark(store,key)
+            assistant.before_message=before_message
+            assistant.after_message=lambda key:worker_watchdog.finished(store)
             if getattr(knowledge,'action_state',None) is not None:
                 # Fill the protected-remote heads cache once at startup (cold sweep of every watched remote),
                 # so a person's first native run only re-reads what changed. Best effort, never blocks startup.
@@ -283,6 +294,7 @@ def run_worker(config, root, oauth, knowledge, ai, store, *, once=False, config_
                         refresh_behavior()
                         time.sleep(min(1,max(0,backoff.next_attempt-time.time())))
         finally:
+            watchdog.stop()
             publisher.publish({'running':False,'state':'stopped'},phase='stopped')
 
 

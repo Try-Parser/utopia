@@ -1066,11 +1066,11 @@ class DesktopTests(unittest.TestCase):
         companion.resume_requested = True
         companion._resume_if_requested(ready)
         companion._resume_if_requested(ready)
-        self.assertEqual(commands, ['start'])
+        self.assertEqual(commands, ['resume'])   # 'resume' honours a remembered Pause.
         for unavailable in (dict(ready, can_start=False), dict(ready, active=True), dict(ready, login_active=True)):
             companion.resume_requested = True
             companion._resume_if_requested(unavailable)
-        self.assertEqual(commands, ['start'])
+        self.assertEqual(commands, ['resume'])
 
     def test_taskbar_identity_uses_fixed_name_and_native_failure_is_nonfatal(self):
         calls = []

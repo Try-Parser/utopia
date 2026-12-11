@@ -1151,7 +1151,7 @@ class LocalAI:
         last_native_note carries the owner-only reason.
         """
         if blocks_request(question):raise SensitiveOutput('Private data request withheld.')
-        self.last_answer_native,self.last_native_note=False,None
+        self.last_answer_native,self.last_native_note,self.last_observed=False,None,()
         owner=isinstance(requester,dict) and requester.get('owner') is True
         prior = self._execution_context(knowledge, request_id, requester)
         if prior.get('read_only') is not False:
@@ -1336,11 +1336,13 @@ class LocalAI:
         if callable(getattr(knowledge,'ticket_history',None)) and knowledge.ticket_keys(question,history):
             try:seeds=tuple(knowledge.ticket_history(question,history))[:16]
             except (OSError,ValueError,TypeError):seeds=()
-        return NativeAgent(self.config,provider,command,private_dir,
-            runner=self.native_runner,**self.native_options).investigate(question,history,images=images,context=context,
+        agent=NativeAgent(self.config,provider,command,private_dir,runner=self.native_runner,**self.native_options)
+        result=agent.investigate(question,history,images=images,context=context,
                 learned_context=learned_context,project_context=project_context,request_id=request_id,requester=requester,reply_lessons=reply_lessons,
                 seed_sources=seeds,conversational=conversational,browser_required=requires_browser,needed_accounts=needed_accounts,
                 tool_server=self._tool_server(knowledge,question,history,request_id))
+        self.last_observed=tuple(getattr(agent,'observed',()))   # This run's tool results: memory only, grounding only.
+        return result
 
     def _codex_brain_ready(self, private_dir):
         """True when Codex may be a brain: enabled, installed, and its rendered guarded policy denies every credential path.
