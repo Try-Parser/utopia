@@ -4,6 +4,7 @@ This never declares the previous operation unsuccessful, changes a row, performs
 a request, or grants access. The runtime supplies complete fresh observations
 and preserves the exact old attempt before releasing a new normal creation.
 """
+import json
 import math
 
 MIN_UNKNOWN_SECONDS=600
@@ -32,3 +33,24 @@ def may_create_fresh(row,observations,now,*,binding_verified,scope_stable):
             return False
         times.append(observation['at'])
     return times[0]<times[1]
+
+
+def judged_row(stored,row,saved):
+    """The row the release rule judges, or None when the store no longer holds that unknown attempt.
+
+    A chat unknown is judged exactly as stored. A channel unknown parked by a callback change keeps
+    its pre-rotation state in pending_callbacks (`saved`) while discovery marks the stored row
+    'rotating'; that one difference is accepted. Any other difference (a retired, renewed or
+    re-attempted row) refuses."""
+    if stored==row:return stored
+    if (isinstance(saved,dict) and stored.get('state')=='rotating' and saved.get('state')==row.get('state')
+            and {**stored,'state':row.get('state')}==row):
+        return row
+    return None
+
+
+def channel_in_scope(resource,recovery_resources):
+    """A channel is a current source when the latest discovery kept it (approved, or held by a partial pass)."""
+    try:listed=json.loads(recovery_resources) if recovery_resources else []
+    except (TypeError,ValueError):return False
+    return isinstance(listed,list) and resource in listed

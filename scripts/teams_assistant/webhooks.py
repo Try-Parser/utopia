@@ -29,7 +29,7 @@ from .channels import channel_resource
 from .relay import QuickTunnel, RelayError
 from .recovery import DELAYS
 from .resource_limits import RETENTION_MAINTENANCE_SECONDS
-from .subscription_recovery import may_create_fresh, MIN_UNKNOWN_SECONDS
+from .subscription_recovery import channel_in_scope, judged_row, may_create_fresh, MIN_UNKNOWN_SECONDS
 from . import upkeep_budget
 
 MAX_BODY = 256 * 1024
@@ -358,21 +358,20 @@ class WebhookRuntime:
 
     def _release_unknown(self,row,old_url):
         """Record a separate fresh attempt; the previous creation stays unknown."""
-        if (not row['resource'].startswith('/chats/') or row['state'] not in ('creating','uncertain')
-                or row['id'] is not None or row['expires']!=0 or row['attempted']<=0
-                or self.clock()-row['attempted']<MIN_UNKNOWN_SECONDS):return False
+        if (not (row['resource'].startswith('/chats/') or channel_resource(row['resource'])) or row['state'] not in ('creating','uncertain')
+                or row['id'] is not None or row['expires']!=0 or row['attempted']<=0 or self.clock()-row['attempted']<MIN_UNKNOWN_SECONDS):return False
         with self._db() as db:
             stored=db.execute('SELECT * FROM subscriptions WHERE resource=?',(row['resource'],)).fetchone()
             metadata={r['key']:r['value'] for r in db.execute("SELECT key,value FROM metadata WHERE key IN ('binding','pending_callbacks')")}
+            scope=db.execute("SELECT value FROM metadata WHERE key='recovery_resources'").fetchone()
         if not stored:return False
         stored=dict(stored)
-        # Pending channels can have a different current state. Chat unknowns
-        # retain their exact row, rather than reconstructing an assumed state.
-        if stored!=row:return False
+        previous=json.loads(metadata.get('pending_callbacks','{}')).get(row['resource'])
+        judged=judged_row(stored,row,previous)   # A parked channel is 'rotating' in the store; its unknown state is saved.
+        if judged is None:return False
         identity=self._identity()
         binding=identity+[self.settings['public_url']]
         if json.loads(metadata.get('binding','null'))!=binding:return False
-        previous=json.loads(metadata.get('pending_callbacks','{}')).get(row['resource'])
         if old_url!=(previous['url'] if previous else binding[3]):return False
         profile=[str(self.private_dir.resolve()),self.path.stat().st_dev,self.path.stat().st_ino]
         config_identity=json.dumps(self.config,sort_keys=True,separators=(',',':'))
@@ -411,10 +410,11 @@ class WebhookRuntime:
                 remote_ids.add(remote['id'])
                 if resource==row['resource']:matches+=1
             observations.append({'complete':True,'owner_verified':True,'target_matches':matches,'at':self.clock()})
-        parts=_parts(row['resource'])
-        chat=graph.get_chat(parts[1])
-        eligible=(isinstance(chat,dict) and chat.get('id')==parts[1] and chat_policy(chat.get('chatType')) is not None)
-        if not may_create_fresh(stored,observations,self.clock(),binding_verified=True,scope_stable=eligible):return False
+        if channel_resource(row['resource']):eligible=channel_in_scope(row['resource'],scope[0] if scope else None)
+        else:
+            parts=_parts(row['resource']);chat=graph.get_chat(parts[1])
+            eligible=(isinstance(chat,dict) and chat.get('id')==parts[1] and chat_policy(chat.get('chatType')) is not None)
+        if not may_create_fresh(judged,observations,self.clock(),binding_verified=True,scope_stable=eligible):return False
         with self._db() as db:
             db.execute('PRAGMA synchronous=FULL')
             db.execute('BEGIN IMMEDIATE')
@@ -424,7 +424,7 @@ class WebhookRuntime:
             if (not current or dict(current)!=stored or current_metadata!=metadata or self._identity()!=identity
                     or current_profile!=profile or self.path.is_symlink() or self.private_dir.is_symlink()
                     or json.dumps(self.config,sort_keys=True,separators=(',',':'))!=config_identity
-                    or not may_create_fresh(stored,observations,self.clock(),binding_verified=True,scope_stable=eligible)
+                    or not may_create_fresh(judged,observations,self.clock(),binding_verified=True,scope_stable=eligible)
                     or db.execute('SELECT 1 FROM metadata WHERE key=?',(key,)).fetchone()):return False
             witness.update(observations=observations,released_at=self.clock(),fresh_attempt_budget=1)
             db.execute('INSERT INTO metadata VALUES(?,?)',(key,json.dumps(witness,separators=(',',':'))))
@@ -817,8 +817,8 @@ class WebhookRuntime:
             self._register(resource, revive=True)
             if resource in pending:
                 with self._db() as db:
-                    db.execute("""UPDATE subscriptions SET state=CASE WHEN state IN ('creating','uncertain','renewing')
-                        THEN state ELSE 'rotating' END,next_attempt=0 WHERE resource=?""",(resource,))
+                    db.execute("""UPDATE subscriptions SET next_attempt=CASE WHEN state IN ('creating','uncertain','renewing','rotating') THEN next_attempt ELSE 0 END,
+                        state=CASE WHEN state IN ('creating','uncertain','renewing') THEN state ELSE 'rotating' END WHERE resource=?""",(resource,))
         with self._db() as db:
             db.executemany("INSERT OR REPLACE INTO metadata VALUES(?,?)", (("discovered", str(self.clock())), ("chat_routing_version", "1"),
                            ("recovery_resources", json.dumps(discovered + held, separators=(",", ":")))))   # Held channels keep their catch-up.
