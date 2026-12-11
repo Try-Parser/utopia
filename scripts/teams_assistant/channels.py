@@ -21,14 +21,14 @@ def channel_resource(resource):
     return isinstance(resource, str) and resource.startswith('/teams/')
 
 
-def _scopes(status):
+def granted_scopes(status):
     value = status.get('scopes', '')
     if isinstance(value, str):return set(value.split())
     if isinstance(value, (tuple, list)) and all(isinstance(item, str) for item in value):return set(value)
     return set()
 
 
-def _status(graph):
+def sign_in_status(graph):
     try:
         value = graph.oauth.status()
         return value if isinstance(value, dict) else {}
@@ -36,14 +36,14 @@ def _status(graph):
         return {}
 
 
-def _revision(graph, status):
+def vault_revision(graph, status):
     """A token-file change can clear a prior denied optional capability."""
     stamp = 0
     try:
         info=graph.oauth.vault.path.stat()
         stamp=(info.st_mtime_ns,info.st_size,info.st_ino)
     except (AttributeError, OSError):pass
-    data = (status.get('signed_in'), status.get('identity_id'), sorted(_scopes(status)), stamp)
+    data = (status.get('signed_in'), status.get('identity_id'), sorted(granted_scopes(status)), stamp)
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:24]
 
 
@@ -87,8 +87,9 @@ class _ChannelClient:
 
 class GraphRouter:
     """Only approved same-owner channel operations use the optional vault."""
-    def __init__(self, base_graph, channel_graph=None):
+    def __init__(self, base_graph, channel_graph=None, file_access=None):
         self.base_graph, self.channel_graph = base_graph, channel_graph
+        self.file_access = file_access   # attachments.FileAccess: the optional files sign-in, or None.
         self._denied = None
         self._proxy = _ChannelClient(self)
         self._bound_owner = None
@@ -113,22 +114,22 @@ class GraphRouter:
         self._bound_owner=identity
         return value
 
-    def owner_identity(self):return self._bound_owner or _status(self.base_graph).get('identity_id')
+    def owner_identity(self):return self._bound_owner or sign_in_status(self.base_graph).get('identity_id')
 
     def channel_access_status(self):
-        base = _status(self.base_graph)
+        base = sign_in_status(self.base_graph)
         if self._bound_owner is not None and base.get('identity_id')!=self._bound_owner:
             return {'state':'wrong_account','missing_scopes':[],
                     'reason':'Restart after changing the chat account.','revision':'changed-chat-owner'}
-        base_scopes = _scopes(base)
+        base_scopes = granted_scopes(base)
         # Existing installations with explicit channel scopes keep their vault.
         legacy = (base.get('signed_in') is True and base.get('identity_id')
                   and CHANNEL_SCOPES.issubset(base_scopes))
         graph = self.base_graph if legacy else self.channel_graph
-        channel = _status(graph) if graph is not None else {}
-        granted = _scopes(channel)
+        channel = sign_in_status(graph) if graph is not None else {}
+        granted = granted_scopes(channel)
         missing = sorted(CHANNEL_SCOPES - granted)
-        revision = _revision(graph, channel) if graph is not None else 'unconfigured'
+        revision = vault_revision(graph, channel) if graph is not None else 'unconfigured'
         if (not base.get('signed_in') or not base.get('identity_id')
                 or not channel.get('signed_in') or not channel.get('identity_id') or missing):
             return {'state':'permission_required', 'missing_scopes':missing or sorted(CHANNEL_SCOPES),
@@ -144,8 +145,8 @@ class GraphRouter:
     def _channel_client(self):
         if self.channel_access_status()['state'] != 'ready':
             raise ApiError('Channel approval is unavailable; ordinary chat access is unchanged', status=403)
-        base = _status(self.base_graph)
-        client=self.base_graph if CHANNEL_SCOPES.issubset(_scopes(base)) else self.channel_graph
+        base = sign_in_status(self.base_graph)
+        client=self.base_graph if CHANNEL_SCOPES.issubset(granted_scopes(base)) else self.channel_graph
         if isinstance(client,GraphClient):client.expected_identity=self.owner_identity()
         return client
 

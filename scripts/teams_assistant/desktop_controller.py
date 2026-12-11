@@ -26,6 +26,7 @@ from .membership import MembershipPolicy
 from .desktop_learning import LEARNING_COMMANDS, forget_notes, learning_command, review_notes
 from .desktop_supervisor import CLI, ROOT, _windows_worker, clear_owner_pause, control, stop_worker, supervise
 from .characters import character_code
+from .desktop_files import read_file_access
 
 
 def read_channel_access(config,state_dir):
@@ -296,6 +297,8 @@ class DesktopController:
         supervise(self, view, status, other_started)   # Restart only a worker that stopped after it was running.
         view['login_active'] = self.login is not None
         view['channel_login_active'] = self.login is not None and self.login_kind=='channels'
+        view['files_login_active'] = self.login is not None and self.login_kind=='files'
+        view['file_access'] = read_file_access(config, state_dir)   # Owner-only 'needs approval' state.
         view['diagnostics'] = read_diagnostics(state_dir, verified_status, self.clock(), view['active'], relay_mode)
         view['diagnostics']+='\n\nChannel access\n'+channel_access_message(channel_access,view['channel_discovery'])
         view['connection_phase'] = phase_label(verified_status) if view['active'] else 'Replies paused'

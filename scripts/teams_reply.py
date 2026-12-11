@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 
-from teams_assistant.graph import ApiError, GraphClient, OAuthClient, TokenVault, CHANNEL_SCOPES
+from teams_assistant.graph import ApiError, GraphClient, OAuthClient, TokenVault, CHANNEL_SCOPES, FILE_SCOPES
 from teams_assistant.knowledge import Knowledge
 from teams_assistant.provider import LocalAI, ProviderError
 from teams_assistant.state import InstanceLock, StateError, Store
@@ -132,36 +132,55 @@ def configure(args,path):
 
 
 def build_graph(config,root,oauth):
-    """Optional channel grants never replace the existing chat credentials."""
+    """Optional channel and file grants never replace the existing chat credentials."""
+    from teams_assistant.attachments import FileAccess
     from teams_assistant.channels import GraphRouter
     channel_config={**config,'graph_scopes':sorted(CHANNEL_SCOPES)}
     channel_oauth=OAuthClient(channel_config,TokenVault(Path(root)/'channel-tokens.dpapi'))
-    return GraphRouter(GraphClient(oauth),GraphClient(channel_oauth))
+    files=GraphClient(OAuthClient({**config,'graph_scopes':sorted(FILE_SCOPES)},TokenVault(Path(root)/'file-tokens.dpapi')))
+    base=GraphClient(oauth)
+    return GraphRouter(base,GraphClient(channel_oauth),file_access=FileAccess(base,files))
 
 
-def login_channels(config,root):
+# Optional sign-ins, each in its own vault: (scopes, vault, lock, what it enables, not-approved message).
+OPTIONAL_SIGN_INS={
+    'channels':(CHANNEL_SCOPES,'channel-tokens.dpapi','channel-login.lock','channel access',
+                'Channel permissions are not approved yet. Complete Microsoft administrator approval, then try again. Chat replies can continue.'),
+    'files':(FILE_SCOPES,'file-tokens.dpapi','file-login.lock','file reading',
+             'File reading is not approved yet. Your organization may need to allow it first. Chat replies can continue.')}
+
+
+def login_optional(config,root,kind):
     """Interactive optional consent, isolated from the running chat worker."""
+    scopes,vault,lock,label,unapproved=OPTIONAL_SIGN_INS[kind]
     root=Path(root)
-    with InstanceLock(root/'channel-login.lock'):
+    with InstanceLock(root/lock):
         base=OAuthClient(config,TokenVault(root/'tokens.dpapi'))
         before=base.status()
         if before.get('signed_in') is not True or not before.get('identity_id'):
-            raise ValueError('Sign in to your Teams chat account before enabling channel access.')
-        channel=OAuthClient({**config,'graph_scopes':sorted(CHANNEL_SCOPES)},
-                            TokenVault(root/'channel-tokens.dpapi'))
-        channel.login()
+            raise ValueError('Sign in to your Teams chat account before enabling '+label+'.')
+        optional=OAuthClient({**config,'graph_scopes':sorted(scopes)},TokenVault(root/vault))
+        optional.login()
         # The expected base identity came from the original Microsoft sign-in.
         # Do not refresh or rewrite its vault while optional consent is running.
         owner=before['identity_id']
-        channel_owner=GraphClient(channel).me().get('id')
+        optional_owner=GraphClient(optional).me().get('id')
         current=base.status()
         if (current.get('signed_in') is not True or current.get('identity_id')!=owner
-                or channel_owner!=owner):
-            raise ValueError('Channel access must use the same Microsoft account as Teams chat. Sign in again with that account.')
-        status=channel.status()
-        if not CHANNEL_SCOPES.issubset(set(str(status.get('scopes','')).split())):
-            raise ValueError('Channel permissions are not approved yet. Complete Microsoft administrator approval, then try again. Chat replies can continue.')
+                or optional_owner!=owner):
+            raise ValueError(label[0].upper()+label[1:]+' must use the same Microsoft account as Teams chat. Sign in again with that account.')
+        status=optional.status()
+        if not scopes.issubset(set(str(status.get('scopes','')).split())):
+            raise ValueError(unapproved)
         return status
+
+
+def login_channels(config,root):
+    return login_optional(config,root,'channels')
+
+
+def login_files(config,root):
+    return login_optional(config,root,'files')
 
 
 def doctor(config,oauth,knowledge,ai,graph=None):
@@ -369,6 +388,8 @@ def main(argv=None):
     setup.add_argument('--replace',action='store_true')
     login=sub.add_parser('login');login.add_argument('--channels',action='store_true',
         help='Request optional channel access into a separate private sign-in; chat replies keep running')
+    login.add_argument('--files',action='store_true',
+        help='Approve reading files people attach to chat messages, in a separate private sign-in; chat replies keep running')
     sub.add_parser('doctor');sub.add_parser('install-startup')
     run=sub.add_parser('run');run.add_argument('--once',action='store_true');run.add_argument('--draft',action='store_true')
     sources=sub.add_parser('search');sources.add_argument('question')
@@ -398,13 +419,14 @@ def main(argv=None):
 def run_command(args,path,config):
     """One CLI command for a loaded configuration, under its installed organization profile."""
     if args.command=='login':
-        if args.channels:
+        if args.channels or args.files:
             root=state_directory(path,config);protect_directory(root)
             identity=registration_key(config)
-            login_channels(config,root)
+            (login_channels if args.channels else login_files)(config,root)
+            what='channel' if args.channels else 'file reading'
             if registration_key(load_config(path))!=identity:
-                raise ValueError('The application registration changed during channel sign-in. Return to the current registration and try again.')
-            print('Optional channel sign-in saved for the same Teams account. Chat sign-in was not changed.')
+                raise ValueError('The application registration changed during '+what+' sign-in. Return to the current registration and try again.')
+            print('Optional '+what+' sign-in saved for the same Teams account. Chat sign-in was not changed.')
             return 0
         with InstanceLock(path.parent/'worker.lock'):
             config=load_config(path)

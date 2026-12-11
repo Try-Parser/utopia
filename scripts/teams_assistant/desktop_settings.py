@@ -6,6 +6,7 @@ from .behavior import reply_behavior as normalized_reply_behavior
 from .behavior_settings import behavior_revision, behavior_save_enabled
 from .desktop_learning import confirm_forget, show_learning_review
 from .desktop_local_ai import build_local_ai_section
+from .desktop_files import build_file_section, render_file_section
 
 # The reply settings this tab shows (build_local_ai_section adds native_trigger_scope). Everything else in
 # reply_behavior (budgets, allowlists, owner ids, model order) is not on the form and keeps its saved value.
@@ -13,13 +14,13 @@ FORM_TEXT_KEYS = ('display_name', 'role', 'tone', 'length', 'clarification', 'ac
                   'acknowledgement_text', 'acknowledgement_delay', 'memory_turns', 'native_timeout_seconds',
                   'native_workspace')
 FORM_SWITCHES = ('direct_messages', 'group_mentions', 'channel_mentions', 'general_chat', 'acknowledgement',
-                 'daily_activity', 'image_analysis', 'reactions', 'selective_replies', 'conversation_learning',
+                 'daily_activity', 'image_analysis', 'attached_files', 'reactions', 'selective_replies', 'conversation_learning',
                  'discover_channels', 'web_research', 'jira_comments', 'code_edits', 'project_checks',
                  'confluence_edits', 'jira_comment_writes', 'jira_issue_writes', 'pr_reviews')
 
 
 def chat_login_active(view):
-    return bool(view.get('login_active') and not view.get('channel_login_active'))
+    return bool(view.get('login_active') and not view.get('channel_login_active') and not view.get('files_login_active'))
 
 
 class BehaviorDraft:
@@ -126,6 +127,7 @@ class ReplyBehaviorTab:
                            ('reactions', 'Use emoji reactions when an acknowledgement fits'),
                            ('selective_replies', 'Choose when to reply, react or stay quiet')):
             ttk.Checkbutton(scope, text=label, variable=self.behavior_vars[key]).pack(anchor='w', pady=3)
+        build_file_section(self, scope)
         ttk.Label(scope, text='A real @mention gets a written reply. Automatic channel discovery uses Microsoft membership and approved work identities; it needs additional Microsoft permission. Personal and unapproved conversations stay excluded.', wraplength=500).pack(fill='x', pady=(6, 8))
         ttk.Label(scope, text='Previous exchanges to remember in the same conversation (1–10)').pack(anchor='w', pady=(6, 4))
         ttk.Spinbox(scope, from_=1, to=10, textvariable=self.behavior_vars['memory_turns'], width=8).pack(anchor='w')
@@ -257,6 +259,7 @@ class ReplyBehaviorTab:
         if not hasattr(self, 'behavior_save_button') or not hasattr(self, 'behavior_work_folders'):
             return
         view = self.view or {}
+        render_file_section(self, view)
         dirty = self.behavior_draft.dirty(self._behavior_signature())
         login = chat_login_active(view)
         enabled = behavior_save_enabled(dirty=dirty, active=bool(view.get('active')),

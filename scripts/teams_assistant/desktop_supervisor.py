@@ -51,6 +51,9 @@ def control(controller, command):
     elif command == 'resume':
         if not owner_paused(controller):
             controller.start()
+    elif command == 'files_sign_in':
+        from .desktop_files import files_sign_in
+        files_sign_in(controller)
     else:
         getattr(controller, command)()
 

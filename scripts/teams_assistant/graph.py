@@ -39,8 +39,8 @@ from .owned_process import owned_process
 GRAPH = "https://graph.microsoft.com/v1.0"
 CHANNEL_WINDOW_SECONDS = 30
 BASE_SCOPES = ("openid", "profile", "offline_access", "User.Read", "Chat.Read", "ChatMessage.Send")
-CHANNEL_SCOPES = {"ChannelMessage.Read.All", "ChannelMessage.Send", "Team.ReadBasic.All",
-                  "Channel.ReadBasic.All", "ChannelMember.Read.All"}
+CHANNEL_SCOPES = {"ChannelMessage.Read.All", "ChannelMessage.Send", "Team.ReadBasic.All", "Channel.ReadBasic.All", "ChannelMember.Read.All"}
+FILE_SCOPES = {"Files.Read.All"}  # Optional attached-file reading: its own vault, never in BASE_SCOPES.
 
 
 class ApiError(Exception):
@@ -72,7 +72,7 @@ def default_transport(method, url, *, headers, body, timeout):
     return status, received, raw
 
 
-def _deadline_transport(method, url, headers, body, deadline):
+def deadline_transport(method, url, headers, body, deadline, keep=(), limit=None):
     # Socket timeouts measure idle time. An owned process also lets the parent
     # cancel resolution, TLS, response headers or a body that never goes idle.
     helper = Path(__file__).with_name('graph_http.py').resolve()
@@ -80,7 +80,7 @@ def _deadline_transport(method, url, headers, body, deadline):
     if os.name == 'nt' and executable.name.lower() == 'pythonw.exe':
         executable = executable.with_name('python.exe')
     command = [str(executable), '-I', '-S', '-B', str(helper)]
-    envelope = json.dumps([method, url, headers, body is not None, deadline]).encode()
+    envelope = json.dumps([method, url, headers, body is not None, deadline, list(keep), limit]).encode()  # keep: extra headers
     wire = envelope + b'\n' + (body or b'')
     env = os.environ.copy()
     env.pop('SSLKEYLOGFILE', None)
@@ -122,7 +122,7 @@ def _json_call(transport, method, url, *, headers=None, body=None, write=False, 
     timeout=_remaining_timeout(deadline)
     try:
         if deadline is not None and transport is default_transport:
-            status, response_headers, raw = _deadline_transport(method, url, headers or {}, body, deadline)
+            status, response_headers, raw = deadline_transport(method, url, headers or {}, body, deadline)
         else:
             status, response_headers, raw = transport(method, url, headers=headers or {}, body=body, timeout=timeout)
     except RequestDeadline:
@@ -321,7 +321,7 @@ class OAuthClient:
         self.client_id = _uuid(config.get("client_id"))
         self.tenant_id = _uuid(config.get("tenant_id"))
         extra = config.get("graph_scopes", [])
-        if not isinstance(extra, (list, tuple)) or any(item not in CHANNEL_SCOPES for item in extra):
+        if not isinstance(extra, (list, tuple)) or any(item not in CHANNEL_SCOPES | FILE_SCOPES for item in extra):
             raise ApiError("Unsupported additional Microsoft Graph scope")
         self.scopes = tuple(dict.fromkeys((*BASE_SCOPES, *extra)))
         self.authority = "https://login.microsoftonline.com/" + self.tenant_id + "/oauth2/v2.0"

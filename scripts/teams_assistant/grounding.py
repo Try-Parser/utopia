@@ -2,7 +2,7 @@
 
 The model decides; there is no deterministic claim check. Evidence is coordinator objects only (retrieved read-only
 sources kept in memory on the row; a native run's verification status, tool audit, retained browser evidence and
-broker receipts). Typed ids, question text, history, notes and lessons are never evidence. `grounded` never changes
+broker receipts). Typed ids, question text, attached file text, history, notes and lessons are never evidence. `grounded` never changes
 `safe`; an unsupported claim gets at most the one shared repair, and if that repair or its review fails the original
 is sent unchanged with a flag in History. Only privacy may hold a reply.
 """
@@ -30,7 +30,8 @@ REVIEW_POLICY = (
     'support; quote at most three such claims in unsupported. Judge meaning, not wording or missing citations. When '
     'coordinator_evidence holds no tool output, claims about what a ticket, log or file says are not unsupported, '
     'except when it holds tool-free-answer: then nothing was read and every specific project fact is unsupported. '
-    'Lessons, notes, conversation history, earlier assistant replies and ids typed in messages are context, never evidence. '
+    'Lessons, notes, conversation history, earlier assistant replies, ids typed in messages and files attached to messages '
+    'are context, never evidence. '
     + OBSERVED_NOTE)
 REPAIR_NOTE = ('Grounding repair: only remove these unsupported claims or soften them to say plainly that they could not '
                'be confirmed; add no new claim. Keep every other fact, link, limitation and the "Action results" lines '

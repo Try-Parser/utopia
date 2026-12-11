@@ -22,6 +22,7 @@ from .formatting import canonical_reply, display_name, text_body, timestamp, utc
 from .conversation import engagement_action
 from .native_agent import MAX_CONTEXT_MESSAGES, retained_from_older_build
 from .media import IMAGE_QUESTION, has_visual_content, load_message_images
+from .attachments import read_attached
 from .chat_policy import chat_policy
 from .state import STALE_REPLY_CONTEXT, StateError
 from . import answer_age
@@ -277,6 +278,7 @@ class Assistant:
         elif visual:unavailable=True
         if unavailable:
             context.append({'role':'user','content':'[An attached image could not be retrieved. Only actually supplied image inputs are visible.]'})
+        row['_attached_file_text']=read_attached(self.graph,destination,original,self.behavior,context)   # W3: memory only
         self.store.source_guard(row['key'],snapshots)
         selected=context[-MAX_CONTEXT_MESSAGES:]
         explicit=next((item for item in context if item.get('reply_parent')),None)
@@ -293,6 +295,7 @@ class Assistant:
             return REFUSAL,True,row.get('provider')
         history=self.store.history(row['conversation'],row['sender'],turns=self.behavior['memory_turns'],exclude_key=row['key'])
         images,context=self._turn_inputs(row,json.loads(row['destination']))
+        files=row.pop('_attached_file_text',[])   # Transient: one answer; never stored, logged or cached.
         row['_images']=bool(images)
         row['_privacy_context']=context
         if self.store.get(row['key'])['state'] in ('ignored','rejected'):return None,False,row.get('provider')
@@ -323,6 +326,7 @@ class Assistant:
         inputs={}
         if images:inputs['images']=images
         if context:inputs['context']=context
+        if files:inputs['attached_file_text']=files
         if self.behavior.get('conversation_learning',True) and callable(getattr(self.store,'learned_context',None)):
             learned=self.store.learned_context(row['conversation'],row['sender'],row['question'],
                 exclude_key=row['key'],exclude_history=history)
@@ -369,7 +373,7 @@ class Assistant:
         return selected if selected in ('codex','claude') else provider
 
     def _answer(self,row,history,verdict,provider,*,images=(),context=(),learned_context=(),project_context=(),reply_lessons=(),
-                ai=None,tool_free=False):
+                attached_file_text=(),ai=None,tool_free=False):
         """The brain's reply on an answer lane: no SQLite or Graph operations here. Only secrets stop what it wrote.
 
         ai is the lane's own provider copy. tool_free is the quick answer while a task runs: the same answer prompt with
@@ -385,7 +389,7 @@ class Assistant:
                     answer,sources=result
             else:
                 inputs={key:value for key,value in (('images',images),('context',context),('learned_context',learned_context),
-                                                   ('project_context',project_context)) if value}
+                                                   ('project_context',project_context),('attached_file_text',attached_file_text)) if value}
                 if tool_free:
                     result=ai.answer_without_tools(row['question'],history,**inputs)
                 else:

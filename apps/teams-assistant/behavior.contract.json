@@ -20,6 +20,7 @@
     "work_folders": [],
     "acknowledgement_mode": "natural",
     "image_analysis": true,
+    "attached_files": false,
     "reactions": true,
     "selective_replies": true,
     "conversation_learning": true,

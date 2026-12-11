@@ -549,7 +549,7 @@ class ReplayAI(LocalAI):
             self._failure(_failure_event(error,'readonly_reconciliation',
                 read_calls=self._read_gateway.read_calls if self._read_gateway is not None else 0))
             raise
-    def _native_run(self,question,knowledge,history,*,images,context,learned_context,project_context,request_id,requester,conversational=False,browser_required=None,needed_accounts=(),reply_lessons=()):
+    def _native_run(self,question,knowledge,history,*,images,context,learned_context,project_context,request_id,requester,conversational=False,browser_required=None,needed_accounts=(),reply_lessons=(),attached_file_text=()):
         if browser_required is not None and type(browser_required) is not bool:raise ProviderError('Invalid browser work intent.')
         self.world.set_requester(requester['name'],requester['url'] or '')
         agent=ReplayNativeAgent(self.config,self.client.command,self.private_dir,self.world,self.client)
@@ -558,7 +558,7 @@ class ReplayAI(LocalAI):
         try:
             result=agent.investigate(question,history,images=images,context=context,learned_context=learned_context,
                 project_context=project_context,request_id=request_id,requester=requester,conversational=conversational,
-                browser_required=browser_required is True,needed_accounts=needed_accounts,tool_server=server)
+                browser_required=browser_required is True,needed_accounts=needed_accounts,tool_server=server,attached_file_text=attached_file_text)
         except Exception as error:
             if not agent.failure_events:self._failure(_failure_event(error,'native_outcome'))
             raise

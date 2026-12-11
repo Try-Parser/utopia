@@ -10,7 +10,7 @@ import threading
 
 from .resource_limits import LOG_BACKUPS, LOG_MAX_BYTES
 
-LOG_STEMS = frozenset(('worker-desktop', 'login-desktop', 'login-channels'))
+LOG_STEMS = frozenset(('worker-desktop', 'login-desktop', 'login-channels', 'login-files'))
 READ_BYTES = 64 * 1024
 
 

@@ -15,7 +15,7 @@ class BehaviorTests(unittest.TestCase):
     def vectors(self):
         raw = (ROOT / 'apps/teams-assistant/behavior.contract.json').read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         '298f3f2268eda151628dc48935e53fe6eb464abc5509f691db25c2f11827d52f')
+                         '2fe2dac7f6c17ada5143cfbff63f85279764b01583d3fc5c64ad1298fed1a8c8')
         return json.loads(raw)
 
     def test_defaults_and_fixed_work_status_vectors(self):

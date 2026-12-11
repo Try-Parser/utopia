@@ -30,6 +30,8 @@ DEFAULTS = {
     'work_folders': [],
     'acknowledgement_mode': 'natural',
     'image_analysis': True, 'reactions': True, 'selective_replies': True,
+    # Text of files a sender attaches in a chat (W3): off until the owner allows it and approves file reading.
+    'attached_files': False,
     'conversation_learning': True,
     'discover_channels': False,
     'web_research': True, 'jira_comments': True,
@@ -67,7 +69,7 @@ _CHOICES = {'tone': ('natural', 'professional', 'direct'),
             'native_trigger_scope': ('anyone', 'owner_only')}
 _BOOLEANS = ('direct_messages', 'group_mentions', 'channel_mentions',
              'general_chat', 'acknowledgement', 'daily_activity',
-             'image_analysis', 'reactions', 'selective_replies', 'conversation_learning', 'discover_channels',
+             'image_analysis', 'attached_files', 'reactions', 'selective_replies', 'conversation_learning', 'discover_channels',
              'web_research', 'jira_comments', 'code_edits', 'project_checks',
              'confluence_edits', 'jira_comment_writes', 'jira_issue_writes', 'pr_reviews')
 

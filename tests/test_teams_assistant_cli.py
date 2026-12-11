@@ -112,7 +112,7 @@ class ConfigurationTests(unittest.TestCase):
         expected=state_directory(self.path,json.loads(self.path.read_text()))
         self.assertEqual(locks,[self.root/'worker.lock'])
         self.assertEqual([call.args[0] for call in vault.call_args_list],
-                         [expected/'tokens.dpapi',expected/'channel-tokens.dpapi'])
+                         [expected/'tokens.dpapi',expected/'channel-tokens.dpapi',expected/'file-tokens.dpapi'])
         self.assertEqual(oauth.call_args.args[0]['state_dir'],str(expected))
         self.assertEqual(runtime_type.call_args.args[-1],expected)
         self.assertTrue((expected/'delivery.sqlite3').exists());self.assertTrue((expected/'status.json').exists())
@@ -187,7 +187,7 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(teams_reply.main(['--config',str(self.path),'doctor']),0)
         expected=state_directory(self.path,json.loads(self.path.read_text()))
         self.assertEqual([call.args[0] for call in vault.call_args_list],
-                         [expected/'tokens.dpapi',expected/'channel-tokens.dpapi'])
+                         [expected/'tokens.dpapi',expected/'channel-tokens.dpapi',expected/'file-tokens.dpapi'])
         oauth.return_value.login.assert_not_called();doctor.assert_called_once()
 
     def test_optional_channel_login_uses_separate_vault_and_lock_without_refreshing_chat(self):

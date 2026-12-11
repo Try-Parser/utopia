@@ -16,7 +16,7 @@ IMAGE_CHECK_UNAVAILABLE="I couldn't finish checking that image. Please paste the
 IMAGE_LOAD_NOTE='[An attached image could not be loaded. Answer the text and links; at most mention briefly that the attached image could not be loaded.]'
 _HOSTED_IMAGE=re.compile(r'https://graph\.microsoft\.com/(?:v1\.0|beta)/(?:chats|teams)/[^?#\s]*/hostedContents/[^/?#\s]+/\$value\Z',re.I)
 _DECORATION=re.compile(r'emoji|emoticon|sticker|animated|preview|thumbnail|card',re.I)
-_IMAGE_NAME=('.png','.jpg','.jpeg','.gif','.webp')
+IMAGE_NAMES=('.png','.jpg','.jpeg','.gif','.webp')
 
 
 class _Images(HTMLParser):
@@ -39,7 +39,7 @@ def _attached_image(item):
     if not isinstance(item,dict):return False
     kind=str(item.get('contentType','')).lower()
     if kind.startswith('image/'):return True
-    return kind=='reference' and str(item.get('name','')).lower().endswith(_IMAGE_NAME)
+    return kind=='reference' and str(item.get('name','')).lower().endswith(IMAGE_NAMES)
 
 
 def has_visual_content(message):
