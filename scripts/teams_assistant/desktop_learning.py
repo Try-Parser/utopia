@@ -193,7 +193,7 @@ def show_learning_review(companion, value):
         tree.bind('<<TreeviewSelect>>', lambda event: _chosen(companion))
         window.bind('<Escape>', lambda event: window.withdraw())
         if os.name == 'nt':
-            from .desktop import ICON
+            from .desktop_visuals import ICON
             if ICON.exists():
                 try:
                     window.iconbitmap(str(ICON))

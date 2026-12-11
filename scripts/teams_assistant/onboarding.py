@@ -14,9 +14,9 @@ from .behavior_updates import config_edit_lock, read_config_snapshot, atomic_wri
 from .profiles import registration_key, state_directory
 from .state import InstanceLock
 from .characters import STYLES, character_code, character_picker
+from .desktop_visuals import ICON
 
 ASSETS = Path(__file__).resolve().parents[2] / 'apps' / 'teams-assistant' / 'assets'
-ICON = ASSETS / 'logo.ico'
 
 
 def _uuid(value):

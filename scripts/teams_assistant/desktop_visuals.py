@@ -1,8 +1,11 @@
 """Native speech balloon and cosmetic motion; no account or network access."""
 import math
 import os
+from pathlib import Path
 
 from .win32_types import MonitorInfo, MONITOR_INFO_POINTER, Point
+
+ICON = Path(__file__).resolve().parents[2] / 'apps' / 'teams-assistant' / 'assets' / 'logo.ico'
 
 
 TRANSPARENT = '#010101'

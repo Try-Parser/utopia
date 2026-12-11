@@ -14,7 +14,8 @@ import sys
 import time
 
 from .state import StateError
-from .desktop_visuals import SCREEN_MARGIN, SpeechBalloon, TRANSPARENT, double_click_interval, initial_character_position, inset, monitor_workarea
+from .desktop_visuals import (ICON, SCREEN_MARGIN, SpeechBalloon, TRANSPARENT, double_click_interval,
+                              initial_character_position, inset, monitor_workarea)
 from .desktop_presence import CompanionPresence, PointerGesture
 from .desktop_diagnostics import active_history_row, display_sender, retry_reason, retry_time, retrying_generation
 from .desktop_interaction import PanelWheelRouter, history_position, restore_history_position
@@ -30,7 +31,6 @@ from .characters import character_code, character_picker, load_pose, POSES
 ROOT = Path(__file__).resolve().parents[2]
 ASSET = ROOT / 'apps' / 'teams-assistant' / 'assets' / 'chibi.png'
 LOGO = ASSET.with_name('logo.png')
-ICON = ASSET.with_name('logo.ico')
 APP_USER_MODEL_ID = 'Utopia.TeamsChibiAssistant'
 
 
