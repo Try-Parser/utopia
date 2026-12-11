@@ -15,19 +15,15 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import example_organization  # noqa: F401  Installs the neutral example organization profile.
 from teams_assistant.desktop import (APP_USER_MODEL_ID, BehaviorDraft, Companion, DesktopController, ControllerQueue,
-    active_history_row, desktop_arguments, display_sender, message_notification,
-    photo_visible_bounds, clean_character_photo, initial_character_position, companion_style,
-    set_taskbar_identity, channel_access_message)
-from teams_assistant.desktop_controller import save_settings, summarize, validated_settings
-from teams_assistant.desktop_diagnostics import read_history, safe_text
+    desktop_arguments, message_notification, photo_visible_bounds, clean_character_photo, set_taskbar_identity)
+from teams_assistant.desktop_controller import channel_access_message, companion_style, save_settings, summarize, validated_settings
+from teams_assistant.desktop_diagnostics import active_history_row, display_sender, read_history, safe_text
 from teams_assistant.desktop_supervisor import CLI
-from teams_assistant.desktop_visuals import clamp_position, clamp_visual_position
+from teams_assistant.desktop_visuals import clamp_position, clamp_visual_position, initial_character_position, motion_frame
 from teams_assistant.privacy import WITHHELD
 from teams_assistant.behavior import reply_behavior as normalized_reply_behavior
-from teams_assistant.state import Store
-from teams_assistant.state import InstanceLock
+from teams_assistant.state import InstanceLock, Store
 from teams_assistant.profiles import registration_key, state_directory
-from teams_assistant.desktop_visuals import motion_frame
 from teams_assistant.behavior_settings import behavior_revision
 from teams_assistant.behavior_updates import config_edit_lock
 
