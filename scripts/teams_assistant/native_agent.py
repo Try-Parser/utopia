@@ -33,7 +33,7 @@ from .action_state import ActionSession, retained_attempt
 from .behavior import behavior_prompt, reply_behavior
 from . import grounding, native_audit, native_isolation, native_watch, owner_memory, native_diagnostics
 from .conversation import validate_images
-from .knowledge import Source, _has_symlink
+from .sources import Source, has_symlink
 from .native_delivery import INACCESSIBLE, DeliveryBroker, DeliveryError
 from .native_guard import DELIVERY_KINDS, GuardRefusal, attribution, is_protected_branch, protected_patterns, validate_delivery
 from . import lessons, org_profile
@@ -325,13 +325,13 @@ def _workspace(config):
     value = preferences.get('native_workspace', '')
     if value:
         result = Path(value).expanduser()
-        if not result.is_absolute() or not result.is_dir() or _has_symlink(result):
+        if not result.is_absolute() or not result.is_dir() or has_symlink(result):
             raise NativeAgentError('The selected native workspace is unavailable.')
         return result.resolve()
     # Then the organization's work collection (organization.work_collection); generic folders are the last fallback.
     collection = org_profile.active().work_collection
     for path in (*((collection,) if collection is not None else ()), Path.home() / 'Desktop', Path.home()):
-        if path.is_dir() and not _has_symlink(path):
+        if path.is_dir() and not has_symlink(path):
             return path.resolve()
     raise NativeAgentError('A native work collection could not be found.')
 
@@ -781,7 +781,7 @@ class NativeAgent:
             raise NativeAgentError('Native provider selection is invalid.')
         self.provider, self.command = provider, list(command)
         self.private_dir = Path(private_dir)
-        if not self.private_dir.is_absolute() or _has_symlink(self.private_dir):
+        if not self.private_dir.is_absolute() or has_symlink(self.private_dir):
             raise NativeAgentError('Native private task storage is unavailable.')
         self.private_dir.mkdir(parents=True, exist_ok=True)
         self.runner = runner
@@ -1426,7 +1426,7 @@ class NativeAgent:
             args += ['--mcp-config', str(bot_mcp)]  # Adds the bot-owned servers; the owner's own configuration stays.
         for folder in self.preferences.get('work_folders', []):
             root = Path(folder)
-            if root.is_absolute() and root.is_dir() and not _has_symlink(root): args += ['--add-dir', str(root.resolve())]
+            if root.is_absolute() and root.is_dir() and not has_symlink(root): args += ['--add-dir', str(root.resolve())]
         if images:
             args += ['--input-format', 'stream-json']
             content = [{'type': 'text', 'text': prompt}]

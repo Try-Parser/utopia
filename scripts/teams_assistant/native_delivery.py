@@ -27,7 +27,7 @@ import urllib.parse
 import urllib.request
 
 from . import org_profile
-from .knowledge import MAX_JSON, _NoRedirect, _bitbucket_origin, _has_symlink
+from .sources import MAX_JSON, NoRedirect, bitbucket_origin, has_symlink
 from .native_guard import (GuardRefusal, commit_deletion_findings, is_protected_branch,
                            normalize_branch, parse_push_refspec, protected_patterns, validate_delivery)
 from .privacy import contains_sensitive_material
@@ -89,14 +89,14 @@ class DeliveryError(RuntimeError):
 def _opener():
     # No environment proxy and no redirects: the Authorization header goes only
     # to the fixed TLS origin it was built for.
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect()).open
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open
 
 
 def read_credential_values(path) -> dict:
     """Parent-only bounded KEY=VALUE store reader; never expose its result to a model."""
     try:
         path = Path(path).expanduser().absolute()
-        if _has_symlink(path) or not path.is_file() or path.stat().st_size > MAX_CREDENTIAL_FILE:
+        if has_symlink(path) or not path.is_file() or path.stat().st_size > MAX_CREDENTIAL_FILE:
             raise ValueError
         values = {}
         for line in path.read_bytes().decode('utf-8-sig').split('\n'):
@@ -172,7 +172,7 @@ class DeliveryBroker:
     def __init__(self, private_dir: Path, preferences: dict, *, credentials=read_delivery_credentials,
                  runner=subprocess.run, http=urllib.request.urlopen, clock=time.time, remote_resolver=None):
         self.private_dir = Path(private_dir)
-        if not self.private_dir.is_absolute() or _has_symlink(self.private_dir):
+        if not self.private_dir.is_absolute() or has_symlink(self.private_dir):
             raise DeliveryError('Delivery state must use a safe local directory.')
         self.preferences = dict(preferences or {})
         self.patterns = protected_patterns(self.preferences)
@@ -203,7 +203,7 @@ class DeliveryBroker:
             hooks = self.root / 'hooks'
             for folder in (self.root, hooks, self.root / 'template', self.root / 'quarantine'):
                 folder.mkdir(parents=True, exist_ok=True)
-                if _has_symlink(folder) or not folder.is_dir():
+                if has_symlink(folder) or not folder.is_dir():
                     raise OSError
             package_root = Path(__file__).resolve().parents[1]
             files = {self.root / 'askpass.sh': ASKPASS, hooks / 'pre-push-check.py': PRE_PUSH.format(package_root=str(package_root)),
@@ -216,7 +216,7 @@ class DeliveryBroker:
                          '[http]\n\tfollowRedirects = false\n[gc]\n\tauto = 0\n',
                          '[init]\n\ttemplateDir = ' + (self.root / 'template').as_posix() + '\n'))}
             for path, content in files.items():
-                if _has_symlink(path) or (path.exists() and not path.is_file()):
+                if has_symlink(path) or (path.exists() and not path.is_file()):
                     raise OSError
                 path.write_text(content, encoding='utf-8', newline='\n')
                 if path.suffix != '.py' and path.name != 'gitconfig':
@@ -264,19 +264,19 @@ class DeliveryBroker:
         candidates = []
         for folder in self.preferences.get('work_folders', []):
             root = Path(folder)
-            if root.is_absolute() and root.is_dir() and not _has_symlink(root):
+            if root.is_absolute() and root.is_dir() and not has_symlink(root):
                 candidates.append(root)
                 try:
-                    candidates.extend(sorted(item for item in root.iterdir() if item.is_dir() and not _has_symlink(item))[:200])
+                    candidates.extend(sorted(item for item in root.iterdir() if item.is_dir() and not has_symlink(item))[:200])
                 except OSError:
                     pass
         for root in candidates:
             # Per-run agent clones are `git clone --shared` (objects/info/alternates);
             # they are agent-writable, so their config is never a source of truth.
-            if not (root / '.git').is_dir() or _has_symlink(root / '.git') or (root / '.git' / 'objects' / 'info' / 'alternates').exists():
+            if not (root / '.git').is_dir() or has_symlink(root / '.git') or (root / '.git' / 'objects' / 'info' / 'alternates').exists():
                 continue
             try:
-                origin = _bitbucket_origin(self._git('config', '--local', '--get', 'remote.origin.url', git_dir=root / '.git'))
+                origin = bitbucket_origin(self._git('config', '--local', '--get', 'remote.origin.url', git_dir=root / '.git'))
             except DeliveryError:
                 continue
             if origin and origin.lower() == 'https://bitbucket.org/' + _workspace() + '/' + repository:
@@ -303,7 +303,7 @@ class DeliveryBroker:
 
     def _quarantine(self, repository):
         path = self.root / 'quarantine' / (repository + '.git')
-        if _has_symlink(path) or (path.exists() and not (path / 'HEAD').is_file()):
+        if has_symlink(path) or (path.exists() and not (path / 'HEAD').is_file()):
             raise DeliveryError('Delivery quarantine is unavailable.')
         if not path.exists():
             self._git('init', '--bare', '--quiet', '--template=' + (self.root / 'template').as_posix(), str(path),
@@ -357,7 +357,7 @@ class DeliveryBroker:
         if spec['force'] or spec['delete'] or spec['dst'] != branch:
             raise GuardRefusal('Only a single non-forced branch update is delivered.')
         clone = Path(clone_path)
-        if not clone.is_absolute() or _has_symlink(clone) or not (clone / '.git').is_dir() or _has_symlink(clone / '.git'):
+        if not clone.is_absolute() or has_symlink(clone) or not (clone / '.git').is_dir() or has_symlink(clone / '.git'):
             raise GuardRefusal('The agent clone must be a plain local repository.')
         self._prepare()
         url = self._remote(repository)

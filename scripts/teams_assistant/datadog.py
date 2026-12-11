@@ -18,7 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .knowledge import Source, _clean, _read_file
+from .sources import Source, clean, read_file
 from .privacy import contains_sensitive_material
 
 
@@ -117,7 +117,7 @@ def _message(value):
     text = str(value or "")[:4000]
     if PAYLOAD.search(text) or text.lstrip().startswith(("{", "[")):
         return "[message omitted: potentially sensitive payload]"
-    text = _clean(text, 900)
+    text = clean(text, 900)
     text = re.sub(r"https?://\S+|[A-Za-z]:[\\/]Users[\\/]\S+|/home/\S+", "[private location]", text)
     text = re.sub(r"(?<!\w)(?:\+?\d[\d ()-]{7,}\d)(?!\w)|\b(?:\d{1,3}\.){3}\d{1,3}\b", "[number or address]", text)
     text = re.sub(r"\b[A-Za-z0-9_-]{32,}\b", "[opaque value]", text)
@@ -429,7 +429,7 @@ class Datadog:
         path = Path(value).expanduser().absolute()
         if any(path.resolve().is_relative_to(root) for root in self.private_roots):
             raise _Failure("private_credential_store_required", "unconfigured")
-        store = json.loads(_read_file(path, path.parent, MAX_STORE).decode("utf-8-sig"))
+        store = json.loads(read_file(path, path.parent, MAX_STORE).decode("utf-8-sig"))
         entries = store.get("mcpOAuth", {})
         if not isinstance(entries, dict):
             raise _Failure("reconnect_required", "auth_required")
@@ -560,7 +560,7 @@ class Datadog:
         params = {"query": query, "from_ts": int(start * 1000), "to_ts": int(end * 1000)}
         url = APP_URL + ("/apm/traces" if kind == "spans" else "/logs") + "?" + urllib.parse.urlencode(params)
         text = f"Read-only Datadog {kind} sample, not an exhaustive incident conclusion. Search window {_iso(start)} to {_iso(end)}.\n" + "\n".join(details)
-        return Source("datadog-" + identity, _clean(f"Datadog {kind}: {service} / {status}", 200), _clean(text, 2200), url, "datadog")
+        return Source("datadog-" + identity, clean(f"Datadog {kind}: {service} / {status}", 200), clean(text, 2200), url, "datadog")
 
     def search(self, question, jira_sources=()):
         if not isinstance(question, str) or len(question) > 12000:

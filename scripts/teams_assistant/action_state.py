@@ -15,7 +15,7 @@ import stat
 import time
 
 from . import org_profile
-from .knowledge import Source, _has_symlink
+from .sources import Source, has_symlink
 from .privacy import contains_sensitive_material, contains_sensitive_configuration
 
 
@@ -45,12 +45,12 @@ class ActionStateError(ValueError):
 
 
 def _regular(path):
-    if _has_symlink(path):
+    if has_symlink(path):
         raise ActionStateError('Private action state cannot use linked or nonregular files.')
     if not path.exists():
         return
     info = path.stat(follow_symlinks=False)
-    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or _has_symlink(path)
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or has_symlink(path)
             or getattr(info, 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400)):
         raise ActionStateError('Private action state cannot use linked or nonregular files.')
 
@@ -59,10 +59,10 @@ def _regular(path):
 def _database(private_dir):
     try:
         root = Path(private_dir)
-        if not root.is_absolute() or _has_symlink(root):
+        if not root.is_absolute() or has_symlink(root):
             raise ActionStateError('Private action state must use a safe local directory.')
         root.mkdir(parents=True, exist_ok=True)
-        if _has_symlink(root) or not root.is_dir():
+        if has_symlink(root) or not root.is_dir():
             raise ActionStateError('Private action state must use a safe local directory.')
         path = root / 'actions.sqlite3'
         for name in (path, Path(str(path) + '-journal'), Path(str(path) + '-wal'), Path(str(path) + '-shm')):
@@ -279,7 +279,7 @@ def private_identity_key(private_dir, *, create=False):
             raise ActionStateError('The private action identity key is unavailable; reconciliation is required.')
         return row[0]
     try:
-        if type(create) is not bool or not root.is_absolute() or _has_symlink(root) or not path.is_file():
+        if type(create) is not bool or not root.is_absolute() or has_symlink(root) or not path.is_file():
             raise ActionStateError('Private action identity requires an existing owned ledger.')
         _regular(path)
         with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=5)) as db:
@@ -412,7 +412,7 @@ def retained_attempt(private_dir, request_id, *, native_only=False):
             or any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF for c in request_id)):
         raise ActionStateError('A trusted incoming action identity is required.')
     root = Path(private_dir)
-    if not root.is_absolute() or _has_symlink(root):
+    if not root.is_absolute() or has_symlink(root):
         raise ActionStateError('Private action state must use a safe local directory.')
     path = root / 'actions.sqlite3'
     if not path.exists():
@@ -447,7 +447,7 @@ def discard_native_completion(private_dir, request_id):
     receipts), and no earlier discard exists (the 'discarded' row is the once-only marker).
     """
     root = Path(private_dir)
-    if (not isinstance(request_id, str) or not request_id or not root.is_absolute() or _has_symlink(root)
+    if (not isinstance(request_id, str) or not request_id or not root.is_absolute() or has_symlink(root)
             or not (root / 'actions.sqlite3').exists()):
         return False
     request = hashlib.sha256(request_id.encode('utf-8')).hexdigest()
@@ -489,7 +489,7 @@ def release_native_startup(private_dir, request_id):
     may recover without consuming the one permitted no-action completion rerun.
     """
     root = Path(private_dir)
-    if (not isinstance(request_id, str) or not request_id or not root.is_absolute() or _has_symlink(root)
+    if (not isinstance(request_id, str) or not request_id or not root.is_absolute() or has_symlink(root)
             or not (root / 'actions.sqlite3').exists()):
         return False
     request = hashlib.sha256(request_id.encode('utf-8')).hexdigest()
@@ -508,7 +508,7 @@ def held_reason(private_dir, request_id):
     """The recorded reason the latest held action of this request stopped, or None (read-only)."""
     root = Path(private_dir)
     path = root / 'actions.sqlite3'
-    if (not isinstance(request_id, str) or not request_id or not root.is_absolute() or _has_symlink(root) or not path.exists()):
+    if (not isinstance(request_id, str) or not request_id or not root.is_absolute() or has_symlink(root) or not path.exists()):
         return None
     try:
         _regular(path)
@@ -571,7 +571,7 @@ def jenkins_resolution(private_dir, controller, job, queue_id):
     identity = _jenkins_binding(controller, job, queue_id)
     root = Path(private_dir)
     path = root / 'actions.sqlite3'
-    if not root.is_absolute() or _has_symlink(root):
+    if not root.is_absolute() or has_symlink(root):
         raise ActionStateError('Private action state must use a safe local directory.')
     if not path.exists():
         return None

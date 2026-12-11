@@ -19,7 +19,7 @@ import re
 
 from . import org_profile, policies
 from .atlassian_actions import AtlassianActionError, AtlassianActions, WriteFailed, _clean_content, to_adf
-from .knowledge import ISSUE, KEY, Source
+from .sources import ISSUE, KEY, Source
 from .work_activity import _safe_text
 
 

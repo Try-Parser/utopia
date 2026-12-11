@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from .knowledge import Source, _eligible, _has_symlink, _read_file, EXCLUDED_PARTS
+from .sources import EXCLUDED_PARTS, Source, eligible, has_symlink, read_file
 from .owned_process import owned_process
 from .action_state import ActionSession, unfinished_checks, finish_check_recovery, pending_check_count
 from .privacy import contains_sensitive_configuration, contains_sensitive_material
@@ -46,7 +46,7 @@ def _relative(value, *, edit=False):
     if (not isinstance(value, str) or not value or len(value) > 1024
             or any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF for c in value)
             or any(part in ('', '.', '..') or part.startswith('.') for part in value.split('/'))
-            or not _eligible(value)):
+            or not eligible(value)):
         raise ActionError('This is not an eligible work-file path.')
     parts = PurePosixPath(value).parts
     if any(part.lower() in PRIVATE_PARTS for part in parts):
@@ -63,7 +63,7 @@ def _identity(path):
     info = path.stat(follow_symlinks=False)
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
             or getattr(info, 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400)
-            or _has_symlink(path)):
+            or has_symlink(path)):
         raise ActionError('Linked or nonregular work files are unavailable.')
     return info
 
@@ -152,13 +152,13 @@ class WorkspaceActions:
             raise ActionError('This action requires a fresh durable incoming-message attempt; replay is held.')
         try:
             root = Path(workspace_root)
-            if (not root.is_absolute() or '..' in root.parts or _has_symlink(root)
+            if (not root.is_absolute() or '..' in root.parts or has_symlink(root)
                     or not root.is_dir() or root.resolve() != root.absolute()):
                 raise ValueError()
             for value in self._folders:
                 allowed = Path(value)
                 if (allowed.is_absolute() and '..' not in allowed.parts and allowed.is_dir()
-                        and not _has_symlink(allowed) and root.is_relative_to(allowed.resolve())):
+                        and not has_symlink(allowed) and root.is_relative_to(allowed.resolve())):
                     return root
         except (OSError, TypeError, ValueError):
             pass
@@ -185,7 +185,7 @@ class WorkspaceActions:
         with _EDIT_LOCK:
             try:
                 before = _identity(target)
-                original = _read_file(target, root, MAX_FILE_BYTES)
+                original = read_file(target, root, MAX_FILE_BYTES)
                 digest = hashlib.sha256(original).hexdigest()
                 text = _safe_contents(original)
                 if digest != expected_sha256 or text.count(old_text) != 1:
@@ -209,9 +209,9 @@ class WorkspaceActions:
                 os.chmod(temporary, stat.S_IMODE(before.st_mode))
                 current = _identity(target)
                 if ((before.st_dev, before.st_ino) != (current.st_dev, current.st_ino)
-                        or _has_symlink(target.parent)
+                        or has_symlink(target.parent)
                         or not target.resolve().is_relative_to(root)
-                        or hashlib.sha256(_read_file(target, root, MAX_FILE_BYTES)).hexdigest() != digest):
+                        or hashlib.sha256(read_file(target, root, MAX_FILE_BYTES)).hexdigest() != digest):
                     raise ActionError('The work file changed before replacement; no edit was applied.')
                 os.replace(temporary, target)
                 temporary = None
@@ -242,7 +242,7 @@ class WorkspaceActions:
         for directory, names, leaves in os.walk(root, followlinks=False):
             names[:] = sorted(name for name in names if not name.startswith('.')
                               and name.lower() not in PRIVATE_PARTS | EXCLUDED_PARTS
-                              and not _has_symlink(Path(directory) / name))
+                              and not has_symlink(Path(directory) / name))
             visited += len(names)
             for name in sorted(leaves):
                 visited += 1
@@ -254,7 +254,7 @@ class WorkspaceActions:
                 try:
                     _relative(relative)
                     _identity(source)
-                    data = _read_file(source, root, MAX_FILE_BYTES)
+                    data = read_file(source, root, MAX_FILE_BYTES)
                     _safe_contents(data)
                 except (ActionError, OSError, ValueError):
                     omitted += 1

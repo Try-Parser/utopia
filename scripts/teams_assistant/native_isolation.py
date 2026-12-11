@@ -26,7 +26,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ElementTree
 
-from .knowledge import _has_symlink
+from .sources import has_symlink
 from .owned_process import owned_process
 
 
@@ -110,7 +110,7 @@ def _hardened(hooks):
 def _directory(path, label):
     if not isinstance(path, Path):
         raise IsolationError(label + ' must be a path.')
-    if not path.is_absolute() or not path.is_dir() or _has_symlink(path):
+    if not path.is_absolute() or not path.is_dir() or has_symlink(path):
         raise IsolationError(label + ' must be an existing absolute directory without links.')
     return path.resolve()
 

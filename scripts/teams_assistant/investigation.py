@@ -14,7 +14,7 @@ import threading
 import time
 
 from . import org_profile
-from .knowledge import Source, _eligible, _has_symlink, _read_file, _tokens, EXTENSIONS, ISSUE
+from .sources import EXTENSIONS, ISSUE, Source, eligible, has_symlink, read_file, query_tokens
 from .privacy import blocks_request, contains_sensitive_material
 from .source_code import sanitize_work_code
 from .work_activity import _safe_text, PRIVATE_PARTS, PRIVATE_TEXT
@@ -127,7 +127,7 @@ def _path_allowed(value):
     # Existing exclusion policy applies even for additional safe text formats.
     suffix = PurePosixPath(value).suffix.lower()
     probe = value if suffix in EXTENSIONS else value + '.txt'
-    return suffix in WORK_EXTENSIONS and _eligible(probe) and not any(part.lower() in PRIVATE_PARTS for part in parts)
+    return suffix in WORK_EXTENSIONS and eligible(probe) and not any(part.lower() in PRIVATE_PARTS for part in parts)
 
 
 def _queried_families(name, result):
@@ -447,7 +447,7 @@ class Investigation:
         while pending and visited < 1200 and time.monotonic() < deadline:
             directory, depth = pending.pop()
             try:
-                if _has_symlink(directory) or not directory.is_dir():
+                if has_symlink(directory) or not directory.is_dir():
                     continue
                 if (directory / '.git').exists():
                     roots.append((directory, [directory.name]))
@@ -468,7 +468,7 @@ class Investigation:
         self._discovery_partial |= bool(pending)
         result = {}
         for root, names in roots[:120]:
-            if _has_symlink(root) or not root.is_dir():
+            if has_symlink(root) or not root.is_dir():
                 continue
             identity = 'w-' + hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:20]
             result[identity] = {'root': root, 'name': _safe_text(str(names[0]), 80) or 'Work project'}
@@ -491,7 +491,7 @@ class Investigation:
             raise WorkValidationError('invalid_work_path')
         root = workspace['root']
         file = root.joinpath(*PurePosixPath(relative).parts)
-        data = _read_file(file, root, MAX_FILE)
+        data = read_file(file, root, MAX_FILE)
         if b'\0' in data:
             raise ValueError('Binary source unavailable')
         raw = sanitize_work_code(data.decode('utf-8', errors='strict'), file.suffix.lower())
@@ -638,7 +638,7 @@ class Investigation:
             activity_config['repositories'] = [{'root': str(value['root']), 'name': value['name'], 'aliases': configured.get(str(value['root'].resolve()), {}).get('aliases', [])} for value in self._discover().values()]
             activity = WorkActivity(activity_config, roots=self.knowledge.activity.roots, clock=self.knowledge.activity.clock)
             collection = org_profile.active().work_collection
-            if collection is not None and collection.is_dir() and not _has_symlink(collection):
+            if collection is not None and collection.is_dir() and not has_symlink(collection):
                 activity.collection_roots = (collection.absolute(),)
             explicit_day = arguments.get('day')
             if self.requested_day is not None and explicit_day is not None and explicit_day != self.requested_day:
@@ -670,7 +670,7 @@ class Investigation:
             return self._emit(sources=browser.search(query), availability={'browser': browser.status()})
         if name == 'search_connected_sources':
             return self._emit(sources=self.knowledge.search_connected(query), availability=self.knowledge.status())
-        tokens = _tokens(query)
+        tokens = query_tokens(query)
         if not tokens:
             raise WorkValidationError('missing_query_terms')
         workspaces = self._discover()
@@ -688,7 +688,7 @@ class Investigation:
                 if not _path_allowed(relative):
                     continue
                 try:
-                    data = _read_file(path, root, MAX_FILE)
+                    data = read_file(path, root, MAX_FILE)
                     consumed += len(data)
                     if b'\0' in data:
                         continue

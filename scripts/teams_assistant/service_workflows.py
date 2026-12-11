@@ -24,7 +24,7 @@ from . import org_profile
 from .behavior import reply_behavior
 from .connections import ConnectionDoctor, ConnectionDoctorError, ConnectionSettings, mcp_server_definition
 from .datadog import _message
-from .knowledge import Source
+from .sources import Source
 from .jenkins_parameters import definition_fingerprint, parameter_text
 from .native_guard import MAX_BODY_CHARS, GuardRefusal, attribution as requester_attribution, validate_delivery
 from .owned_process import owned_process

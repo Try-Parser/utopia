@@ -21,7 +21,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import example_organization  # noqa: F401  Installs the neutral example organization profile.
-from teams_assistant import knowledge
+from teams_assistant import knowledge, sources
 
 
 class KnowledgeTests(unittest.TestCase):
@@ -30,7 +30,7 @@ class KnowledgeTests(unittest.TestCase):
         def child(*args, **kwargs):
             yield type('Child', (), {'stdout': io.BytesIO(b'fixture'), 'wait': lambda self, **options: 0})()
         with patch.object(knowledge.subprocess,'CREATE_NO_WINDOW',0x08000000,create=True), \
-                patch.object(knowledge,'owned_process',side_effect=child) as run:
+                patch.object(sources,'owned_process',side_effect=child) as run:
             self.assertEqual(knowledge._git(Path('/synthetic-project'),'rev-parse','HEAD'),b'fixture')
         self.assertEqual(run.call_args.kwargs['creationflags'],0x08000000)
         self.assertEqual(run.call_args.kwargs['stdin'],subprocess.DEVNULL)
@@ -63,7 +63,7 @@ class KnowledgeTests(unittest.TestCase):
         @contextmanager
         def child(*args, **kwargs):
             yield type('Child', (), {'stdout': output})()
-        with patch.object(knowledge, 'owned_process', side_effect=child), \
+        with patch.object(sources, 'owned_process', side_effect=child), \
                 patch.object(knowledge.threading.Thread, 'start', side_effect=RuntimeError('fixture start failure')):
             with self.assertRaisesRegex(OSError, 'reader could not start'):
                 knowledge._git_output(['git'], {}, 1024)
@@ -79,7 +79,7 @@ class KnowledgeTests(unittest.TestCase):
         def start_then_fail(thread):
             start(thread)
             raise RuntimeError('fixture post-start failure')
-        with patch.object(knowledge, 'owned_process', side_effect=child), \
+        with patch.object(sources, 'owned_process', side_effect=child), \
                 patch.object(knowledge.threading.Thread, 'start', new=start_then_fail):
             with self.assertRaisesRegex(OSError, 'reader could not start'):
                 knowledge._git_output(['git'], {}, 1024)

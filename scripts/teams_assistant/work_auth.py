@@ -41,7 +41,7 @@ class AwsSessionConsent:
 
     def _bindings(self, verification_url, user_code):
         from .connections import ConnectionDoctorError
-        from .knowledge import _has_symlink
+        from .sources import has_symlink
         try:
             if (not isinstance(self.profile,str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,64}',self.profile)
                     or not isinstance(self.owner_email,str) or not re.fullmatch(r'[^@\s]{1,200}@[A-Za-z0-9.-]{1,200}',self.owner_email)
@@ -49,7 +49,7 @@ class AwsSessionConsent:
                     or not isinstance(verification_url,str) or len(verification_url)>4096):raise ValueError
             info=self.config_file.stat(follow_symlinks=False)
             if (not stat.S_ISREG(info.st_mode) or info.st_size>131072 or info.st_nlink!=1
-                    or _has_symlink(self.config_file)):raise ValueError
+                    or has_symlink(self.config_file)):raise ValueError
             saved=configparser.ConfigParser(interpolation=None)
             saved.read_string(self.config_file.read_text(encoding='utf-8-sig'))
             profile=saved['default' if self.profile=='default' else 'profile '+self.profile]

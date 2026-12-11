@@ -16,7 +16,7 @@ from contextlib import closing
 import time
 import urllib.parse
 
-from .knowledge import Source, _clean, _has_symlink, _read_file, _tokens, EXCLUDED_PARTS, EXCLUDED_NAMES, SECRET_LINE
+from .sources import EXCLUDED_NAMES, EXCLUDED_PARTS, SECRET_LINE, Source, clean, has_symlink, read_file, query_tokens
 from .privacy import contains_sensitive_material, contains_sensitive_configuration
 
 MAX_VISITED = 1800
@@ -43,14 +43,14 @@ def _safe_text(text, limit=2800):
     text = re.sub(r'(?i)file://\S+|https?://(?:localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+)(?::[0-9]+)?[^\s]*', '[local address]', text)
     text = re.sub(r'\\\\[^\s]+', '[local path]', text)
     lines = [line for line in text.splitlines() if not SECRET_LINE.search(line) and not contains_sensitive_material(line)]
-    return LOCAL_PATH.sub('[local path]', _clean('\n'.join(lines), limit))
+    return LOCAL_PATH.sub('[local path]', clean('\n'.join(lines), limit))
 
 
 def _regular(path, root):
     try:
         info = path.stat(follow_symlinks=False)
         reparse = getattr(info, 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400)
-        return not reparse and not _has_symlink(path) and path.resolve().is_relative_to(root.resolve()) and stat.S_ISREG(info.st_mode)
+        return not reparse and not has_symlink(path) and path.resolve().is_relative_to(root.resolve()) and stat.S_ISREG(info.st_mode)
     except (OSError, ValueError):
         return False
 
@@ -80,7 +80,7 @@ def _operation_path(value, base=None):
         if not path.is_absolute():
             path = (base or Path.cwd()) / path
         path = path.absolute()
-        return None if _has_symlink(path) else path
+        return None if has_symlink(path) else path
     except (ValueError, OSError, UnicodeError):
         return None
 
@@ -154,13 +154,13 @@ class WorkActivity:
 
     def _files(self, root, suffixes, deadline, *, documents=False, priority=(), budget=None, skip_dirs=()):
         budget = budget if budget is not None else [MAX_VISITED]
-        if _has_symlink(root) or not root.is_dir():
+        if has_symlink(root) or not root.is_dir():
             return
         pending = [root]
         while pending:
             directory = pending.pop()
             try:
-                if _has_symlink(directory):
+                if has_symlink(directory):
                     self._partial = True
                     continue
                 with os.scandir(directory) as entries:
@@ -209,7 +209,7 @@ class WorkActivity:
                 connection.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
                 rows = connection.execute("SELECT substr(rollout_path,1,4097),updated_at FROM threads WHERE updated_at>=? AND source NOT LIKE '%subagent%' ORDER BY updated_at DESC LIMIT 64", (int(since.timestamp()),)).fetchall()
             after = database.stat()
-            if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino) or _has_symlink(database):
+            if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino) or has_symlink(database):
                 raise ValueError('Changed metadata index')
             result = []
             for value, _updated in rows:
@@ -406,7 +406,7 @@ class WorkActivity:
                 root = Path(value).absolute()
                 if not root.exists():
                     continue
-                if _has_symlink(root) or not root.is_dir():
+                if has_symlink(root) or not root.is_dir():
                     unavailable += 1
                     continue
                 found_roots += 1
@@ -422,7 +422,7 @@ class WorkActivity:
                     if current_request:
                         days.add(recent_start.astimezone(timezone.utc).date())
                     dated = [root / day.strftime('%Y/%m/%d') for day in sorted(days, reverse=True)]
-                    present = [item for item in dated if item.is_dir() and not _has_symlink(item)]
+                    present = [item for item in dated if item.is_dir() and not has_symlink(item)]
                     if present:
                         scan_roots = present + [root]
                 elif provider == 'claude':
@@ -488,7 +488,7 @@ class WorkActivity:
                             break
                     except (ValueError, TypeError, RecursionError):
                         continue
-                if cwd is None or _has_symlink(cwd):
+                if cwd is None or has_symlink(cwd):
                     continue
                 approved = [(project, names, cwd == project or cwd.is_relative_to(project)) for project, names in projects if cwd == project or cwd.is_relative_to(project) or project.is_relative_to(cwd)]
                 def windows():
@@ -554,7 +554,7 @@ class WorkActivity:
                             if not eligible or not isinstance(content, list):
                                 continue
                             text = '\n'.join(item.get('text', '') for item in content if isinstance(item, dict) and item.get('type') in ('text', 'output_text') and isinstance(item.get('text'), str))
-                        if kind in ('visible work update', 'reported work') and any(cwd == root and not _has_symlink(root) for root in self.collection_roots):
+                        if kind in ('visible work update', 'reported work') and any(cwd == root and not has_symlink(root) for root in self.collection_roots):
                             linked = any(direct or any(len(name) >= 3 and re.search(r'(?<!\w)' + re.escape(name) + r'(?!\w)', text, re.I) for name in names) for _project, names, direct in bindings)
                             if not linked:
                                 bindings = [(cwd, ['Local work projects'], True)]
@@ -601,7 +601,7 @@ class WorkActivity:
 
     def documents(self, question, hints=(), exclude=()):
         """Read bounded work text only; no arbitrary desktop-wide recursion."""
-        tokens = _tokens(' '.join(hints) + ' ' + question)
+        tokens = query_tokens(' '.join(hints) + ' ' + question)
         if not tokens:
             return []
         self._partial, self._bytes = False, 0
@@ -612,7 +612,7 @@ class WorkActivity:
                 self._partial = True
                 break
             try:
-                if _has_symlink(root) or not root.is_dir():
+                if has_symlink(root) or not root.is_dir():
                     unavailable += 1
                     continue
                 for path in self._files(root, DOCUMENT_EXTENSIONS, deadline, documents=True):
@@ -627,7 +627,7 @@ class WorkActivity:
                         break
                     if path.stat().st_size > 128 * 1024:
                         continue
-                    data = _read_file(path, root, 128 * 1024)
+                    data = read_file(path, root, 128 * 1024)
                     self._bytes += len(data)
                     if b'\0' in data:
                         continue
@@ -749,7 +749,7 @@ def _transcript_files(home, since):
                                     ('codex', home / '.codex' / 'sessions', '*/*/*/*.jsonl'),
                                     ('codex', home / '.codex' / 'archived_sessions', '*.jsonl')):
         try:
-            if _has_symlink(root) or not root.is_dir():
+            if has_symlink(root) or not root.is_dir():
                 continue
             for path in root.glob(pattern):
                 try:
@@ -810,7 +810,7 @@ def _codex_ticket_sessions(home, keys, since):
     database = home / '.codex' / 'state_5.sqlite'
     result = {key: [] for key in keys}
     try:
-        if _has_symlink(database) or not database.is_file():
+        if has_symlink(database) or not database.is_file():
             return result
         with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True, timeout=0.5)) as connection:
             connection.execute('PRAGMA query_only=ON')
@@ -825,7 +825,7 @@ def _codex_ticket_sessions(home, keys, since):
                     if isinstance(value, str):
                         value = value[4:] if value.startswith('\\\\?\\') else value
                         path = Path(value)
-                        if path.is_file() and not _has_symlink(path):
+                        if path.is_file() and not has_symlink(path):
                             result[key].append((float(updated or 0), path, cwd, branch))
     except (OSError, sqlite3.Error, ValueError):
         pass
@@ -928,15 +928,15 @@ def ticket_work_history(keys, *, repositories=(), home=None, clock=None, days=TI
             status['memory_notes'] += 1
     # Local git: commits naming the keys and branches carrying them, across primary checkouts (bounded pool).
     from concurrent.futures import ThreadPoolExecutor
-    from .knowledge import _git
+    from .sources import git
     owners = _owner_identities()
     greps = [argument for key in keys for argument in ('--grep=' + key,)]
 
     def read(repo):
         try:
-            log = _git(repo, 'log', '--all', '-i', *greps, '--since=' + since.strftime('%Y-%m-%d'),
+            log = git(repo, 'log', '--all', '-i', *greps, '--since=' + since.strftime('%Y-%m-%d'),
                        '--format=%h%x09%ad%x09%an%x09%ae%x09%s', '--date=short', '-n', '40').decode('utf-8', 'replace')
-            refs = _git(repo, 'for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes').decode('utf-8', 'replace')
+            refs = git(repo, 'for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes').decode('utf-8', 'replace')
             return repo, log, refs
         except (OSError, ValueError):
             return repo, None, None

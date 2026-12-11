@@ -15,7 +15,7 @@ import stat
 import time
 import urllib.parse
 
-from .knowledge import Source, _has_symlink, _tokens, _read_file, _bitbucket_origin, EMAIL
+from .sources import EMAIL, Source, bitbucket_origin, has_symlink, read_file, query_tokens
 from .privacy import contains_sensitive_material
 from .work_activity import _safe_text, PRIVATE_TEXT
 
@@ -96,10 +96,10 @@ class WorkBrowser:
                 root = Path(repository['root']).absolute()
                 path = root / '.git' / 'config'
                 # Includes and linked-worktree indirections are not followed.
-                raw = _read_file(path, root, 16384).decode('utf-8', errors='strict')
+                raw = read_file(path, root, 16384).decode('utf-8', errors='strict')
                 parser = configparser.ConfigParser(interpolation=None, strict=False)
                 parser.read_string(raw)
-                origin = _bitbucket_origin(parser.get('remote "origin"', 'url', fallback=''))
+                origin = bitbucket_origin(parser.get('remote "origin"', 'url', fallback=''))
                 if origin:
                     workspaces.add(urllib.parse.urlsplit(origin).path.strip('/').split('/')[0])
             except (OSError, ValueError, UnicodeError, configparser.Error):
@@ -114,7 +114,7 @@ class WorkBrowser:
         for relative in ('Google/Chrome/User Data', 'Microsoft/Edge/User Data'):
             root = self._local.joinpath(*relative.split('/'))
             try:
-                if _has_symlink(root) or not root.is_dir():
+                if has_symlink(root) or not root.is_dir():
                     continue
                 # Directory enumeration only; never open Local State/Preferences.
                 with os.scandir(root) as entries:
@@ -126,7 +126,7 @@ class WorkBrowser:
                             history = Path(entry.path) / 'History'
                             try:
                                 info = history.stat(follow_symlinks=False)
-                                if stat.S_ISREG(info.st_mode) and not _has_symlink(history):
+                                if stat.S_ISREG(info.st_mode) and not has_symlink(history):
                                     profiles.append(history)
                             except OSError:
                                 continue
@@ -138,7 +138,7 @@ class WorkBrowser:
         if (not isinstance(query, str) or not query.strip() or len(query) > 2000
                 or contains_sensitive_material(query)):
             raise ValueError('Invalid browser work query')
-        terms = _tokens(query)
+        terms = query_tokens(query)
         started = time.monotonic()
         deadline = started + MAX_SECONDS
         workspaces = self._bitbucket_workspaces(deadline)
@@ -152,7 +152,7 @@ class WorkBrowser:
                 break
             try:
                 before = history.stat(follow_symlinks=False)
-                if (_has_symlink(history) or not stat.S_ISREG(before.st_mode)
+                if (has_symlink(history) or not stat.S_ISREG(before.st_mode)
                         or before.st_size > MAX_DATABASE):
                     raise ValueError('History store unavailable')
                 profile_matches = {}
@@ -207,7 +207,7 @@ class WorkBrowser:
                             profile_matches[url] = (score, stamp, candidate)
                     after = history.stat(follow_symlinks=False)
                     identity = lambda item: (item.st_dev, item.st_ino, item.st_size, item.st_mtime_ns)
-                    if _has_symlink(history) or identity(before) != identity(after):
+                    if has_symlink(history) or identity(before) != identity(after):
                         raise ValueError('History changed during read')
                     checked += 1
                     for url, candidate in profile_matches.items():

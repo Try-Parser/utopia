@@ -77,7 +77,7 @@ class DatadogTests(unittest.TestCase):
 
     def test_ordinary_project_question_never_reads_credentials_or_calls_datadog(self):
         client = self.client()
-        with patch.object(datadog, "_read_file", side_effect=AssertionError("No account-store read")):
+        with patch.object(datadog, "read_file", side_effect=AssertionError("No account-store read")):
             self.assertEqual(client.search("What are the ENG-123 story points?"), [])
         self.assertEqual(client.status()["state"], "not_requested")
         self.assertEqual(self.transport.calls, [])

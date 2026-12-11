@@ -18,7 +18,7 @@ import tempfile
 import time
 
 from . import org_profile
-from .knowledge import _bitbucket_origin, _has_symlink
+from .sources import bitbucket_origin, has_symlink
 from .native_guard import GuardRefusal, commit_deletion_findings
 
 
@@ -75,13 +75,13 @@ def remote_targets(repositories, configured=()):
     truncated, env = False, _environment()
     for repo in sorted(repositories):
         path = Path(repo)
-        if (path / '.git' / 'objects' / 'info' / 'alternates').exists() or _has_symlink(path):
+        if (path / '.git' / 'objects' / 'info' / 'alternates').exists() or has_symlink(path):
             continue
         try:
             origin = _git(path, 'config', '--get', 'remote.origin.url', env=env).strip()
         except (OSError, subprocess.SubprocessError):
             continue
-        bitbucket = _bitbucket_origin(origin) if origin else ''
+        bitbucket = bitbucket_origin(origin) if origin else ''
         if workspace and bitbucket and bitbucket.lower().startswith('https://bitbucket.org/' + workspace + '/'):
             name, url = bitbucket.rsplit('/', 1)[1].lower(), 'https://bitbucket.org/' + workspace + '/' + bitbucket.rsplit('/', 1)[1].lower() + '.git'
         elif origin and not re.match(r'^[a-z][a-z0-9+.-]*://|^[^/\\]+@', origin, re.I) and Path(path, origin).resolve().is_dir():
@@ -313,7 +313,7 @@ def owner_config_snapshot(home=None, roots=(), ancestors=()):
         if path.is_file():
             snapshot[str(path)] = _file_record(path)
     for tree in trees:
-        if not tree.is_dir() or _has_symlink(tree):
+        if not tree.is_dir() or has_symlink(tree):
             continue
         for directory, folders, files in os.walk(tree):
             folders[:] = sorted(name for name in folders if name not in ('node_modules', '.git', '__pycache__', 'cache', 'worktrees'))

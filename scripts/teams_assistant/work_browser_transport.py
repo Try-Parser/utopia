@@ -21,7 +21,7 @@ import time
 from urllib.parse import urlsplit, parse_qsl
 
 from . import org_profile
-from .knowledge import _has_symlink
+from .sources import has_symlink
 from .owned_process import owned_process
 from .work_browser_policy import WorkBrowserError
 
@@ -202,7 +202,7 @@ def _installed_node(executable):
             raise ValueError
         physical = selected.resolve(strict=True)
         info = physical.stat(follow_symlinks=False)
-        if (not physical.is_absolute() or _has_symlink(physical) or not stat.S_ISREG(info.st_mode)
+        if (not physical.is_absolute() or has_symlink(physical) or not stat.S_ISREG(info.st_mode)
                 or not 0 < info.st_size <= 128 * 1024 * 1024):
             raise ValueError
         return physical
@@ -218,11 +218,11 @@ def discover(*, local_appdata=None, node=None, driver=None):
         raise WorkBrowserError('The installed owned work-browser connector is unavailable.')
     executable = _installed_node(executable)
     profile = local / 'Google/Chrome/User Data'
-    if not profile.is_dir() or _has_symlink(profile) or not (profile / 'DevToolsActivePort').is_file():
+    if not profile.is_dir() or has_symlink(profile) or not (profile / 'DevToolsActivePort').is_file():
         raise WorkBrowserError('The existing Chrome remote-debugging profile is unavailable.')
     entry = Path(driver) if driver is not None else Path(__file__).with_name('work_browser_driver.mjs')
     try:
-        if (entry.is_file() and not _has_symlink(entry) and entry.stat().st_size < 1024 * 1024
+        if (entry.is_file() and not has_symlink(entry) and entry.stat().st_size < 1024 * 1024
                 and hashlib.sha256(entry.read_bytes()).hexdigest() == ENTRY_SHA256):
             return Installation(executable, entry, profile)
     except OSError:

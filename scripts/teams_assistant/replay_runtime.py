@@ -513,7 +513,7 @@ class ReplayReadGateway:
         self.tool_specs=[spec for spec in world.tool_specs if spec['name'] in OWNED_READ_TOOLS]
     @property
     def sources(self):
-        from .knowledge import Source
+        from .sources import Source
         return [Source(**value) for value in self.world.evidence]
     def call(self,name,arguments):
         if name not in OWNED_READ_TOOLS:raise ReplayBoundaryError('Fixture reconciliation allows reads only.')

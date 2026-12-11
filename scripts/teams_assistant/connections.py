@@ -36,7 +36,7 @@ import time
 import urllib.parse
 
 from . import graph
-from .knowledge import _has_symlink
+from .sources import has_symlink
 from .native_audit import NativeAudit, NativeAuditError
 from . import org_profile
 from .owned_process import owned_process
@@ -751,7 +751,7 @@ class ReconnectPolicy:
 
     def __init__(self, private_dir, limit_per_hour=RECONNECTS_PER_HOUR_DEFAULT, clock=time.time):
         self.path, self.limit, self.clock = Path(private_dir) / 'connection-reconnects.sqlite3', limit_per_hour, clock
-        if _has_symlink(self.path):
+        if has_symlink(self.path):
             raise ConnectionDoctorError('policy', 'The reconnect policy state cannot use a linked file.')
 
     def reserve(self, connection):
@@ -832,7 +832,7 @@ class ConnectionDoctor:
                  status_label='Claude', verify_oauth=False):
         self.settings, self.home, self.clock = settings, home, clock
         self.private_dir = Path(private_dir)
-        if not self.private_dir.is_absolute() or _has_symlink(self.private_dir):
+        if not self.private_dir.is_absolute() or has_symlink(self.private_dir):
             raise ConnectionDoctorError('configuration', 'The connection private directory must be a safe absolute path.')
         self.private_dir.mkdir(parents=True, exist_ok=True)
         self.transport, self.vault_adapter, self.aws_runner = transport, vault_adapter, aws_runner

@@ -20,7 +20,7 @@ import sqlite3
 import stat
 import time
 
-from .knowledge import _has_symlink
+from .sources import has_symlink
 from .privacy import contains_sensitive_material
 
 
@@ -86,7 +86,7 @@ def _record_digest(record):
 
 
 def _regular(path):
-    if _has_symlink(path):
+    if has_symlink(path):
         raise NativeAuditError('Native audit state cannot use linked or nonregular files.')
     if not path.exists():
         return
@@ -98,10 +98,10 @@ def _regular(path):
 
 def _private_root(private_dir):
     root = Path(private_dir)
-    if not root.is_absolute() or _has_symlink(root):
+    if not root.is_absolute() or has_symlink(root):
         raise NativeAuditError('Native audit state must use a safe local directory.')
     root.mkdir(parents=True, exist_ok=True)
-    if _has_symlink(root) or not root.is_dir():
+    if has_symlink(root) or not root.is_dir():
         raise NativeAuditError('Native audit state must use a safe local directory.')
     return root
 

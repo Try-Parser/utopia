@@ -413,7 +413,7 @@ def inspect_context(action_dir, request_id, requester_id=None, *, db=None, allow
                                                    MAX_NATIVE_RECEIPT_BYTES, MAX_RECEIPT_BYTES)
                         limit=MAX_NATIVE_RECEIPT_BYTES if kind=='native' else MAX_RECEIPT_BYTES
                         if not isinstance(receipt, str) or len(receipt.encode('utf-8')) > limit:raise ExecutionStateError()
-                        from .knowledge import Source
+                        from .sources import Source
                         source=Source(**json.loads(receipt));_receipt(source)
                         receipt_kind=('native' if source.origin=='native' else 'edit' if source.id.startswith('action-edit-')
                                       else 'atlassian' if ATLASSIAN_RECEIPT.fullmatch(source.id)

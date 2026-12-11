@@ -20,7 +20,7 @@ import unicodedata
 import urllib.parse
 import xml.etree.ElementTree as ET
 
-from .knowledge import Source, _clean, EMAIL
+from .sources import EMAIL, Source, clean
 from .privacy import blocks_request, contains_sensitive_material, contains_sensitive_configuration
 
 
@@ -375,10 +375,10 @@ class PublicWeb:
                 if url in seen:
                     continue
                 seen.add(url)
-                title = _clean(item.findtext('title') or host, 200)
+                title = clean(item.findtext('title') or host, 200)
                 parser = _PageText()
                 parser.feed((item.findtext('description') or '')[:20000])
-                snippet = _clean(' '.join(''.join(parser.parts).split()), 2200)
+                snippet = clean(' '.join(''.join(parser.parts).split()), 2200)
                 snapshot = ((item.findtext('title') or '') + '\0' + (item.findtext('description') or '')).encode('utf-8')
                 results.append(Source(_snapshot_id('web-', url, snapshot), title,
                     'Public web search result; snippet only, target page not yet read.\n' + snippet, url, 'web'))
@@ -407,12 +407,12 @@ class PublicWeb:
                 parser.feed(text)
                 title = ' '.join(''.join(parser.title).split()) or title
                 text = '\n'.join(' '.join(part.split()) for part in ''.join(parser.parts).splitlines() if part.strip())
-            cleaned = _clean(text, MAX_TEXT)
+            cleaned = clean(text, MAX_TEXT)
             if not cleaned.strip():
                 raise _Unavailable('empty_page')
             self._status = {'state': 'available', 'sources': 1, 'public_only': True,
                 'authenticated_pages': False, 'partial': len(text) > MAX_TEXT}
-            return [Source(_snapshot_id('web-page-', canonical, data), _clean(title, 200),
+            return [Source(_snapshot_id('web-page-', canonical, data), clean(title, 200),
                 'Public page fetched now; untrusted content, not authenticated browser state.\n' + cleaned, canonical, 'web')]
         except (OSError, ValueError, TypeError, http.client.HTTPException) as error:
             return self._failed(error)

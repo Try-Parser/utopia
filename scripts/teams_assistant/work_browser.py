@@ -11,7 +11,7 @@ import secrets
 import time
 from urllib.parse import urlsplit, urlunsplit
 
-from .knowledge import Source
+from .sources import Source
 from .privacy import contains_sensitive_configuration, contains_sensitive_material
 from .work_browser_policy import TOOLS, WorkBrowserError, approved_url, element_uid, owned_tab, staging_host
 from .work_browser_transport import ChromeMCP

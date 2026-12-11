@@ -25,7 +25,7 @@ import urllib.request
 
 from . import org_profile
 from .atlassian_actions import AtlassianActionError, AtlassianActions, WriteFailed, _clean_content
-from .knowledge import Source, _NoRedirect, _has_symlink, _read_file
+from .sources import NoRedirect, Source, has_symlink, read_file
 from .work_activity import _safe_text
 
 
@@ -65,7 +65,7 @@ DESCRIPTIONS = {
 def _send(method, url, headers, payload, max_bytes):
     data = json.dumps(payload, ensure_ascii=True).encode() if payload is not None else None
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     try:
         with opener.open(request, timeout=20) as response:
             status, kind, raw = response.status, response.headers.get_content_type(), response.read(max_bytes + 1)
@@ -334,14 +334,14 @@ def _split_diff(diff):
 def bitbucket_credentials(knowledge):
     """Basic auth headers from the connector's private env file (work email + Bitbucket access token)."""
     path = Path(knowledge.atlassian.get('env_file', '')).expanduser().absolute()
-    if _has_symlink(path) or not path.is_file() or path.stat().st_size > 65536:
+    if has_symlink(path) or not path.is_file() or path.stat().st_size > 65536:
         raise ValueError('Private environment file required')
     if any(path.resolve().is_relative_to(Path(item['root']).expanduser().resolve()) for item in knowledge.repositories):
         raise ValueError('Credentials must remain outside approved repositories')
     keys = org_profile.active().credential_keys
     wanted = (keys['email'], keys['bitbucket_token'])
     selected = {}
-    for line in _read_file(path, path.parent, 65536).decode('utf-8-sig').splitlines():
+    for line in read_file(path, path.parent, 65536).decode('utf-8-sig').splitlines():
         match = re.fullmatch(r'\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*?)\s*', line)
         if match and match[1] in wanted:
             selected[match[1]] = match[2].strip('\'"')

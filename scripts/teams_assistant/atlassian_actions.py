@@ -24,7 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .knowledge import ISSUE, KEY, MAX_JSON, SPACE_KEY, Source, _NoRedirect
+from .sources import ISSUE, KEY, MAX_JSON, NoRedirect, SPACE_KEY, Source
 from .privacy import contains_sensitive_configuration, contains_sensitive_material
 
 
@@ -92,7 +92,7 @@ def _send_json(method, url, headers, payload, max_bytes):
     data = json.dumps(payload, ensure_ascii=True).encode() if payload is not None else None
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     # No environment proxy and no redirects: credentials go only to the fixed origin.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     try:
         with opener.open(request, timeout=20) as response:
             status, raw = response.status, response.read(max_bytes + 1)
