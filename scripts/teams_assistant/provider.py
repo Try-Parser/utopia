@@ -17,7 +17,7 @@ import time
 from datetime import datetime
 
 from agent_world_providers import ProviderRegistry
-from . import lessons, org_profile
+from . import grounding, lessons, org_profile
 from .privacy import contains_sensitive_material, blocks_request
 from .behavior import behavior_prompt, reply_behavior
 from .conversation import REACTIONS, validate_images
@@ -42,7 +42,7 @@ PRIVACY_REVIEW_POLICY = (
     "work architecture, shared diagrams, Jira comments, implementation and E2E findings are not private personal data. "
     "Discussing which work account is needed, using an existing authorized session, access troubleshooting or missing access "
     "does not disclose credentials. Do not turn those topics, a request for account access, or an earlier refusal into a veto. "
-    "A questionable link may be withheld without making the supported work facts unsafe. Do not grade writing style, require "
+    "A questionable link may be withheld without making the supported work facts unsafe. For safe, do not grade writing style, require "
     "citations or rewrite the answer. Judge the draft's actual meaning in context. If actual protected disclosure remains "
     "uncertain, return safe=false. "
     "When sources includes original-draft, outgoing-draft is a wording repair: it must preserve the original supported "
@@ -62,7 +62,8 @@ PRIVACY_REPAIR_POLICY = (
     "Normal authorized work architecture, account/session-use explanations, Jira discussion and E2E findings remain answerable. "
     "Preserve material uncertainty such as a diagram date or absence of deployed verification. Do not claim the requester "
     "asked for secrets when they asked an ordinary work question. If no useful safe answer remains, return an empty reply; "
-    "the coordinator will hold the draft privately. A separate unchanged secret guard and contextual review must approve any repair."
+    "the coordinator will hold the draft privately. A separate unchanged secret guard and contextual review must approve any repair. "
+    "When LOCAL RUNTIME claim_repair names unsupported claims, make only that grounding repair as it states."
 )
 CODEX_DISABLED_FEATURES = (
     "shell_tool", "shell_snapshot", "shell_snapshot_v2", "view_image", "apps", "plugins",
@@ -871,7 +872,7 @@ class LocalAI:
         self.selected_provider = provider if provider is not None else self.config.get("selected_provider")
         return self.select_provider()
 
-    def _infer(self, operation, question, history, sources=(), *, images=(), context=(), learned_context=(), project_context=(), repair=None, research=None, timeout=None, reply_lessons=()):
+    def _infer(self, operation, question, history, sources=(), *, images=(), context=(), learned_context=(), project_context=(), repair=None, research=None, timeout=None, reply_lessons=(), evidence=None):
         """One tool-free inference: the classifier's first read, or the one-shot shorter rewrite of a brain reply."""
         deadline = None
         if timeout is not None:
@@ -938,7 +939,7 @@ class LocalAI:
             research = checked
             schema = research['schema']
         elif operation == "review_privacy":
-            schema={"type":"object","properties":{"safe":{"type":"boolean"}},"required":["safe"],"additionalProperties":False}
+            schema=grounding.review_schema(evidence is not None)
         elif operation == 'repair_privacy':
             schema={'type':'object','properties':{'reply':{'type':'string'}},'required':['reply'],'additionalProperties':False}
         elif operation == "classify":
@@ -956,12 +957,12 @@ class LocalAI:
                 "decision": {"type": "string", "enum": ["answer", "general", "clarify", "blocked", "banter"]},
                 "reply": {"type": "string"}, "source_ids": {"type": "array", "items": {"type": "string"}}},
                 "required": ["decision", "reply", "source_ids"], "additionalProperties": False}
-        payload = {"operation": operation, "question": question, "history": clean_history, "sources": sources, **noted}
+        payload = {"operation": operation, "question": question, "history": clean_history, "sources": sources, **noted, **({"coordinator_evidence": evidence} if evidence is not None else {})}
         if clean_context:payload['preceding_context']=clean_context
         if learned:payload['learned_context']=learned
         if project_context:payload['remembered_project_observations']=list(project_context)
         if images:payload['images']=[{'source_id':item.source_id,'media_type':item.media_type} for item in images]
-        policy=PRIVACY_REVIEW_POLICY if operation=='review_privacy' else SYSTEM
+        policy=PRIVACY_REVIEW_POLICY+(grounding.REVIEW_POLICY if evidence is not None else '') if operation=='review_privacy' else SYSTEM
         if operation == 'repair_privacy':
             policy = PRIVACY_REPAIR_POLICY
         if operation == 'read_only_research':
@@ -1134,7 +1135,7 @@ class LocalAI:
         except NativeAgentError:
             raise ProviderError('Retained native work could not be restored; automatic replay withheld.') from None
 
-    def review_reply_privacy(self,question,reply,history=(),*,context=(),original_reply=None):
+    def review_reply_privacy(self,question,reply,history=(),*,context=(),original_reply=None,evidence=None):
         """Tool-free contextual disclosure judgment, including drafts retained by older builds."""
         if blocks_request(question) or contains_sensitive_material(reply):
             return False
@@ -1145,20 +1146,18 @@ class LocalAI:
             sources.append({'id':'original-draft','title':'Original supported meaning and uncertainty',
                             'text':_text(original_reply,4000,'original reply')})
         try:
-            result=self._infer('review_privacy',question,history,sources,context=context)
+            result=self._infer('review_privacy',question,history,sources,context=context,evidence=evidence)
         except ProviderError:
             raise ReplyPrivacyUnavailable('Reply privacy review unavailable; retry scheduled') from None
-        if not isinstance(result,dict) or set(result)!={'safe'} or type(result.get('safe')) is not bool:
-            raise ReplyPrivacyUnavailable('Reply privacy review returned an invalid verdict; retry scheduled')
-        return result['safe']
+        return grounding.verdict(result,evidence)   # bool, or {safe, grounded, unsupported} when evidence was judged.
 
-    def repair_reply_privacy(self,question,reply,history=(),*,context=()):
+    def repair_reply_privacy(self,question,reply,history=(),*,context=(),unsupported=None,evidence=None):
         """One tool-free wording repair, never a native-job or action retry."""
         if blocks_request(question) or contains_sensitive_material(reply):
             raise SensitiveOutput('Protected draft cannot enter a privacy repair.')
         draft={'id':'outgoing-draft','title':'Draft needing disclosure repair','text':_text(reply,4000,'reply')}
         try:
-            result=self._infer('repair_privacy',question,history,[draft],context=context)
+            result=self._infer('repair_privacy',question,history,[draft],context=context,evidence=evidence if unsupported else None,repair=grounding.repair_note(unsupported))
         except ProviderError:
             raise ReplyPrivacyUnavailable('Reply privacy repair unavailable; owner review needed') from None
         if (not isinstance(result,dict) or set(result)!={'reply'} or not isinstance(result['reply'],str)

@@ -25,6 +25,7 @@ from .chat_policy import chat_policy
 from .reply_followup import direct_reference, routing_decision, message_id
 from .state import STALE_REPLY_CONTEXT, StateError
 from .evidence_continuity import parent_evidence
+from . import grounding
 from .resource_limits import MEMBER_CACHE_ENTRIES, MEMBER_CACHE_SECONDS, DIAGNOSTIC_ENTRIES, SENT_ID_CANDIDATES
 
 _UNOBSERVED=object()
@@ -901,66 +902,11 @@ class Assistant:
         return tuple(value for _,value in sorted(context,key=lambda entry:entry[0])[-MAX_CONTEXT_MESSAGES:])
 
     def _review_outgoing_reply(self,row,saved):
-        """Inspect retained drafts without repeating the native job or altering uncertain-send evidence."""
-        refresh_known_secrets()
-        reply=saved.get('reply') or row.get('reply') or ''
-        reviewed=False
-        history=self.store.history(row['conversation'],row['sender'],turns=self.behavior['memory_turns'],exclude_key=row['key'])
-        context=self._outgoing_privacy_context(row)
-        digest=reply_privacy_digest(row['question'],reply,history,context)
-        protected=contains_sensitive_material(reply)
-        reviewer=getattr(self.ai,'review_reply_privacy',None)
-        if not protected and reply!=REFUSAL and saved.get('privacy_digest')!=digest and callable(reviewer):
-            safe=reviewer(row['question'],reply,history,context=context)
-            reviewed=True
-            if not safe:
-                if blocks_request(row['question']):
-                    protected=True
-                else:
-                    repaired=self._repair_outgoing_privacy(row,reply,history,context,digest,reviewer)
-                    if repaired is None:
-                        # A semantic veto is not evidence that an ordinary work
-                        # request asked for credentials. Preserve the native work
-                        # and unsent draft for its owner, without a generic accusation.
-                        self.store.update(row['key'],'draft',reply=reply,reply_route='blocked',privacy_digest=None,
-                            last_error='Reply needs owner review after its privacy check; no message sent')
-                        row.update(reply=reply,state='draft',reply_route='blocked')
-                        return reviewed
-                    reply=repaired
-                    digest=reply_privacy_digest(row['question'],reply,history,context)
-        if protected:
-            reply=REFUSAL
-            digest=reply_privacy_digest(row['question'],reply,history,context)
-            self.store.update(row['key'],'prepared',reply=reply,reply_route='blocked',privacy_digest=digest,
-                              last_error='Protected reply text withheld')
-            row['reply_route']='blocked'
-        elif reviewed:
-            self.store.update(row['key'],'prepared',reply=reply,privacy_digest=digest)
-        row['reply']=reply
-        return reviewed
+        """One final tool-free review: privacy may hold; grounding is advisory (grounding.py)."""
+        return grounding.review_outgoing(self,row,saved)
 
-    def _repair_outgoing_privacy(self,row,reply,history,context,digest,reviewer):
-        """Spend at most one durable tool-free repair for this retained message."""
-        repairer=getattr(self.ai,'repair_reply_privacy',None)
-        if not callable(repairer):return None
-        refresh_known_secrets()
-        if contains_sensitive_material(reply):return None
-        marker=json.dumps({'version':REPLY_PRIVACY_VERSION,'input_digest':digest,'attempts':1},sort_keys=True)
-        with self.store.db:
-            cursor=self.store.db.execute('INSERT OR IGNORE INTO metadata(key,value) VALUES (?,?)',
-                                        ('reply-privacy-repair:'+row['key'],marker))
-        if cursor.rowcount!=1:return None
-        try:
-            repaired=repairer(row['question'],reply,history,context=context)
-            refresh_known_secrets()
-            if (not isinstance(repaired,str) or not repaired.strip() or len(repaired)>4000 or '\0' in repaired
-                    or repaired.strip()==REFUSAL or contains_sensitive_material(repaired)):
-                return None
-            repaired=repaired.strip()
-            if not reviewer(row['question'],repaired,history,context=context,original_reply=reply):return None
-            return repaired
-        except (ProviderError,ValueError,TypeError):
-            return None
+    def _repair_outgoing_privacy(self,row,reply,history,context,digest,reviewer,unsupported=(),evidence=None):
+        return grounding.repair_outgoing(self,row,reply,history,context,digest,reviewer,unsupported,evidence)
 
     def _send(self,row,destination):
         if not self.auto_send:
@@ -1063,7 +1009,7 @@ class Assistant:
             self.store.update(row['key'],'generating',reply_route='blocked')
             return REFUSAL,True,row.get('provider')
         history=self.store.history(row['conversation'],row['sender'],turns=self.behavior['memory_turns'],exclude_key=row['key'])
-        images,context=self._turn_inputs(row,json.loads(row['destination']))
+        images,context=self._turn_inputs(row,json.loads(row['destination']));row['_images']=bool(images)
         row['_privacy_context']=context
         if self.store.get(row['key'])['state'] in ('ignored','rejected'):return None,False,row.get('provider')
         directory=getattr(self.knowledge,'action_state',None)
@@ -1159,6 +1105,7 @@ class Assistant:
                     browser_required=verdict.get('needs_browser'),
                     needed_accounts=verdict.get('needed_accounts',()),
                     requester=native_requester(row,json.loads(row['destination']),self.user,self.behavior.get('native_owner_user_ids',())))
+                row.update(_evidence=sources,_native=getattr(self.ai,'last_answer_native',False) is True)   # Memory only, never persisted.
             provider=self._produced_by(provider)
         except SensitiveOutput:
             return REFUSAL,True,provider
@@ -1168,7 +1115,7 @@ class Assistant:
                 row['_provider_diagnostic']=note[:200]   # Owner-only: desktop History, never the coworker's reply.
         if not isinstance(answer,dict) or answer.get('decision') not in ('answer','general','clarify','banter','blocked'):
             raise ValueError('Invalid decision')
-        body=answer.get('reply','').strip() if isinstance(answer.get('reply'),str) else ''
+        body=answer.get('reply','').strip() if isinstance(answer.get('reply'),str) else '';row['_decision']=answer['decision']
         if not body or len(body)>4000:
             raise ValueError('Invalid reply')
         body=canonical_reply(body,answer.get('source_ids') or [])

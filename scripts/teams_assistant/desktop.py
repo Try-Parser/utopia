@@ -168,7 +168,7 @@ def read_history(path, limit=80):
                         else STATES['rejected'] + ' — ' + retry_reason(row['last_error']) if r[3] == 'rejected' and retry_reason(row['last_error'])
                         # Owner-only note: why a native run was not used (the coworker got a research answer instead).
                         else STATES.get(r[3], 'Unknown state') + ' — ' + row['last_error'] if (r[3] == 'sent' and row['last_error']
-                                                                                              and row['last_error'].startswith('Native '))
+                                                                                              and row['last_error'].startswith(('Native ', 'Unconfirmed claims ')))
                         else STATES.get(r[3], 'Unknown state'))
         history.append(row)
     return history
