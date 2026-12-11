@@ -1,0 +1,76 @@
+"""Self-healing for the desktop-owned worker: restart a worker that stopped after it was running.
+
+Only a worker this desktop started, that reported running, that the owner still wants (Pause/Quit clear
+controller.worker) and with no sign-in open is restarted, after recovery.Backoff delays (5 s .. 5 min).
+A worker that exits before it ever ran (lock held, configuration, profile) keeps the existing
+'Could not start'. Only the retained Popen handle is ever touched; nothing is killed by PID.
+"""
+from .recovery import Backoff, report_timestamp
+
+RECOVERED_AFTER = 600   # Ten minutes of fresh running resets the restart delays.
+NOT_STARTED = ('Could not start', 'The worker stopped before it was ready. Check the connection and sign-in in Settings.')
+
+
+class WorkerSupervisor:
+    def __init__(self, clock):
+        self.clock = clock
+        self.backoff = Backoff(clock)
+        self.worker = None          # The Popen handle this state describes.
+        self.running_since = None   # When that worker reported running (status pid and start time).
+        self.restart_at = None
+        self.restarts = 0
+        self.recovered_at = None
+
+    def _forget(self):
+        self.worker, self.running_since, self.restart_at = None, None, None
+
+    def check(self, controller, view, status, other_worker):
+        """Called from every snapshot on the controller queue: observe, wait, or restart once due."""
+        worker, now = controller.worker, self.clock()
+        if worker is None:
+            # The owner paused or quit (stop() clears the handle): no restart, delays reset.
+            self._forget()
+            self.backoff.recovered()
+            self.restarts = 0
+            return
+        if worker is not self.worker:
+            self.worker, self.running_since, self.restart_at = worker, None, None
+        if worker.poll() is None:
+            if (self.running_since is None and isinstance(status, dict) and status.get('pid') == worker.pid
+                    and report_timestamp(status.get('started_at')) >= controller.started):
+                self.running_since = now
+            if self.running_since is not None and now - self.running_since >= RECOVERED_AFTER and self.backoff.attempts:
+                self.backoff.recovered()
+            if self.restarts and self.running_since is not None:
+                self.recovered_at = self.recovered_at or now
+                if now - self.recovered_at < RECOVERED_AFTER:
+                    view['bubble'] = (view.get('bubble', '') + ' Recovered automatically after an unexpected stop'
+                                      + (' (' + str(self.restarts) + ' restarts).' if self.restarts > 1 else '.')).strip()
+            return
+        controller._close_logs()
+        if self.running_since is None:
+            if worker.returncode:
+                view.update(label=NOT_STARTED[0], bubble=NOT_STARTED[1])
+            return
+        if controller.login is not None and controller.login.poll() is None or other_worker is not None:
+            # Sign-in owns the account now, or another worker holds the lock: never start a second one.
+            view.update(label='Replies stopped', bubble='Replies stopped unexpectedly. Press Start replies when ready.')
+            return
+        if self.restart_at is None:
+            self.recovered_at = None
+            self.restart_at = now + self.backoff.fail()
+        if now < self.restart_at:
+            seconds = max(1, round(self.restart_at - now))
+            wait = str(seconds) + ' s' if seconds < 60 else str(round(seconds / 60)) + ' min'
+            view.update(label='Restarting', bubble='Replies stopped unexpectedly. Restarting in ' + wait + '.')
+            return
+        controller.started = now
+        controller.worker = controller._spawn('run', 'worker-desktop')
+        self.restarts += 1
+        self.worker, self.running_since, self.restart_at = controller.worker, None, None
+        view.update(label='Restarting', bubble='Restarting replies after an unexpected stop.')
+
+
+def supervise(controller, view, status, other_worker):
+    supervisor = controller.__dict__.setdefault('_supervisor', WorkerSupervisor(controller.clock))
+    supervisor.check(controller, view, status, other_worker)

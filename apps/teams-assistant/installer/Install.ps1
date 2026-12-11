@@ -205,7 +205,7 @@ try {
         $action=New-ScheduledTaskAction -Execute $pythonw -Argument $arguments -WorkingDirectory $app
         $principal=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
         $settings=New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-        [void](Register-ScheduledTask -TaskName 'Utopia Teams Desktop' -Action $action -Principal $principal -Settings $settings -Force)
+        [void](Register-ScheduledTask -TaskName 'Utopia Teams Desktop' -Action $action -Principal $principal -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtLogOn -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name)) -Force)
         $taskReady=$true
     } catch {$taskReady=$false}
     if($backup){Assert-Family $backup;Assert-Tree $backup;Remove-Item -LiteralPath $backup -Recurse -Force;$backup=$null}

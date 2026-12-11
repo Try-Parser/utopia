@@ -33,6 +33,7 @@ from .behavior_updates import atomic_write_config, config_edit_lock, read_config
 from .membership import MembershipPolicy
 from .desktop_interaction import PanelWheelRouter, history_position, restore_history_position
 from .desktop_learning import LEARNING_COMMANDS, confirm_forget, learning_command, show_learning_review
+from .desktop_supervisor import supervise
 from .win32_types import MonitorInfo, MONITOR_INFO_POINTER, Point
 from .characters import character_code, character_picker, load_pose, POSES
 
@@ -661,10 +662,7 @@ class DesktopController:
             if view['active'] and view['fresh'] else None)
         view['behavior_reload_error'] = (safe_text(verified_status.get('behavior_reload_error'), 300)
             if view['active'] and view['fresh'] else '')
-        if self.worker is not None and self.worker.poll() is not None:
-            self._close_logs()
-            if self.worker.returncode:
-                view.update(label='Could not start', bubble='The worker stopped before it was ready. Check the connection and sign-in in Settings.')
+        supervise(self, view, status, other_started)   # Restart only a worker that stopped after it was running.
         view['login_active'] = self.login is not None
         view['channel_login_active'] = self.login is not None and self.login_kind=='channels'
         view['diagnostics'] = read_diagnostics(state_dir, verified_status, self.clock(), view['active'], relay_mode)
