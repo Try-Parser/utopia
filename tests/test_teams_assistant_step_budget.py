@@ -1,0 +1,219 @@
+"""Subscription upkeep and catch-up stay within a pass budget; old queued rows never crowd out a fresh one. No network."""
+from datetime import datetime, timezone
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import example_organization  # noqa: F401  Installs the neutral example organization profile.
+from teams_assistant import upkeep_budget
+from teams_assistant.answer_age import TOO_OLD, ignore_all_too_old, skip_too_old
+import test_teams_assistant_engine as engine_tests
+from test_teams_assistant_engine import message
+import test_teams_assistant_webhooks as webhook_tests
+
+HOUR = 3600
+CHAT = "19:synthetic@thread.v2"  # ai-department-allow: email (synthetic Teams ID)
+
+
+class SlowGraph(webhook_tests.FakeGraph):
+    """Each subscription write takes `latency` seconds of the test's wall and monotonic clocks."""
+
+    def __init__(self, test):
+        super().__init__()
+        self.test, self.latency, self.renewed = test, 0.5, []
+
+    def create_subscription(self, *args):
+        self.test.elapse(self.latency)
+        return super().create_subscription(*args)
+
+    def renew_subscription(self, identity, expires):
+        self.renewed.append((identity, self.test.now))
+        self.test.elapse(self.latency)
+        return super().renew_subscription(identity, expires)
+
+
+class StepBudgetTests(unittest.TestCase):
+    setUp_webhooks = webhook_tests.WebhookTests.setUp
+    runtime = webhook_tests.WebhookTests.runtime
+    event = webhook_tests.WebhookTests.event
+    post = webhook_tests.WebhookTests.post
+
+    def setUp(self):
+        self.setUp_webhooks()
+        self.graph = SlowGraph(self)
+        self.mono = 50.0
+        patcher = patch.object(upkeep_budget, "monotonic", lambda: self.mono)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def elapse(self, seconds):
+        self.now += seconds
+        self.mono += seconds
+
+    def subscriptions(self, runtime):
+        with runtime._db() as db:
+            return {row["resource"]: dict(row) for row in db.execute("SELECT * FROM subscriptions")}
+
+    def timed_step(self, runtime):
+        start = self.mono
+        runtime.step()
+        return self.mono - start
+
+    def test_fresh_message_is_taken_within_three_seconds_while_twenty_subscriptions_wait(self):
+        accepted = []
+        original = self.assistant.accept_event
+        self.assistant.accept_event = lambda *args: (accepted.append(self.mono), original(*args))
+        with self.runtime() as runtime:
+            runtime.step()   # The owner's chat and the chat-list watch exist.
+            chat = next(row for resource, row in self.subscriptions(runtime).items() if resource.startswith("/chats/"))
+            self.graph.chat_rows += [{"id": "new-" + str(index), "chatType": "oneOnOne"} for index in range(20)]
+            with runtime._db() as db:   # Discovery is due and finds 20 more chats.
+                db.execute("DELETE FROM metadata WHERE key='discovered'")
+            self.assertEqual(self.post(runtime, self.event(chat))[0], 202)
+            start = self.mono
+            self.assertLessEqual(self.timed_step(runtime), upkeep_budget.STEP_BUDGET_SECONDS + self.graph.latency)
+            self.assertEqual(len(accepted), 1)
+            self.assertLessEqual(accepted[0] - start, 3)   # The fresh message reached intake in this pass.
+            self.assertLess(sum(1 for call in self.graph.calls if call[0] == "create"), 22)   # Upkeep was cut short.
+            passes = 1
+            while any(row["state"] != "active" for row in self.subscriptions(runtime).values()) and passes < 40:
+                self.elapse(1)
+                self.assertLessEqual(self.timed_step(runtime), upkeep_budget.STEP_BUDGET_SECONDS + self.graph.latency)
+                passes += 1
+            subscriptions = self.subscriptions(runtime)
+            self.assertEqual(len(subscriptions), 22)
+            self.assertTrue(all(row["state"] == "active" for row in subscriptions.values()))
+            self.assertEqual(sum(1 for call in self.graph.calls if call[0] == "create"), 22)   # Each made once.
+            self.assertGreater(passes, 3)
+            for _ in range(10):   # The new chats' missed-message catch-up follows, still within budget.
+                self.elapse(10)
+                self.timed_step(runtime)
+            for index in range(20):
+                self.assertIn(("resync_chat", "new-" + str(index)), self.assistant.calls)
+            self.assertIsNone(runtime.status()["error"])
+
+    def test_reconnect_catch_up_of_every_chat_is_spread_over_budgeted_passes(self):
+        self.graph.chat_rows = [{"id": "chat-" + str(index), "chatType": "group"} for index in range(12)]
+        self.graph.latency = 0.01
+        with self.runtime() as runtime:
+            runtime.step()
+            self.assistant.calls.clear()
+            original = self.assistant.resync_chat
+            self.assistant.resync_chat = lambda chat_id: (self.elapse(3), original(chat_id))   # A slow history scan.
+            runtime._initial_resync = True   # What a relay reconnect sets.
+            passes = 0
+            while len(self.assistant.calls) < 12 and passes < 30:
+                self.assertLessEqual(self.timed_step(runtime), upkeep_budget.STEP_BUDGET_SECONDS + 3)
+                self.assertIsNone(runtime.status()["error"])   # Queued catch-up is not a failure.
+                self.elapse(1)
+                passes += 1
+            self.assertEqual(sorted(call[1] for call in self.assistant.calls), sorted("chat-" + str(i) for i in range(12)))
+            self.assertEqual(passes, 12)
+
+    def test_eighty_eight_renewals_due_at_once_all_finish_before_expiry(self):
+        self.graph.chat_rows = [{"id": "chat-" + str(index), "chatType": "group"} for index in range(87)]
+        self.graph.latency = 0.01
+        with self.runtime() as runtime:
+            for _ in range(10):
+                runtime.step()
+                self.elapse(1)
+            before = self.subscriptions(runtime)
+            self.assertEqual(len(before), 88)
+            self.assertTrue(all(row["state"] == "active" for row in before.values()))
+            expiry = {row["id"]: row["expires"] for row in before.values()}
+            self.now = min(expiry.values()) - 3500   # Every subscription is now inside its renewal hour.
+            self.graph.latency = 8   # A slow Graph: one renewal per pass.
+            passes = 0
+            while len(self.graph.renewed) < 88 and passes < 200:
+                self.assertLessEqual(self.timed_step(runtime), upkeep_budget.STEP_BUDGET_SECONDS + self.graph.latency)
+                self.elapse(1 + 5)   # The loop's wait plus an answering pass.
+                passes += 1
+            self.assertEqual(sorted(identity for identity, _ in self.graph.renewed), sorted(expiry))
+            for identity, started in self.graph.renewed:
+                self.assertLess(started + self.graph.latency, expiry[identity])
+            self.assertTrue(all(row["state"] == "active" and row["expires"] > self.now + 86400
+                                for row in self.subscriptions(runtime).values()))
+            self.assertGreater(passes, 80)
+
+
+def iso(epoch):
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+class BulkIgnoreTests(unittest.TestCase):
+    setUp = engine_tests.AssistantTests.setUp
+
+    def polled(self, identity, when):
+        self.graph.incoming = [message(identity, when=when)]
+        self.worker.poll_chats()
+        return next(row for row in self.store.pending(2000) if row["source_id"] == identity)
+
+    def copies(self, template, count, conversation, first):
+        with self.store.db:
+            self.store.db.executemany("""INSERT INTO messages(key,conversation,source_id,destination,sender,question,created,
+                state,updated) VALUES (?,?,?,?,?,?,?,'queued',?)""",
+                [(conversation + "-old-" + str(index), conversation, "old-" + str(index), template["destination"],
+                  template["sender"], template["question"], iso(first + index), self.now) for index in range(count)])
+
+    def test_nine_hundred_old_rows_never_delay_a_fresh_one(self):
+        self.now = 1010 + 30 * HOUR
+        fresh = self.polled("fresh", self.now - 60)
+        self.copies(fresh, 900, fresh["conversation"], 1010)   # Same chat, so they would also block it.
+        self.worker.process()
+        self.assertEqual(self.store.get(fresh["key"])["state"], "sent")
+        self.assertEqual(self.ai.calls, 1)
+        counts = self.store.counts()
+        self.assertEqual((counts.get("ignored"), counts.get("sent")), (900, 1))
+        errors = {row[0] for row in self.store.db.execute("SELECT last_error FROM messages WHERE state='ignored'")}
+        self.assertEqual(errors, {TOO_OLD})
+
+    def test_bulk_rule_matches_the_per_row_rule_and_spares_held_sends(self):
+        self.now = 1010 + 30 * HOUR
+        base = self.polled("base", self.now - 60)
+        shapes = {"queued-old": ("queued", {}, None), "prepared-old": ("prepared", {"reply": "Retained."}, None),
+                  "queued-sending-at": ("queued", {"sending_at": 1200}, None),
+                  "prepared-sending-at": ("prepared", {"reply": "Maybe sent.", "sending_at": 1200}, None),
+                  "progress-sending": ("prepared", {"reply": "Final."}, "sending"),
+                  "progress-uncertain": ("prepared", {"reply": "Final."}, "uncertain"),
+                  "progress-sent": ("prepared", {"reply": "Final."}, "sent"),
+                  "uncertain-old": ("uncertain", {}, None), "unreadable-time": ("queued", {}, None),
+                  "queued-fresh": ("queued", {}, None)}
+        for index, (name, (state, values, progress)) in enumerate(shapes.items()):
+            self.copies(base, 1, name, 1010 if name != "queued-fresh" else self.now - 30 - index)
+            key = name + "-old-0"
+            self.store.update(key, state, **values)
+            if name == "unreadable-time":
+                with self.store.db:
+                    self.store.db.execute("UPDATE messages SET created='not-a-time' WHERE key=?", (key,))
+            if progress:
+                self.store.progress_prepare(self.store.get(key), "Checking now.")
+                self.store.progress_update(key, progress, sending_at=1200)
+        rows = {name: self.store.get(name + "-old-0") for name in shapes}
+        expected = {name for name, row in rows.items() if skip_too_old(PerRowProbe(self), row)}
+        self.assertEqual(expected, {"queued-old", "prepared-old", "progress-sent", "unreadable-time"})
+        self.assertEqual(ignore_all_too_old(self.worker), 4)
+        ignored = {name for name in shapes if self.store.get(name + "-old-0")["state"] == "ignored"}
+        self.assertEqual(ignored, expected)
+        for name in set(shapes) - expected:   # Held and fresh rows keep their state, error and timing.
+            self.assertEqual(self.store.get(name + "-old-0"), rows[name])
+        self.assertEqual(self.store.get(base["key"])["state"], "queued")
+
+
+class PerRowProbe:
+    """skip_too_old's decision without its write, so the bulk update can be compared on the same rows."""
+
+    def __init__(self, test):
+        self.clock, self.store, self._store = test.worker.clock, self, test.store
+
+    def progress_get(self, key):
+        return self._store.progress_get(key)
+
+    def update(self, *args, **kwargs):
+        pass
+
+
+if __name__ == "__main__":
+    unittest.main()

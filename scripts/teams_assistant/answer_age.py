@@ -34,3 +34,14 @@ def skip_too_old(engine, row):
         return False
     engine.store.update(row['key'], 'ignored', next_attempt=0, last_error=TOO_OLD)
     return True
+
+
+def ignore_all_too_old(engine):
+    """skip_too_old for every unsent row in one update, so recent rows are not left behind old ones; returns the count."""
+    db = engine.store.db
+    db.create_function('answer_too_old', 2, too_old)
+    with db:
+        return db.execute('''UPDATE messages SET state='ignored',next_attempt=0,last_error=?,updated=?
+            WHERE state IN ('queued','prepared') AND sending_at IS NULL AND answer_too_old(created,?)
+            AND NOT EXISTS (SELECT 1 FROM progress WHERE progress.message_key=messages.key
+                AND progress.state IN ('sending','uncertain'))''', (TOO_OLD, engine.store.clock(), engine.clock())).rowcount

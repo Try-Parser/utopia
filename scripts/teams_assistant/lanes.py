@@ -67,6 +67,7 @@ class Lanes:
         self._collect()
         self._release()
         flight = {job.row['key'] for job in self.jobs.values()} | set(self.waiting)
+        answer_age.ignore_all_too_old(self.assistant)   # Before the oldest-first read, so old rows never crowd out recent ones.
         for row in self.assistant.store.pending(limit):
             if row['key'] not in flight:   # An edit re-queued a row whose answer is still running.
                 self._take(row)

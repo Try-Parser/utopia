@@ -30,6 +30,7 @@ from .relay import QuickTunnel, RelayError
 from .recovery import DELAYS
 from .resource_limits import RETENTION_MAINTENANCE_SECONDS
 from .subscription_recovery import may_create_fresh, MIN_UNKNOWN_SECONDS
+from . import upkeep_budget
 
 MAX_BODY = 256 * 1024
 MAX_INBOX = 10000
@@ -910,28 +911,15 @@ class WebhookRuntime:
         # Daily discovery already fetched the chat collection. Reuse its durable
         # identifiers, including event-discovered chats, rather than asking the
         # assistant's collection scanner to discover everything a second time.
+        # Every conversation is queued for catch-up now; _retry_recovery scans them
+        # within each pass's budget, so a reconnect never holds answering.
         with self._db() as db:
             cached = db.execute("SELECT value FROM metadata WHERE key='recovery_resources'").fetchone()
             resources = json.loads(cached[0]) if cached else [r[0] for r in db.execute("SELECT resource FROM subscriptions")]
         for resource in resources:
-            with self._db() as db:
-                row = db.execute("SELECT state,next_attempt,expires FROM subscriptions WHERE resource=?", (resource,)).fetchone()
-            if not row or row["state"] == "retired":
-                self._recovery_pending.pop(resource, None)
-                continue
-            parts = _parts(resource)
-            if parts[0] == "users":
-                continue
-            if not self._recovery_ready(row):
-                self._hold_recovery(resource, row)
-                continue
-            try:
-                self._resync_resource(resource)
-                self._recovery_pending.pop(resource, None)
-            except ApiError as error:
-                self._queue_recovery(resource, error)
-                if error.status==429 or error.status==401 and not channel_resource(resource):
-                    raise
+            if _parts(resource)[0] != "users":
+                attempts = self._recovery_pending.get(resource, {}).get("attempts", 0)
+                self._recovery_pending[resource] = {"attempts": attempts, "next_attempt": self.clock()}
 
     def _recovery_ready(self, row):
         return (row["state"] == "active" and row["next_attempt"] <= self.clock()
@@ -942,7 +930,7 @@ class WebhookRuntime:
         # check. Keep only this target, and respect its maintenance retry time.
         attempt = self._recovery_pending.get(resource, {"attempts": 0, "next_attempt": 0})
         self._recovery_pending[resource] = {
-            "attempts": attempt["attempts"],
+            "attempts": attempt["attempts"], "held": True,
             "next_attempt": max(attempt["next_attempt"], row["next_attempt"], self.clock() + DELAYS[0])}
 
     def _queue_recovery(self, resource, error):
@@ -950,10 +938,10 @@ class WebhookRuntime:
         delay = max(DELAYS[min(attempts, len(DELAYS) - 1)], getattr(error, "retry_after", None) or 0)
         self._recovery_pending[resource] = {"attempts": attempts + 1, "next_attempt": self.clock() + delay}
 
-    def _retry_recovery(self):
-        # Only failed targets of a startup/lifecycle/reconnect catch-up retry.
+    def _retry_recovery(self, budget):
+        # Only targets of a startup/lifecycle/reconnect catch-up are scanned.
         # Healthy conversations never acquire a recurring message-scan timer.
-        for resource, attempt in list(self._recovery_pending.items())[:MAX_SUBSCRIPTIONS]:
+        for resource, attempt in upkeep_budget.within(budget, list(self._recovery_pending.items())[:MAX_SUBSCRIPTIONS]):
             if attempt["next_attempt"] > self.clock():
                 continue
             with self._db() as db:
@@ -1103,6 +1091,7 @@ class WebhookRuntime:
         now = self.clock()
         if now < self.next_step:
             return
+        budget = upkeep_budget.Budget()   # Upkeep stops between Graph calls once spent; answering follows this pass.
         try:
             self.authentication_required = False
             self._cleanup_retired()
@@ -1115,7 +1104,9 @@ class WebhookRuntime:
                      or self._channel_stamp is not None and channel_stamp!=self._channel_stamp)
             coverage=self._channel_coverage()
             channel_due=coverage.get('pending') is True and now>=coverage.get('next_check',now+5)
-            if not row or not routing or routing[0]!='1' or now - float(row[0]) >= interval or changed or channel_due:
+            if not (not row or not routing or routing[0]!='1' or now - float(row[0]) >= interval or changed or channel_due):
+                self._channel_stamp=channel_stamp
+            elif budget.left():   # One discovery call; skipped (still due) when the pass has no budget left.
                 if changed and channel_stamp[1]=='ready':
                     # New owner-approved credentials are an explicit retry
                     # signal, including manually configured failed channels.
@@ -1125,25 +1116,25 @@ class WebhookRuntime:
                 discovered = self._desired()
                 self._record_discovery(discovered)
                 if not channel_stamp[0]:self._initial_resync = True
-            else:self._channel_stamp=channel_stamp
             with self._db() as db:
-                resources = [r[0] for r in db.execute("SELECT resource FROM subscriptions WHERE state!='retired' AND next_attempt<=? AND (state!='active' OR expires<=?) ORDER BY resource",
+                resources = [r[0] for r in db.execute("SELECT resource FROM subscriptions WHERE state!='retired' AND next_attempt<=? AND (state!='active' OR expires<=?) ORDER BY expires,resource",
                                                     (now, now + 3600))]
-            for resource in resources:
+            for resource in upkeep_budget.within(budget, resources):   # Soonest expiry first; the rest next pass.
                 self._progress("subscriptions")
                 self._maintain(resource)
             if self._initial_resync:
                 self._progress("recovering")
                 self._resync()
                 self._initial_resync = False
-            self._retry_recovery()
+            self._retry_recovery(budget)
             self._consume()
             with self._db() as db:
                 failures=db.execute("SELECT resource,last_error FROM subscriptions WHERE state!='retired' AND last_error IS NOT NULL ORDER BY attempted").fetchall()
                 pending=db.execute("SELECT destination FROM inbox WHERE attempts>0").fetchall()
             failed=next((item['last_error'] for item in failures if not channel_resource(item['resource'])),None)
             pending_failure=any(json.loads(item['destination']).get('kind')!='channel' for item in pending)
-            chat_recovery=any(not channel_resource(resource) for resource in self._recovery_pending)
+            chat_recovery=any(not channel_resource(resource) and (attempt['attempts'] or attempt.get('held'))
+                              for resource,attempt in self._recovery_pending.items())   # Failed or held, not merely queued.
             self.error = failed if failed else ("Some notifications are deferred; unrelated conversations remain available" if pending_failure
                                                  else "Missed-message recovery pending; retry scheduled" if chat_recovery else None)
             self._progress("listening")
