@@ -8,9 +8,11 @@ it. The watchdog writes nothing: SQLite rolls back, the vault writes atomically,
 'sending' row becomes 'uncertain' on the next start.
 
 process() marks the message it is working on; a mark left at the next start is an interruption. The second
-interruption of the same message holds it for the owner instead of running it again.
+interruption of the same message holds it for the owner instead of running it again. An owner Pause or Quit is no
+interruption: desktop_supervisor.stop_worker removes the mark once the stopped worker has ended.
 """
 import os
+import sqlite3
 import threading
 import time
 
@@ -82,11 +84,18 @@ def _meta(store, key, value):
 
 
 def mark(store, key):
-    _meta(store, IN_PROGRESS, key)
+    """Best effort, like recover_interrupted: a locked database never stops the loop; retry rules stay as they are."""
+    try:
+        _meta(store, IN_PROGRESS, key)
+    except sqlite3.Error:
+        pass
 
 
 def finished(store):
-    _meta(store, IN_PROGRESS, None)
+    try:
+        _meta(store, IN_PROGRESS, None)
+    except sqlite3.Error:
+        pass
 
 
 def recover_interrupted(store):
@@ -97,7 +106,7 @@ def recover_interrupted(store):
     raw = store.get_meta(INTERRUPTED + key)
     count = (int(raw) if raw is not None and raw.isdigit() else 0) + 1
     _meta(store, INTERRUPTED + key, str(count))
-    finished(store)
+    _meta(store, IN_PROGRESS, None)   # Not best effort: a mark that cannot be cleared must not be counted again.
     row = store.get(key)
     if count >= HELD_AFTER and row is not None and row['state'] in ('queued', 'generating'):
         store.update(key, 'rejected', next_attempt=0, last_error=HELD_REASON)

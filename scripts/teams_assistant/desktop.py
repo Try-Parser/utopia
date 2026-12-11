@@ -34,7 +34,7 @@ from .membership import MembershipPolicy
 from .desktop_interaction import PanelWheelRouter, history_position, restore_history_position
 from .desktop_learning import (LEARNING_COMMANDS, confirm_forget, forget_notes, learning_command, learning_error,
                                review_notes, show_learning_review)
-from .desktop_supervisor import clear_owner_pause, control, supervise
+from .desktop_supervisor import clear_owner_pause, control, stop_worker, supervise
 from .win32_types import MonitorInfo, MONITOR_INFO_POINTER, Point
 from .characters import character_code, character_picker, load_pose, POSES
 
@@ -722,16 +722,7 @@ class DesktopController:
         clear_owner_pause(self)   # Only the owner's Start clears a remembered Pause; supervisor restarts never do.
 
     def stop(self):
-        if self.worker is not None and self.worker.poll() is None:
-            # Popen retains this exact process handle: no PID lookup or broad kill.
-            self.worker.terminate()
-            try:
-                self.worker.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                self.worker.kill()
-                self.worker.wait(timeout=5)
-        self.worker = None
-        self._close_logs()
+        stop_worker(self)   # Popen retains this exact process handle: no PID lookup or broad kill.
 
     def sign_in(self):
         view = self.snapshot()

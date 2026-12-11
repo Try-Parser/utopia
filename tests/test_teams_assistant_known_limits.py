@@ -2,6 +2,7 @@
 results the grounding review can read but nothing keeps (L3)."""
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -77,6 +78,23 @@ class RememberedPauseTests(SupervisorBase):
                 control(self.controller, 'pause')
         self.assertIsNone(self.controller.worker)
         self.assertTrue(self.children[1][1].terminated)
+
+    def test_an_owner_pause_or_quit_is_never_an_interruption_but_a_crash_is(self):
+        from teams_assistant.profiles import state_directory
+        store = Store(state_directory(self.path, self.controller._config()) / 'delivery.sqlite3', clock=lambda: self.now)
+        self.addCleanup(store.close)
+        for stop in (lambda: control(self.controller, 'pause'), self.controller.close):
+            self.controller.start()
+            self.running()
+            worker_watchdog.mark(store, 'chat:chat:q1')   # The worker was answering when the owner stopped it.
+            stop()
+            self.assertIsNone(worker_watchdog.recover_interrupted(store))
+        self.controller.start()
+        self.running()
+        worker_watchdog.mark(store, 'chat:chat:q1')
+        self.crash()   # Not the owner: the mark the dead worker left still counts.
+        self.controller.stop()
+        self.assertEqual(worker_watchdog.recover_interrupted(store), 1)
 
     def test_pause_button_and_resume_use_the_remembering_commands(self):
         source = (Path(__file__).resolve().parents[1] / 'scripts/teams_assistant/desktop.py').read_text(encoding='utf-8')
@@ -171,6 +189,17 @@ class InterruptedMessageTests(unittest.TestCase):
         self.interrupted('sent')
         self.interrupted('sent')
         self.assertEqual(self.store.get(self.key)['state'], 'sent')
+
+    def test_a_locked_database_never_stops_the_loop(self):
+        other = sqlite3.connect(self.store.path, timeout=0)
+        self.addCleanup(other.close)
+        worker_watchdog.mark(self.store, self.key)
+        self.store.db.execute('PRAGMA busy_timeout=50')
+        other.execute('BEGIN EXCLUSIVE')
+        worker_watchdog.finished(self.store)   # Best effort: no exception reaches process()'s finally.
+        worker_watchdog.mark(self.store, 'another')
+        other.rollback()
+        self.assertEqual(self.store.get_meta(worker_watchdog.IN_PROGRESS), self.key)   # Nothing was written.
 
     def test_process_marks_each_message_and_clears_it_after(self):
         calls = []

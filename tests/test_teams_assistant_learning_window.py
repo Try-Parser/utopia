@@ -55,6 +55,12 @@ class Tree:
     def selection(self):
         return self.chosen
 
+    def selection_set(self, item):
+        self.chosen = (item,)
+
+    def see(self, item):
+        pass
+
 
 class Var:
     def __init__(self, value=''):
@@ -87,6 +93,8 @@ class Entry:
     def focus_set(self):
         self.focused = True
 
+    focus_force = focus_set
+
 
 class Window:
     shown = 0
@@ -116,7 +124,7 @@ class Companion:
 
     def choose(self, index):
         self.lesson_tree.chosen = (self.lesson_tree.get_children()[index],)
-        window._selected(self)
+        window._chosen(self)
 
 
 class PlainLanguageTests(unittest.TestCase):
@@ -143,19 +151,29 @@ class PlainLanguageTests(unittest.TestCase):
         detail = window.lesson_detail(lesson(text=long.strip()))
         self.assertIn(long.strip(), detail)
         self.assertIn('Why it learned this: Maria Cruz said "thanks, the bullets helped"', detail)
-        self.assertIn('Lesson (Wording (style))', detail)
+        self.assertIn('Lesson (Wording): ', detail)
+        self.assertNotIn('((', detail + window.lesson_detail(lesson(kind='method')))
+        self.assertEqual(sorted(window.KIND_LABELS.values()), ['Steps to follow', 'Wording'])
         self.assertEqual(window.why_learned(lesson(source='owner_taught', evidence=None)), 'Why it learned this: you taught it.')
         self.assertTrue(window.why_learned(lesson(source='owner_reply', evidence='done')).startswith(
             'Why it learned this: you said "done"'))
         self.assertIn('cleared with chat history', window.why_learned(lesson(evidence='')))
+        self.assertEqual(window.why_learned(lesson(owner_text=True, evidence='use Tagalog with him')),
+                         'Why it learned this: you said "use Tagalog with him"')   # An owner alias's own words.
         self.assertIn('Retired: not used in replies until you choose Use again.', window.lesson_detail(lesson(state='retired')))
 
 
 class WindowBehaviourTests(unittest.TestCase):
     def test_empty_list_shows_its_message_inside_the_list_and_focuses_the_entry(self):
         companion = Companion()
-        window._fill(companion, [], [])
+        order = []
+        companion.lesson_entry.focus_force = lambda: order.append(companion.learning_window.shown)
+        window.show_learning_review(companion, {'notes': [], 'lessons': []})
+        self.assertEqual(order, [1])   # Focus moves only after the window is shown.
+        companion.lesson_entry.focused = True
         (item,) = companion.lesson_tree.items.values()
+        self.assertEqual(companion.lesson_detail.text, window.EMPTY_DETAIL)
+        self.assertTrue(window.EMPTY_DETAIL.startswith('More lessons appear'))
         self.assertEqual(item['values'][0], window.EMPTY)
         self.assertEqual(item['tags'], ('empty',))
         self.assertTrue(companion.lesson_entry.focused)
@@ -171,10 +189,10 @@ class WindowBehaviourTests(unittest.TestCase):
                   'content': 'WEB billing means recurring subscriptions.'}]
         window._fill(companion, rows, notes)
         active, retired = companion.lesson_tree.items.values()
-        self.assertEqual(active['values'][1:], ('Wording (style)', 'Coworker reaction', 'Only Maria Cruz, in that chat',
+        self.assertEqual(active['values'][1:], ('Wording', 'Coworker reaction', 'Only Maria Cruz, in that chat',
                                                 window.local_date(rows[0]['created_epoch'])))
         self.assertEqual(retired['tags'], ('retired',))
-        self.assertEqual(retired['values'][1:3], ('Steps to follow (method)', 'Coworker reaction · retired'))
+        self.assertEqual(retired['values'][1:3], ('Steps to follow', 'Coworker reaction · retired'))
         self.assertNotIn(SCOPE, companion.learning_text.body)
         self.assertIn('Maria Cruz · ' + window.local_date('2025-12-11T08:00:00+00:00'), companion.learning_text.body)
         companion.choose(1)
@@ -193,7 +211,7 @@ class WindowBehaviourTests(unittest.TestCase):
         companion = Companion()
         window._fill(companion, [], [])
         companion.lesson_text_var.set(GOOD)
-        companion.lesson_kind_var.set('Wording (style)')
+        companion.lesson_kind_var.set('Wording')
         self.assertEqual(window._save(companion), 'break')   # Enter teaches and stops there.
         self.assertEqual(companion.sent[-1], ('lesson_action', {'action': 'teach', 'text': GOOD, 'kind': 'style'}))
         self.assertEqual(companion.lesson_status.text, 'Saving…')
@@ -208,6 +226,21 @@ class WindowBehaviourTests(unittest.TestCase):
         window._save(busy)
         self.assertEqual(busy.lesson_text_var.get(), GOOD)
         self.assertIn('Try again', busy.lesson_status.text)
+
+    def test_result_stays_beside_the_changed_row_and_clears_on_another_choice(self):
+        companion = Companion()
+        rows = [lesson(), lesson(id=2, text='Greet before answering.')]
+        window._fill(companion, rows, [])
+        companion.choose(1)
+        window._submit(companion, {'action': 'share', 'id': 2})
+        shared = [rows[0], lesson(id=2, text='Greet before answering.', everyone=True)]
+        window.show_learning_review(companion, {'notes': [], 'lessons': shared[::-1], 'done': 'Now used for everyone.'})
+        self.assertEqual(window._current(companion)['id'], 2)   # Re-selected although it moved in the list.
+        window._chosen(companion)   # The refresh's own selection event keeps the result.
+        self.assertEqual(companion.lesson_status.text, 'Now used for everyone.')
+        self.assertEqual(window.applies_to(window._current(companion)), 'Everyone')
+        companion.choose(1)
+        self.assertEqual(companion.lesson_status.text, '')   # Another row: the result no longer describes it.
 
     def test_use_for_everyone_asks_first(self):
         companion = Companion()
@@ -276,6 +309,7 @@ class RealTkLearningWindowTests(unittest.TestCase):
         companion = self.companion
         window.show_learning_review(companion, {'notes': [], 'lessons': []})
         self.pump()
+        self.assertEqual(companion.learning_window.focus_get(), companion.lesson_entry)   # Empty list: ready to teach.
         self.assertEqual(str(companion.lesson_save.cget('default')), 'active')
         companion.lesson_text_var.set(GOOD)
         self.key(companion.lesson_entry, '<Return>')
@@ -296,6 +330,18 @@ class RealTkLearningWindowTests(unittest.TestCase):
         self.pump()
         self.assertFalse(dialog.winfo_exists())
         self.assertEqual(companion.sent[-1], ('lesson_action', {'action': 'edit', 'id': 1, 'text': GOOD}))
+        tree = companion.lesson_tree
+        tree.selection_set(tree.get_children()[1])
+        self.pump()
+        window._submit(companion, {'action': 'share', 'id': 2})
+        window.show_learning_review(companion, {'notes': [], 'done': 'Now used for everyone.',
+                                                'lessons': [lesson(id=2, everyone=True), lesson()]})
+        self.pump()   # The refresh's own selection event keeps the result beside the changed row.
+        self.assertEqual((window._current(companion)['id'], str(companion.lesson_status.cget('text'))),
+                         (2, 'Now used for everyone.'))
+        tree.selection_set(tree.get_children()[1])
+        self.pump()
+        self.assertEqual(str(companion.lesson_status.cget('text')), '')
         self.key(companion.lesson_entry, '<Escape>')
         self.pump()
         self.assertEqual(companion.learning_window.state(), 'withdrawn')

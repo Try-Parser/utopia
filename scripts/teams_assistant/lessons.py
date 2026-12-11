@@ -186,13 +186,16 @@ def review(db, now, cutoff):
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lesson_approvals'").fetchone() else '0')
     rows = db.execute('''SELECT l.*,''' + approved + ''' AS approved,substr(m.sender_name,1,120) AS sender_name,
         (SELECT substr(o.sender_name,1,120) FROM messages o WHERE o.conversation=l.conversation AND o.sender=l.sender
-         AND o.sender_name IS NOT NULL ORDER BY o.created DESC LIMIT 1) AS scope_name FROM lessons l
+         AND o.sender_name IS NOT NULL ORDER BY o.created DESC LIMIT 1) AS scope_name,
+        EXISTS(SELECT 1 FROM messages j WHERE j.key=l.judge_key AND j.sender<>m.sender) AS owner_text FROM lessons l
         LEFT JOIN messages m ON m.key=l.evidence_key ORDER BY l.state='active' DESC,l.created DESC,l.id DESC LIMIT ?''',
         (MAX_TOTAL,)).fetchall()
     return [{'id': row['id'], 'text': row['text'], 'kind': row['kind'], 'source': row['source'], 'state': row['state'],
              'everyone': row['conversation'] is None, 'scope': _scope(row['conversation'], row['sender']),
              'scope_name': display_name(row['scope_name']), 'approved': bool(row['approved']),
              'sender_name': display_name(row['sender_name']), 'evidence': row['evidence'], 'created_epoch': row['created'],
+             # Judged by someone other than the asking coworker (an owner alias): the evidence is the owner's text.
+             'owner_text': bool(row['owner_text']),
              'created': datetime.fromtimestamp(row['created'], timezone.utc).isoformat(timespec='seconds')}
             for row in rows if row['state'] == 'retired' or _alive(row, now, cutoff)]
 

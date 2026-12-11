@@ -10,8 +10,8 @@ from .desktop_diagnostics import safe_text
 LEARNING_COMMANDS = frozenset(('review_learning', 'forget_learning', 'lesson_action'))
 SOURCE_LABELS = {'owner_taught': 'You taught', 'owner_reply': 'Your reply', 'outcome': 'Coworker reaction'}
 EMPTY = 'No lessons yet. Teach one below.'
-EMPTY_DETAIL = 'Others appear after your own replies and after coworkers react to sent replies.'
-KIND_LABELS = {'style': 'Wording (style)', 'method': 'Steps to follow (method)'}
+EMPTY_DETAIL = 'More lessons appear after you answer a coworker yourself and after coworkers react to sent replies.'
+KIND_LABELS = {'style': 'Wording', 'method': 'Steps to follow'}
 NOTES_TITLE = 'What coworkers told the assistant (used only in that same chat)'
 NOTES_EMPTY = 'Nothing remembered yet.'
 DONE = {'teach': 'Saved. It applies to the next replies.', 'edit': 'Saved. It applies to the next replies.',
@@ -112,7 +112,8 @@ def why_learned(row):
     evidence = safe_text(row.get('evidence') or '', 600)
     if row['source'] == 'owner_taught':
         return 'Why it learned this: you taught it.'
-    who = 'you' if row['source'] == 'owner_reply' else _name(row.get('sender_name'), 'a coworker')
+    owner = row['source'] == 'owner_reply' or row.get('owner_text')   # The owner's own words, from any account.
+    who = 'you' if owner else _name(row.get('sender_name'), 'a coworker')
     if evidence:
         return 'Why it learned this: ' + who + ' said "' + evidence + '"'
     return 'Why it learned this: ' + who + ' wrote a message that was later cleared with chat history; the lesson stays.'
@@ -177,7 +178,7 @@ def show_learning_review(companion, value):
         ttk.Label(entry_row, text='Type').pack(side='left', padx=(8, 4))
         companion.lesson_kind_var = tk.StringVar(window, KIND_LABELS['method'])
         ttk.Combobox(entry_row, textvariable=companion.lesson_kind_var, values=[KIND_LABELS[k] for k in lessons.KINDS],
-                     state='readonly', width=24).pack(side='left', padx=(0, 6))
+                     state='readonly', width=16).pack(side='left', padx=(0, 6))
         companion.lesson_save = ttk.Button(entry_row, text='Teach', default='active', command=lambda: _save(companion))
         companion.lesson_save.pack(side='left')
         companion.lesson_entry.bind('<Return>', lambda event: _save(companion))
@@ -189,7 +190,7 @@ def show_learning_review(companion, value):
         companion.learning_text.pack(fill='both', expand=True)
         ttk.Button(window, text='Forget all learning',
                    command=lambda: confirm_forget(companion)).pack(anchor='e', padx=12, pady=10)
-        tree.bind('<<TreeviewSelect>>', lambda event: _selected(companion))
+        tree.bind('<<TreeviewSelect>>', lambda event: _chosen(companion))
         window.bind('<Escape>', lambda event: window.withdraw())
         if os.name == 'nt':
             from .desktop import ICON
@@ -204,6 +205,8 @@ def show_learning_review(companion, value):
     _fill(companion, rows, notes)
     window.deiconify()
     window.lift()
+    if not rows:
+        companion.lesson_entry.focus_force()   # After deiconify, so the empty state opens ready to teach.
 
 
 def learning_error(companion, message):
@@ -227,7 +230,13 @@ def _fill(companion, rows, notes):
         companion.lesson_rows[item] = row
     if not rows:
         tree.insert('', 'end', tags=('empty',), values=(EMPTY, '', '', '', ''))   # The empty state lives in the list.
-        companion.lesson_entry.focus_set()
+    changed = getattr(companion, 'lesson_changed', None)
+    companion.lesson_shown = None
+    for item, row in companion.lesson_rows.items():
+        if row['id'] == changed:   # The row just changed stays selected, so the result sits beside its new state.
+            tree.selection_set(item)
+            tree.see(item)
+            companion.lesson_shown = changed
     _selected(companion)
     text = companion.learning_text
     text.configure(state='normal')
@@ -245,6 +254,15 @@ def _current(companion):
     return companion.lesson_rows.get(selection[0]) if selection else None
 
 
+def _chosen(companion):
+    """A different row chosen: the last result no longer describes it."""
+    row = _current(companion)
+    if (row and row['id']) != getattr(companion, 'lesson_shown', None):
+        companion.lesson_shown = row and row['id']
+        companion.lesson_status.configure(text='')
+    _selected(companion)
+
+
 def _selected(companion):
     row = _current(companion)
     edit, retire, share = companion.lesson_buttons
@@ -257,7 +275,7 @@ def _selected(companion):
 
 def _submit(companion, payload):
     if companion._command('lesson_action', payload):
-        companion.lesson_waiting = True
+        companion.lesson_waiting, companion.lesson_changed = True, payload.get('id')
         companion.lesson_status.configure(text='Saving…')
         return True
     companion.lesson_status.configure(text='Another action is still running. Try again when it finishes.')

@@ -276,6 +276,7 @@ class LearnerTests(LearnerBase):
                                                'sender': 'colleague', 'state': 'active'}])
         self.assertIn('salamat', self.infer.prompts[0])
         self.assertEqual(self.ai.calls, 2)
+        self.assertFalse(lessons.review(self.store.db, self.now, 0)[0]['owner_text'])   # The coworker's own words.
 
     def test_reply_path_never_waits_for_a_learning_pass(self):
         gate = threading.Event()
@@ -320,6 +321,13 @@ class LearnerTests(LearnerBase):
         self.assertIn('Use Tagalog with him next time', self.infer.prompts[0])
         self.assertNotIn('COWORKER QUOTE', self.infer.prompts[0])
         self.assertNotIn('COWORKER QUOTE', self.store.db.execute('SELECT evidence FROM lessons').fetchone()[0])
+        (row,) = lessons.review(self.store.db, self.now, 0)
+        self.assertTrue(row['owner_text'])   # The owner's own words: the Learning window says 'you', not the coworker.
+        from teams_assistant.desktop_learning import why_learned
+        self.assertTrue(why_learned(row).startswith('Why it learned this: you said "Use Tagalog with him next time'))
+        with self.store.db:
+            lessons.owner_action(self.store.db, {'action': 'share', 'id': row['id']}, self.now)
+        self.assertTrue(lessons.review(self.store.db, self.now, 0)[0]['owner_text'])   # Still the owner's after sharing.
 
 
     def test_edited_judging_message_retires_its_lessons(self):

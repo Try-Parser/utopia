@@ -6,6 +6,8 @@ A worker that exits before it ever ran (lock held, configuration, profile) keeps
 'Could not start'. Only the retained Popen handle is ever touched; nothing is killed by PID. While a restart is
 due, Pause stays enabled (it cancels the restart); once a restarted worker runs, Start stays disabled (one worker).
 """
+from contextlib import closing
+import sqlite3
 import subprocess
 
 from .recovery import Backoff, report_timestamp
@@ -44,6 +46,39 @@ def control(controller, command):
             controller.start()
     else:
         getattr(controller, command)()
+
+
+def stop_worker(controller):
+    """Pause, Quit and close end the owned worker; an owner stop is never an interruption of its message.
+
+    Only the retained Popen handle is touched. Once a worker that was alive has ended, its in-progress mark is
+    removed (best effort; nothing races a dead worker), so a later crash is that message's first interruption.
+    """
+    worker = controller.worker
+    if worker is not None and worker.poll() is None:
+        worker.terminate()
+        try:
+            worker.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            worker.kill()
+            worker.wait(timeout=5)
+        _clear_in_progress(controller)
+    controller.worker = None
+    controller._close_logs()
+
+
+def _clear_in_progress(controller):
+    from .desktop_learning import _database
+    from .worker_watchdog import IN_PROGRESS
+    try:
+        db = _database(controller, 'rw')   # The same read-write open as Forget all learning.
+        if db is not None:
+            with closing(db), db:
+                db.execute('DELETE FROM metadata WHERE key=?', (IN_PROGRESS,))
+    except (OSError, ValueError, sqlite3.Error):
+        pass  # The worker is stopped either way; a mark left behind counts one interruption at the next start.
+
+
 NOT_STARTED = ('Could not start', 'The worker stopped before it was ready. Check the connection and sign-in in Settings.')
 
 
