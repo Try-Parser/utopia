@@ -27,6 +27,7 @@ class Pending:
         self.row, self.history, self.verdict, self.provider, self.inputs = row, history, verdict, provider, inputs
         self.progress = progress   # Acknowledgement delay in seconds, or None when no progress note is due.
         self.snapshot = None       # (state, updated, question) while it waits for a lane.
+        self.ai = None             # The lane's provider copy, taken on the main thread right after _reply pinned it.
 
 
 class Job:
@@ -48,12 +49,13 @@ class Lanes:
 
     def reclaim(self):
         """After store.bind (startup and every reconnect) re-queued all 'generating' rows for crash recovery: a row
-        whose answer is still running stays 'generating'; a waiting row is prepared again from the queue."""
+        whose answer is still running stays 'generating' unless an edit changed it (it is answered again once the
+        running answer ends); a waiting row is prepared again from the queue."""
         self.waiting.clear()
         store = self.assistant.store
         for job in self.jobs.values():
             saved = store.get(job.row['key'])
-            if saved is not None and saved['state'] == 'queued':
+            if saved is not None and saved['state'] == 'queued' and saved['question'] == job.question:
                 store.update(job.row['key'], 'generating')
 
     def process(self, limit, wait=True):
@@ -104,6 +106,7 @@ class Lanes:
                 assistant.store.update(row['key'], 'generating', attempts=row['attempts'] + 1)
                 outcome = assistant._reply(row)
                 if isinstance(outcome, Pending):
+                    outcome.ai = self._lane_ai()   # Before any later row's pin can move the shared selection.
                     self._dispatch(outcome, destination)
                 else:
                     assistant._complete(row, destination, outcome)
@@ -147,9 +150,12 @@ class Lanes:
             destination = json.loads(pending.row['destination'])
             self._row_step(pending.row, lambda: self._start(pending, lane, tool_free, destination))
 
+    def _lane_ai(self):
+        ai = self.assistant.ai
+        return ai.lane_copy() if callable(getattr(ai, 'lane_copy', None)) else ai
+
     def _start(self, pending, lane, tool_free, destination):
-        assistant, row = self.assistant, pending.row
-        ai = assistant.ai.lane_copy() if callable(getattr(assistant.ai, 'lane_copy', None)) else assistant.ai
+        assistant, row, ai = self.assistant, pending.row, pending.ai
         future = Future()
         job = Job(pending, lane, future, destination, assistant.store.get(row['key'])['question'])
 

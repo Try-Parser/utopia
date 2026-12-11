@@ -324,11 +324,23 @@ class ConfigurationTests(unittest.TestCase):
             runtime_type.return_value.__enter__.return_value=runtime
             self.assertEqual(teams_reply.main(['--config',str(self.path),'run','--once']),0)
         assistant.initialize.assert_called_once();runtime.step.assert_called_once()
-        assistant.process.assert_called_once_with(5,wait=False)   # The live loop never waits for a task run.
+        assistant.process.assert_called_once_with(5,wait=True)   # --once returns only after its answers finish.
         assistant.cycle.assert_not_called();assistant.poll_chats.assert_not_called();assistant.poll_channels.assert_not_called()
         status=json.loads((self.root/'status.json').read_text(encoding='utf-8'))
         self.assertFalse(status['running']);self.assertEqual(status['transport'],'webhook')
         self.assertIsInstance(status['pid'],int);self.assertTrue(status['started_at'])
+
+    def test_live_loop_never_waits_for_a_task_run(self):
+        assistant=MagicMock();assistant.errors={}
+        runtime=MagicMock();runtime.status.return_value={'state':'running','error':None}
+        runtime.wait.side_effect=KeyboardInterrupt
+        store=MagicMock();store.counts.return_value={};store.pending.return_value=[]
+        with patch.object(teams_reply,'Assistant',return_value=assistant),patch.object(teams_reply,'GraphClient'), \
+                patch.object(teams_reply,'WebhookRuntime') as runtime_type:
+            runtime_type.return_value.__enter__.return_value=runtime
+            with self.assertRaises(KeyboardInterrupt):
+                teams_reply.run_worker(self.config,self.root,MagicMock(),MagicMock(),MagicMock(),store)
+        assistant.process.assert_called_once_with(5,wait=False)
 
     def test_failed_owned_runtime_closes_before_backoff_restart_without_polling(self):
         from teams_assistant.recovery import Backoff

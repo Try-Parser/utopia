@@ -227,7 +227,7 @@ def run_worker(config, root, oauth, knowledge, ai, store, *, once=False, config_
     except Exception:
         pass  # Unreadable marks never stop replies; the message keeps its normal retry rules.
     watchdog=worker_watchdog.LoopWatchdog(worker_watchdog.stall_limit(config))
-    lane_watchdogs=[]   # One per answer lane, started once the assistant exists.
+    lane_watchdogs={}   # One per answer lane, started once the assistant exists.
     with StatusPublisher(root,base) as publisher:
         def behavior_status():
             return reloader.status() if reloader else {'applied_behavior_revision':behavior_revision(config),'behavior_reload_error':None}
@@ -244,10 +244,10 @@ def run_worker(config, root, oauth, knowledge, ai, store, *, once=False, config_
                 coverage=assistant.channel_status() if callable(getattr(assistant,'channel_status',None)) else {}
                 return {'channel_access':access if isinstance(access,dict) else {},
                         'channel_discovery':coverage if isinstance(coverage,dict) else {}}
-            lane_watchdogs.extend(worker_watchdog.LoopWatchdog(limit,idle=lambda lane=lane:not assistant.lanes.busy(lane))
+            lane_watchdogs.update((lane,worker_watchdog.LoopWatchdog(limit,idle=lambda lane=lane:not assistant.lanes.busy(lane)))
                                   for lane,limit in (('N',worker_watchdog.stall_limit(config)),('Q',worker_watchdog.quick_limit(config))))
             watchdog.start()
-            for lane_watchdog in lane_watchdogs:lane_watchdog.start()   # Each lane's answer has its own limit.
+            for lane_watchdog in lane_watchdogs.values():lane_watchdog.start()   # Each lane's answer has its own limit.
             def refresh_behavior():
                 watchdog.stamp()   # Loop progress: every pass, every message and every backoff wait.
                 if reloader:publisher.publish(reloader.refresh(assistant))
@@ -256,8 +256,7 @@ def run_worker(config, root, oauth, knowledge, ai, store, *, once=False, config_
                 if key is not None:worker_watchdog.mark(store,key)
             assistant.before_message=before_message
             assistant.after_message=lambda key:worker_watchdog.finished(store)
-            assistant.on_lane=lambda lane,key:(worker_watchdog.mark(store,key,lane) if key is not None
-                                               else worker_watchdog.finished(store,lane))
+            assistant.on_lane=worker_watchdog.lane_hook(store,lane_watchdogs)   # A started job stamps its lane.
             if getattr(knowledge,'action_state',None) is not None:
                 # Fill the protected-remote heads cache once at startup (cold sweep of every watched remote),
                 # so a person's first native run only re-reads what changed. Best effort, never blocks startup.
@@ -286,7 +285,7 @@ def run_worker(config, root, oauth, knowledge, ai, store, *, once=False, config_
                                 if store.pending(1):
                                     publisher.publish({'state':'answering','connection':delivery,
                                                        'delivery':store.counts(),'recovery':backoff.status()},phase='answering')
-                                assistant.process(config.get('max_replies_per_cycle',5),wait=False)   # A task run never blocks intake.
+                                assistant.process(config.get('max_replies_per_cycle',5),wait=once)   # Live: a task run never blocks intake.
                                 store.prune()
                             publisher.publish({'state':'listening' if delivery.get('state')=='running' and not degraded else 'degraded',
                                                'delivery':store.counts(),'connection':delivery,'recovery':backoff.status(),
@@ -320,7 +319,7 @@ def run_worker(config, root, oauth, knowledge, ai, store, *, once=False, config_
                         time.sleep(min(1,max(0,backoff.next_attempt-time.time())))
         finally:
             watchdog.stop()
-            for lane_watchdog in lane_watchdogs:lane_watchdog.stop()
+            for lane_watchdog in lane_watchdogs.values():lane_watchdog.stop()
             publisher.publish({'running':False,'state':'stopped'},phase='stopped')
 
 
