@@ -15,7 +15,7 @@ from teams_assistant.desktop_controller import save_settings
 from teams_assistant.desktop_local_ai import TRIGGER_SCOPES
 from teams_assistant.desktop_settings import FORM_SWITCHES, FORM_TEXT_KEYS
 
-HIDDEN = {'native_watched_repositories': ['cps-api', 'cps-frontend'],
+HIDDEN = {'native_watched_repositories': ['api-service', 'web-app'],
           'native_owner_user_ids': ['11111111-2222-4333-8444-555555555555'],
           'native_runs_per_day': 12, 'native_runs_per_sender_hour': 3, 'native_queue_depth': 2,
           'native_protected_branches': ['release-*'], 'native_model_order': ['claude-opus-5-5'],
