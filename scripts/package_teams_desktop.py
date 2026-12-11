@@ -20,6 +20,7 @@ MAX_FILES=6000
 MAX_FILE_BYTES=32*1024*1024
 MAX_PAYLOAD_BYTES=220*1024*1024
 TEMPLATES=ROOT/'apps/teams-assistant/installer'
+EVALUATION_ONLY=frozenset({'replay_runtime.py','replay_world.py'})
 
 
 def safe_name(name):
@@ -56,7 +57,8 @@ def regular_bytes(path):
 def source_files(root=ROOT):
     root=Path(root)
     paths=[root/'scripts'/name for name in ('teams_desktop.py','teams_reply.py','agent_world_providers.py','agent_world_activity.py')]
-    paths+=sorted((root/'scripts/teams_assistant').glob('*.py'))
+    # Replay modules are evaluation-only (scripts/replay_eval.py); the installed app never imports them.
+    paths+=sorted(path for path in (root/'scripts/teams_assistant').glob('*.py') if path.name not in EVALUATION_ONLY)
     # These reviewed fixed parent resources are required by the owned browser.
     # Do not include arbitrary scripts, profiles or private directory contents.
     paths+=[root/'scripts/teams_assistant'/name for name in ('work_browser_driver.mjs','work_browser_consent_native.ps1')]

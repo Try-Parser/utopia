@@ -1,9 +1,10 @@
 """Clean payload packaging and traversal defense, offline in Docker."""
+import ast
 import importlib.util
 import hashlib
 import json
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import stat
 import subprocess
 import sys
@@ -15,6 +16,41 @@ import zipfile
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('package_teams',ROOT/'scripts/package_teams_desktop.py')
 package=importlib.util.module_from_spec(spec);spec.loader.exec_module(package)
+
+
+def runtime_import_closure(root,entry_points):
+    """Every scripts/ module reachable from the entry points, lazy and importlib.import_module imports included."""
+    scripts=root/'scripts';package_dir=scripts/'teams_assistant'
+    def module(name):
+        parts=name.split('.')
+        if parts[0]=='teams_assistant':
+            return 'scripts/teams_assistant/'+(parts[1] if len(parts)>1 else '__init__')+'.py'
+        return f'scripts/{parts[0]}.py' if (scripts/(parts[0]+'.py')).is_file() else None
+    def targets(path,tree):
+        inside=path.parent==package_dir
+        for node in ast.walk(tree):
+            if isinstance(node,ast.ImportFrom):
+                if node.level==1 and inside:
+                    base='teams_assistant.'+node.module if node.module else 'teams_assistant'
+                elif node.level==0 and node.module:base=node.module
+                else:continue
+                yield base
+                for alias in node.names:yield base+'.'+alias.name
+            elif isinstance(node,ast.Import):
+                for alias in node.names:yield alias.name
+            elif (isinstance(node,ast.Call) and getattr(node.func,'attr',getattr(node.func,'id',''))=='import_module'
+                    and node.args and isinstance(node.args[0],ast.Constant) and isinstance(node.args[0].value,str)):
+                name=node.args[0].value
+                yield 'teams_assistant'+name if name.startswith('.') and inside else name
+    seen=set();pending=list(entry_points)
+    while pending:
+        relative=pending.pop()
+        if relative in seen:continue
+        seen.add(relative);path=root/relative
+        for name in targets(path,ast.parse(path.read_text(encoding='utf-8'))):
+            found=module(name)
+            if found and (root/found).is_file() and found not in seen:pending.append(found)
+    return seen
 
 
 class PackagingTests(unittest.TestCase):
@@ -46,6 +82,15 @@ class PackagingTests(unittest.TestCase):
         decoded,manifest=package.read_package(output)
         self.assertEqual(decoded,files);self.assertEqual(manifest['kind'],'source')
         first=output.read_bytes();package.write_package(output,files,kind='source');self.assertEqual(output.read_bytes(),first)
+
+    def test_source_package_holds_every_runtime_module_and_no_evaluation_only_replay_module(self):
+        files=package.source_files(ROOT)
+        self.assertFalse([name for name in files if PurePosixPath(name).name.startswith('replay_')])
+        roots=('scripts/teams_desktop.py','scripts/teams_reply.py')
+        needed=runtime_import_closure(ROOT,roots)
+        self.assertIn('scripts/teams_assistant/engine.py',needed)
+        self.assertIn('scripts/agent_world_providers.py',needed)
+        self.assertEqual(sorted(needed-set(files)),[])
 
     def test_only_the_two_fixed_browser_resources_are_bundled_and_both_are_required(self):
         fixture=self.root/'source'
