@@ -32,6 +32,7 @@ from .behavior_settings import behavior_revision, behavior_save_enabled
 from .behavior_updates import atomic_write_config, config_edit_lock, read_config_snapshot, save_reply_behavior
 from .membership import MembershipPolicy
 from .desktop_interaction import PanelWheelRouter, history_position, restore_history_position
+from .desktop_learning import LEARNING_COMMANDS, confirm_forget, learning_command, show_learning_review
 from .win32_types import MonitorInfo, MONITOR_INFO_POINTER, Point
 from .characters import character_code, character_picker, load_pose, POSES
 
@@ -882,11 +883,8 @@ class ControllerQueue:
                         'preferences': normalized_reply_behavior(saved)}))
                 elif command == 'save_character':
                     self.controller.save_character(payload)
-                elif command == 'review_learning':
-                    self.results.put(('learning_review', self.controller.review_learning()))
-                elif command == 'forget_learning':
-                    self.controller.forget_learning()
-                    self.results.put(('learning_review', self.controller.review_learning()))
+                elif command in LEARNING_COMMANDS:
+                    self.results.put(('learning_review', learning_command(self.controller, command, payload)))
                 elif command != 'snapshot':
                     getattr(self.controller, command)()
                 self.results.put(('snapshot', self.controller.snapshot()))
@@ -2009,10 +2007,10 @@ class Companion:
         ttk.Label(scope, text='Recalls relevant corrections and project/testing context from the same person and chat beyond recent exchanges, including useful delivered native outcomes. Remembered observations are rechecked before claiming a current result. Existing history retention still applies.', wraplength=500).pack(fill='x')
         learning_actions = ttk.Frame(scope)
         learning_actions.pack(fill='x', pady=(6, 4))
-        ttk.Button(learning_actions, text='Review conversation context',
+        ttk.Button(learning_actions, text='Review learning',
                    command=lambda: self._command('review_learning')).pack(side='left')
-        ttk.Button(learning_actions, text='Forget earlier context',
-                   command=lambda: self._command('forget_learning')).pack(side='left', padx=6)
+        ttk.Button(learning_actions, text='Forget all learning',
+                   command=lambda: confirm_forget(self)).pack(side='left', padx=6)
         ttk.Checkbutton(scope, text='Send a quick acknowledgement for slow answers', variable=self.behavior_vars['acknowledgement']).pack(anchor='w', pady=(12, 4))
         ttk.Label(scope, text='Acknowledgement style').pack(anchor='w', pady=(4, 4))
         self.acknowledgement_mode_combo = ttk.Combobox(scope, textvariable=self.behavior_vars['acknowledgement_mode'],
@@ -2078,36 +2076,9 @@ class Companion:
             'Uses your exact wording when an acknowledgement is needed. It does not confirm that work is finished.' if fixed else
             'Writes a brief acknowledgement suited to the question and your voice, without repeating the same canned phrase. Your exact text is retained for later use.'))
 
-    def _show_learning_review(self, rows):
-        """Owner-only local review; never sends or promotes remembered claims."""
-        from tkinter.scrolledtext import ScrolledText
-        window = getattr(self, 'learning_window', None)
-        if window is None or not window.winfo_exists():
-            window = self.tk.Toplevel(self.panel or self.root)
-            self.learning_window = window
-            window.title('Conversation context')
-            window.geometry('640x460')
-            self.ttk.Label(window, text='Earlier statements available for relevant recall. Each person and chat stays separate; these are not verified project facts. Forget affects future replies and keeps chat history.', wraplength=600, padding=12).pack(fill='x')
-            self.learning_text = ScrolledText(window, wrap='word', font=('Segoe UI', 10), padx=12, pady=8)
-            self.learning_text.pack(fill='both', expand=True)
-            self.ttk.Button(window, text='Forget earlier context',
-                            command=lambda: self._command('forget_learning')).pack(anchor='e', padx=12, pady=10)
-            if os.name == 'nt' and ICON.exists():
-                try:
-                    window.iconbitmap(str(ICON))
-                except self.tk.TclError:
-                    pass
-        self.learning_text.configure(state='normal')
-        self.learning_text.delete('1.0', 'end')
-        if not rows:
-            self.learning_text.insert('end', 'No earlier conversation context is available.\n')
-        for row in rows:
-            sender = display_sender(row.get('sender_name')) or 'Coworker'
-            self.learning_text.insert('end', f"{sender} · chat {row['scope']} · {row['created']}\n")
-            self.learning_text.insert('end', safe_text(row['content'], 600)+'\n\n')
-        self.learning_text.configure(state='disabled')
-        window.deiconify()
-        window.lift()
+    def _show_learning_review(self, value):
+        """Owner-only local review and lesson edits (desktop_learning); never sends or promotes by itself."""
+        show_learning_review(self, value)
 
     def _load_behavior(self, behavior, fallback_folders):
         self.behavior_loading = True

@@ -10,6 +10,7 @@ import time
 from .privacy import WITHHELD, contains_sensitive_material
 from .formatting import display_name
 from .resource_limits import RETENTION_MAINTENANCE_SECONDS, SENT_ID_CANDIDATES
+from . import lessons
 
 STALE_REPLY_CONTEXT='Retained reply context changed; owner review required'
 
@@ -104,13 +105,13 @@ class Store:
             CREATE TABLE IF NOT EXISTS request_contexts(
                 source_key TEXT PRIMARY KEY, parent_key TEXT, known INTEGER NOT NULL CHECK(known IN (0,1)));
             INSERT OR IGNORE INTO request_contexts SELECT key,NULL,0 FROM messages;
-        ''')
+        '''+lessons.SCHEMA)
         if first_use and empty:
             self.db.execute("INSERT INTO metadata VALUES ('execution_epoch',?)", (os.urandom(32).hex(),))
             self.db.execute("INSERT INTO metadata VALUES ('execution_origin','fresh')")
         # Additive upgrade preserves delivery tombstones and unknown-send holds.
         columns={row[1] for row in self.db.execute('PRAGMA table_info(messages)')}
-        for column in ('sender_name','reply_route','native_learning_source','privacy_digest'):
+        for column in ('sender_name','reply_route','native_learning_source','privacy_digest','lesson_pass'):
             if column not in columns:
                 self.db.execute('ALTER TABLE messages ADD COLUMN '+column+' TEXT')
         for column,default in (('action','reply'),('reaction','')):
@@ -521,39 +522,8 @@ class Store:
         return select_native_context([dict(row) for row in rows],question,self.clock(),cutoff=self._learning_cutoff())
 
     def learning_review(self, limit=80):
-        from .learning import MAX_CANDIDATES, eligible_note, select_native_context
-        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
-            raise StateError('Invalid learning review limit')
-        rows = self.db.execute('''SELECT substr(question,1,8001) AS question,substr(created,1,48) AS created,state,reply_route,
-            substr(sender_name,1,120) AS sender_name,conversation,sender
-            FROM messages WHERE state='sent' AND question<>''
-            ORDER BY created DESC,key DESC LIMIT ?''',(MAX_CANDIDATES,)).fetchall()
-        now, cutoff = self.clock(), self._learning_cutoff()
-        result = []
-        for row in rows:
-            text = eligible_note(dict(row), now, cutoff)
-            if text:
-                result.append({'content':text, 'created':row['created'],
-                    'sender_name':display_name(row['sender_name']),
-                    'scope':hashlib.sha256((row['conversation']+'\0'+row['sender']).encode()).hexdigest()[:12]})
-        native = self.db.execute('''SELECT n.content,n.project,n.source_id,n.observed,
-            n.conversation,n.sender,substr(m.sender_name,1,120) AS sender_name
-            FROM native_lessons n JOIN messages m ON m.key=n.message_key
-            WHERE m.state='sent' AND m.response_id IS NOT NULL AND m.question<>'' AND m.question<>?
-                AND m.reply_route IS NOT 'blocked' AND m.provider IN ('codex','claude') AND m.action='reply'
-                AND m.native_learning_source=n.source_id
-            ORDER BY n.observed DESC,n.rowid DESC LIMIT ?''', (WITHHELD,MAX_CANDIDATES)).fetchall() if self._has_native_learning() else []
-        for row in native:
-            # Review is not a topic search. Reuse the same validation with the
-            # actual note text so every retained safe note remains reviewable.
-            contexts = select_native_context([dict(row)],row['content'],now,cutoff=cutoff)
-            if not contexts:
-                continue
-            item = contexts[0]
-            result.append({**item, 'content':'Project lesson (recheck before use): '+item['content'],
-                'created':item['observed_at'], 'sender_name':display_name(row['sender_name']),
-                'scope':hashlib.sha256((row['conversation']+'\0'+row['sender']).encode()).hexdigest()[:12]})
-        return sorted(result, key=lambda row: row['created'], reverse=True)[:limit]
+        from .learning import learning_review
+        return learning_review(self, limit)
 
     def forget_learning(self):
         """Forget recall context without deleting history or delivery tombstones."""
@@ -562,6 +532,7 @@ class Store:
                 ON CONFLICT(key) DO UPDATE SET value=excluded.value''',(str(self.clock()),))
             if self._has_native_learning():
                 self.db.execute('DELETE FROM native_lessons')
+            lessons.forget(self.db)
 
     def prune(self, retention_days=14):
         # Pending/uncertain work is retained until resolved; never erase delivery uncertainty.
@@ -582,6 +553,7 @@ class Store:
                 OR NOT EXISTS (SELECT 1 FROM messages m WHERE m.key=native_lessons.message_key
                     AND m.state='sent' AND m.question<>'')''',
                 (max(cutoff,now-30*86400),self._learning_cutoff()))
+            lessons.prune(self.db,now,cutoff,self._learning_cutoff())
         if self.db.execute('PRAGMA auto_vacuum').fetchone()[0]==2:
             # At most 256 free pages per maintenance pass; no full VACUUM or
             # legacy schema rewrite can block a normal reply cycle.

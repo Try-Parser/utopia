@@ -17,7 +17,7 @@ import time
 from datetime import datetime
 
 from agent_world_providers import ProviderRegistry
-from . import org_profile
+from . import lessons, org_profile
 from .privacy import contains_sensitive_material, blocks_request
 from .behavior import behavior_prompt, reply_behavior
 from .conversation import REACTIONS, validate_images
@@ -871,7 +871,7 @@ class LocalAI:
         self.selected_provider = provider if provider is not None else self.config.get("selected_provider")
         return self.select_provider()
 
-    def _infer(self, operation, question, history, sources=(), *, images=(), context=(), learned_context=(), project_context=(), repair=None, research=None, timeout=None):
+    def _infer(self, operation, question, history, sources=(), *, images=(), context=(), learned_context=(), project_context=(), repair=None, research=None, timeout=None, reply_lessons=()):
         """One tool-free inference: the classifier's first read, or the one-shot shorter rewrite of a brain reply."""
         deadline = None
         if timeout is not None:
@@ -884,7 +884,7 @@ class LocalAI:
         except ValueError:
             raise ProviderError('Image input is unavailable or outside the supported limits.') from None
         preferences_snapshot = reply_behavior(self.config)
-        learned=_learned_notes(learned_context)
+        learned=_learned_notes(learned_context);taught,noted=lessons.prompt_parts(reply_lessons) if operation=='read_only_research' else ('',{})
         if not isinstance(project_context,(list,tuple)) or len(project_context)>4:
             raise ProviderError('Invalid remembered project context.')
         for item in project_context:
@@ -956,7 +956,7 @@ class LocalAI:
                 "decision": {"type": "string", "enum": ["answer", "general", "clarify", "blocked", "banter"]},
                 "reply": {"type": "string"}, "source_ids": {"type": "array", "items": {"type": "string"}}},
                 "required": ["decision", "reply", "source_ids"], "additionalProperties": False}
-        payload = {"operation": operation, "question": question, "history": clean_history, "sources": sources}
+        payload = {"operation": operation, "question": question, "history": clean_history, "sources": sources, **noted}
         if clean_context:payload['preceding_context']=clean_context
         if learned:payload['learned_context']=learned
         if project_context:payload['remembered_project_observations']=list(project_context)
@@ -984,7 +984,7 @@ class LocalAI:
                      'without requesting browser work. Do not decide from isolated keywords in the latest message.')
             policy+=account_selection_policy()
             policy+='\nLeave acknowledgement empty unless a specific, natural progress note actually helps this conversation. No generic opening such as I will check, take a closer look or check the relevant work context. No questions, URLs, project facts or completed-work claims. Match the request language and owner voice; silence during research is valid.'
-        preferences=behavior_prompt(self.config)
+        preferences=behavior_prompt(self.config)+taught
         now=self._calendar_now()
         runtime={'local_datetime':now.isoformat(timespec='seconds'),'local_date':now.date().isoformat(),
                  'engagement_preferences':{key:preferences_snapshot[key] for key in ('image_analysis','reactions','selective_replies')},
@@ -1168,7 +1168,7 @@ class LocalAI:
         return result['reply'].strip()
 
     def investigate(self,question,knowledge,history=(), *, images=(), context=(), learned_context=(),project_context=(),request_id=None,requester=None,
-                    conversational=False,browser_required=None,needed_accounts=()):
+                    conversational=False,browser_required=None,needed_accounts=(),reply_lessons=()):
         """One path: the brain (the local Claude CLI with the owner's configuration) answers this message.
 
         BrainUnavailable (a retryable ProviderUnavailable) when it cannot start: the message waits and the owner's
@@ -1181,7 +1181,7 @@ class LocalAI:
         prior = self._execution_context(knowledge, request_id, requester)
         if prior.get('read_only') is not False:
             return self._read_only_reconcile(question, knowledge, history, images=images, context=context,
-                                             learned_context=learned_context, request_id=request_id, requester=requester)
+                                             learned_context=learned_context, request_id=request_id, requester=requester, reply_lessons=reply_lessons)
         result=self.native_cached_completion(knowledge,request_id,question,images=images)
         if result is None:
             from .native_agent import NativeAgentError
@@ -1190,18 +1190,18 @@ class LocalAI:
             try:
                 result=self._native_run(question,knowledge,history,images=images,context=context,learned_context=learned_context,
                                         project_context=project_context,request_id=request_id,requester=requester,conversational=conversational,
-                                        browser_required=browser_required,needed_accounts=needed_accounts)
+                                        browser_required=browser_required,needed_accounts=needed_accounts,reply_lessons=reply_lessons)
             except (NativeAgentError,ProviderError,ActionStateError,ExecutionStateError) as error:
                 if self._execution_context(knowledge, request_id, requester).get('read_only') is not False:
                     return self._read_only_reconcile(question, knowledge, history, images=images, context=context,
-                                                     learned_context=learned_context, request_id=request_id, requester=requester)
+                                                     learned_context=learned_context, request_id=request_id, requester=requester, reply_lessons=reply_lessons)
                 self.last_native_note='Brain could not start ('+str(error)[:160]+')'
                 raise BrainUnavailable('The local AI could not start for this message; it waits for a retry.') from None
         if (result[2].get('failure_reason') == 'prior_uncertain'
                 or conversational is True and result[2].get('held') is True
                 and result[2].get('failure_reason') == 'integrity_alarm'):
             return self._read_only_reconcile(question, knowledge, history, images=images, context=context,
-                                             learned_context=learned_context, request_id=request_id, requester=requester)
+                                             learned_context=learned_context, request_id=request_id, requester=requester, reply_lessons=reply_lessons)
         return self._native_outcome(question,history,*result,owner=owner,knowledge=knowledge,request_id=request_id)
 
     def _execution_context(self, knowledge, request_id, requester=None):
@@ -1227,7 +1227,7 @@ class LocalAI:
         """Safe local diagnostic; replay overrides this to retain each failed inference."""
         self.last_proposal_failure = failure_diagnostic(error, 'readonly_validation')
 
-    def _read_only_reconcile(self, question, knowledge, history, *, images, context, learned_context, request_id, requester):
+    def _read_only_reconcile(self, question, knowledge, history, *, images, context, learned_context, request_id, requester, reply_lessons=()):
         from . import readonly_research
         from .native_agent import native_run_timeout
         from .native_audit import NativeBudget
@@ -1252,7 +1252,7 @@ class LocalAI:
             def infer(schema, tools, exchanges, coordinator, *, repair=None, timeout=None):
                 sources = [vars(source) if hasattr(source, '__dict__') else source for source in gateway.sources]
                 return self._infer('read_only_research', question, history, sources, images=images, context=context,
-                                   learned_context=learned_context,
+                                   learned_context=learned_context, reply_lessons=reply_lessons,
                                    research=readonly_research.inference_metadata(schema, tools, exchanges, coordinator, repair=repair),
                                    **({'timeout': timeout} if timeout is not None else {}))
             answer, sources = readonly_research.run(infer, gateway, refresh, seconds=seconds,
@@ -1327,7 +1327,7 @@ class LocalAI:
             return None
         return reply.replace('[draft-reply]','').strip()
 
-    def _native_run(self,question,knowledge,history,*,images,context,learned_context,project_context,request_id,requester,conversational=False,browser_required=None,needed_accounts=()):
+    def _native_run(self,question,knowledge,history,*,images,context,learned_context,project_context,request_id,requester,conversational=False,browser_required=None,needed_accounts=(),reply_lessons=()):
         """One guarded brain run on the credit-aware choice of Claude or Codex.
 
         Codex browser work uses the parent-owned installed browser bridge. Its
@@ -1363,7 +1363,7 @@ class LocalAI:
             except (OSError,ValueError,TypeError):seeds=()
         return NativeAgent(self.config,provider,command,private_dir,
             runner=self.native_runner,**self.native_options).investigate(question,history,images=images,context=context,
-                learned_context=learned_context,project_context=project_context,request_id=request_id,requester=requester,
+                learned_context=learned_context,project_context=project_context,request_id=request_id,requester=requester,reply_lessons=reply_lessons,
                 seed_sources=seeds,conversational=conversational,browser_required=requires_browser,needed_accounts=needed_accounts,
                 tool_server=self._tool_server(knowledge,question,history,request_id))
 

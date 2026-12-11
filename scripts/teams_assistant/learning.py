@@ -149,3 +149,42 @@ def select_native_context(rows, question, now, *, cutoff=0):
         candidates.append((score, observed, -index, item))
     return [item for _score, _observed, _index, item in
             sorted(candidates, key=lambda item: item[:3], reverse=True)[:MAX_NOTES]]
+
+
+def learning_review(store, limit=80):
+    """Owner-only review of retained notes, shared by the worker Store and the desktop read-only view."""
+    import hashlib
+    from .formatting import display_name
+    from .state import StateError
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise StateError('Invalid learning review limit')
+    rows = store.db.execute('''SELECT substr(question,1,8001) AS question,substr(created,1,48) AS created,state,reply_route,
+        substr(sender_name,1,120) AS sender_name,conversation,sender
+        FROM messages WHERE state='sent' AND question<>''
+        ORDER BY created DESC,key DESC LIMIT ?''',(MAX_CANDIDATES,)).fetchall()
+    now, cutoff = store.clock(), store._learning_cutoff()
+    result = []
+    for row in rows:
+        text = eligible_note(dict(row), now, cutoff)
+        if text:
+            result.append({'content':text, 'created':row['created'],
+                'sender_name':display_name(row['sender_name']),
+                'scope':hashlib.sha256((row['conversation']+'\0'+row['sender']).encode()).hexdigest()[:12]})
+    native = store.db.execute('''SELECT n.content,n.project,n.source_id,n.observed,
+        n.conversation,n.sender,substr(m.sender_name,1,120) AS sender_name
+        FROM native_lessons n JOIN messages m ON m.key=n.message_key
+        WHERE m.state='sent' AND m.response_id IS NOT NULL AND m.question<>'' AND m.question<>?
+            AND m.reply_route IS NOT 'blocked' AND m.provider IN ('codex','claude') AND m.action='reply'
+            AND m.native_learning_source=n.source_id
+        ORDER BY n.observed DESC,n.rowid DESC LIMIT ?''', (WITHHELD,MAX_CANDIDATES)).fetchall() if store._has_native_learning() else []
+    for row in native:
+        # Review is not a topic search. Reuse the same validation with the
+        # actual note text so every retained safe note remains reviewable.
+        contexts = select_native_context([dict(row)],row['content'],now,cutoff=cutoff)
+        if not contexts:
+            continue
+        item = contexts[0]
+        result.append({**item, 'content':'Project lesson (recheck before use): '+item['content'],
+            'created':item['observed_at'], 'sender_name':display_name(row['sender_name']),
+            'scope':hashlib.sha256((row['conversation']+'\0'+row['sender']).encode()).hexdigest()[:12]})
+    return sorted(result, key=lambda row: row['created'], reverse=True)[:limit]

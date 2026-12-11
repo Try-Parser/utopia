@@ -182,7 +182,7 @@ class Assistant:
         self.account_name=self.behavior['display_name']
         self.authenticated_name=''
         self.applied_behavior_revision=behavior_revision(config)
-        self.before_message=None
+        self.before_message=self.learning=None   # learning: lessons.LessonLearner, live worker only
         self.session_started=utc(datetime.fromtimestamp(self.clock(),timezone.utc))
         self.channel_discovery=None
         self._channel_discovery_error=False
@@ -812,6 +812,7 @@ class Assistant:
                 except (ValueError,TypeError):continue
                 if sender.get('id')==self.user and message.get('id') not in automated and after_source:
                     self.store.update(row['key'],'ignored',last_error='You already replied in this conversation')
+                    if self.learning is not None:self.learning.capture_owner_reply(row,destination,recent,message)
                     return False
         if not self._fresh_source(row,destination):return False
         directory=getattr(self.knowledge,'action_state',None)
@@ -1099,6 +1100,7 @@ class Assistant:
             if callable(getattr(self.store,'native_project_context',None)):
                 project_context=self.store.native_project_context(row['conversation'],row['sender'],row['question'],exclude_key=row['key'])
                 if project_context:inputs['project_context']=project_context
+        lessons=self.learning.for_reply(row) if self.learning is not None else []   # Answer generation only, never classify.
         try:
             # The model's own first read: engagement, sensitivity and whether the message needs work.
             verdict=self.ai.classify(row['question'],history,**inputs)
@@ -1122,12 +1124,12 @@ class Assistant:
         except SensitiveOutput:
             self.store.update(row['key'],'generating',reply_route='blocked')
             return REFUSAL,True,provider
-        if not progress_eligible(row['question'],verdict,self.auto_send and self.behavior['acknowledgement']):return self._answer(row,history,verdict,provider,**inputs)
+        if not progress_eligible(row['question'],verdict,self.auto_send and self.behavior['acknowledgement']):return self._answer(row,history,verdict,provider,reply_lessons=lessons,**inputs)
         delay=self.behavior['acknowledgement_delay']
         if isinstance(delay,bool) or not isinstance(delay,(int,float)) or not 0<=delay<=60:raise ValueError('Invalid progress delay')
         destination=json.loads(row['destination'])
         with ThreadPoolExecutor(max_workers=1,thread_name_prefix='teams-answer') as executor:
-            future=executor.submit(self._answer,row,history,verdict,provider,**inputs)
+            future=executor.submit(self._answer,row,history,verdict,provider,reply_lessons=lessons,**inputs)
             try:return self.wait_for(future,delay)
             except TimeoutError:
                 if not future.done():self._send_progress(row,destination,future.done,verdict.get('acknowledgement'))
@@ -1138,7 +1140,7 @@ class Assistant:
         selected=getattr(self.ai,'selected_provider',None) if isinstance(self.ai,LocalAI) else None
         return selected if selected in ('codex','claude') else provider
 
-    def _answer(self,row,history,verdict,provider,*,images=(),context=(),learned_context=(),project_context=()):
+    def _answer(self,row,history,verdict,provider,*,images=(),context=(),learned_context=(),project_context=(),reply_lessons=()):
         """The brain's reply: no SQLite or Graph operations on this thread. Only secrets stop what it wrote."""
         try:
             if row.get('_native_cached_result') is not None:
@@ -1151,7 +1153,7 @@ class Assistant:
                     self.knowledge.bind_requester(row['key'],row.get('sender_name') or '',teams_message_link(row.get('destination'),row.get('source_id')))
                 from .native_agent import native_requester
                 inputs={key:value for key,value in (('images',images),('context',context),('learned_context',learned_context),
-                                                   ('project_context',project_context)) if value}
+                                                   ('project_context',project_context),('reply_lessons',reply_lessons)) if value}
                 answer,sources=self.ai.investigate(row['question'],self.knowledge,history,**inputs,request_id=row['key'],
                     conversational=verdict.get('needs_execution') is False,
                     browser_required=verdict.get('needs_browser'),
@@ -1189,11 +1191,8 @@ class Assistant:
 
     def _remember_native_learning(self,message_key):
         saved=self.store.get(message_key)
-        if not saved or saved['state']!='sent' or saved.get('reply_route')=='blocked':
-            return
-        if not self.behavior.get('conversation_learning',True):
-            return
-        if not callable(getattr(self.store,'remember_native_lessons',None)):
+        if (not saved or saved['state']!='sent' or saved.get('reply_route')=='blocked'
+                or not self.behavior.get('conversation_learning',True) or not callable(getattr(self.store,'remember_native_lessons',None))):
             return
         try:
             from .native_agent import load_native_completion
@@ -1258,6 +1257,7 @@ class Assistant:
                     state,reason=generation_failure(error,row.get('last_error'))
                     self.store.update(row['key'],state,next_attempt=0 if state=='rejected' else self.clock()+min(900,60*(row['attempts']+1)),
                                       last_error=reason)
+        if self.learning is not None:self.learning.step()   # After delivery; starts or collects one background pass.
 
     def cycle(self):
         if self.user is None:self.initialize()

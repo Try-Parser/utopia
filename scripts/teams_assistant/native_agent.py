@@ -36,7 +36,7 @@ from .conversation import validate_images
 from .knowledge import Source, _has_symlink
 from .native_delivery import INACCESSIBLE, DeliveryBroker, DeliveryError
 from .native_guard import DELIVERY_KINDS, GuardRefusal, attribution, is_protected_branch, protected_patterns, validate_delivery
-from . import org_profile
+from . import lessons, org_profile
 from .owned_process import owned_process
 from .owner_memory import relevant as owner_procedures
 from .policies import REFUSED_DESTINATIONS, STOP_STATUS, investigation_environment_policy
@@ -860,7 +860,7 @@ class NativeAgent:
 
     def investigate(self, question, history=(), *, images=(), context=(), learned_context=(),
                     project_context=(), request_id=None, seed_sources=(), requester=None, conversational=False, tool_server=None,
-                    browser_required=False,needed_accounts=()):
+                    browser_required=False,needed_accounts=(),reply_lessons=()):
         question = _text(question, 8000, 'question')
         if type(browser_required) is not bool:
             raise NativeAgentError('Invalid browser work intent.')
@@ -892,12 +892,12 @@ class NativeAgent:
         try:
             return self._guarded_run(question, history, images, context, learned_context, project_context, seed_sources,
                                      request_id, requester, workspace, conversational=conversational, tool_server=tool_server,
-                                     browser_required=browser_required,needed_accounts=needed_accounts)
+                                     browser_required=browser_required,needed_accounts=needed_accounts,reply_lessons=reply_lessons)
         finally:
             budget.release(reservation['token'])
 
     def _guarded_run(self, question, history, images, context, learned_context, project_context, seed_sources,
-                     request_id, requester, workspace, *, conversational=False, tool_server=None, browser_required=False,needed_accounts=()):
+                     request_id, requester, workspace, *, conversational=False, tool_server=None, browser_required=False,needed_accounts=(),reply_lessons=()):
         """One CLI run inside the integrity rails.
 
         conversational (the classifier found no work in the message) replaces only the per-file snapshot and the
@@ -1039,7 +1039,7 @@ class NativeAgent:
                     raise NativeAgentError('The owned work-browser tools are unavailable for this task.')
                 prompt = self._prompt(question, history, context, learned_context, project_context, seed_sources, source_id,
                                       scratch=scratch, requester=requester, connections=connection_report, bot_servers=bot_servers,
-                                      work_browser=bool(tool_server is not None and getattr(tool_server, 'work_browser', None)))
+                                      work_browser=bool(tool_server is not None and getattr(tool_server, 'work_browser', None)),reply_lessons=reply_lessons)
                 args, stdin, env, cwd = self._arguments(work, scratch, workspace, schema, prompt, images, browser=requires_browser,
                                                         bot_mcp=bot_mcp, bot_servers=tuple(bot_servers.values()),
                                                         effort=self.preferences['native_effort']['conversation' if conversational else 'work'],
@@ -1435,7 +1435,7 @@ class NativeAgent:
         return args, prompt, claude_environment(), workspace
 
     def _prompt(self, question, history, context, learned, project_context, sources, source_id, *, scratch=None, requester=None,
-                connections=None, bot_servers=None, work_browser=False):
+                connections=None, bot_servers=None, work_browser=False, reply_lessons=()):
         for values, count in ((history, 20), (context, MAX_CONTEXT_MESSAGES), (learned, 4), (project_context, 4), (sources, 16)):
             if not isinstance(values, (list, tuple)) or len(values) > count:
                 raise NativeAgentError('Native context exceeded its bounded scope.')
@@ -1460,9 +1460,9 @@ class NativeAgent:
             text = str(value.get('text', ''))[:MAX_SEED_TEXT]   # Linked comments (2500) and ticket fields arrive whole.
             if not _private(text):
                 seeds.append({'title': str(value.get('title', ''))[:200], 'text': text, 'url': str(value.get('url', ''))[:2000]})
-        requester = requester or _requester(None, self.preferences)
+        requester = requester or _requester(None, self.preferences);taught, noted = lessons.prompt_parts(reply_lessons)
         line = attribution(requester['name'], requester['url'])
-        owner = behavior_prompt(self.config).replace('recipient and investigation-tool boundaries', 'recipient boundaries and the native hard blocks')
+        owner = behavior_prompt(self.config).replace('recipient and investigation-tool boundaries', 'recipient boundaries and the native hard blocks')+taught
         policy = ("You are operating the account owner's installed native local coding agent through their Teams bridge, for a coworker request. "
             "Work the way the owner does in his own local sessions: use your actual installed tools, configuration, MCP connections, skills, "
             "local resources and project instructions. This job is NOT restricted to one product or the bridge's files. Find the actual repository, "
@@ -1611,7 +1611,7 @@ class NativeAgent:
                    'input_capabilities':{'image_analysis':self.preferences['image_analysis']},
                    'named_in_conversation': named_targets(question, recent, context, self.preferences['native_watched_repositories']),
                    'learned_context': safe_context(learned), 'remembered_project_observations': safe_context(project_context),
-                   'seed_evidence': seeds}
+                   'seed_evidence': seeds, **noted}
         prompt = (policy + '\nLOCAL OWNER PREFERENCES (task/voice policy):\n' + owner
                   + ('\nOWNER PROCEDURES (the owner\'s own saved memory; follow them unless they conflict with the hard blocks):\n'
                      + json.dumps(procedures, ensure_ascii=False) if procedures else '')

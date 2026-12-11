@@ -177,11 +177,13 @@ Visited pages are clues for relevant research. They do not establish the signed-
 
 ## Conversation learning
 
-Turn **Learn from conversations** on in Reply behavior to recall relevant details and corrections from earlier exchanges, beyond the recent-turn window. Recall stays within the same chat and coworker. It uses already saved conversation history, so it survives restarts without retraining a model or sending extra learning requests. Older context remains subject to the existing chat-retention period.
+Turn **Learn from conversations** on in Reply behavior to recall relevant details and corrections from earlier exchanges, beyond the recent-turn window. Recall stays within the same chat and coworker. It uses already saved conversation history, so it survives restarts without retraining a model. Older context remains subject to the existing chat-retention period.
 
 In native mode it can also retain short, useful project or testing lessons from replies that were successfully delivered. These notes include their source and observation time, expire after 30 days, and are rechecked before they support a current claim. Storage is capped at 64 notes per chat/contact and 512 overall. Failed delivery does not teach a new lesson.
 
-Use **Review learned context** to inspect eligible notes and **Forget learned context** to start fresh. Forgetting keeps chat history and delivery records intact. A coworker's statements help interpret the conversation; they do not become verified project facts, account policies or permission to act. Current status still requires research.
+The same switch turns on **reply lessons**: the assistant keeps learning how you like replies written. You can teach a lesson yourself; when you answer a message yourself it learns from your own words; and the next message after a sent reply shows whether that reply worked. A small background request writes at most two short lessons per exchange and never delays a reply. Your lessons apply to everyone; lessons from a coworker's reactions apply only to that person and chat until you choose **Use for everyone**. Lessons shape style and approach only: they never change permissions, tools, recipients or privacy, and they never reach the step that decides whether to reply.
+
+Use **Review learning** to inspect notes and lessons, teach, edit or retire a lesson, and **Forget all learning** to start fresh. Forgetting keeps chat history and delivery records intact. A coworker's statements help interpret the conversation; they do not become verified project facts, account policies or permission to act. Current status still requires research.
 
 ## Edited messages
 
