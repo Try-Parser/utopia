@@ -97,10 +97,11 @@ class RememberedPauseTests(SupervisorBase):
         self.assertEqual(worker_watchdog.recover_interrupted(store), 1)
 
     def test_pause_button_and_resume_use_the_remembering_commands(self):
-        source = (Path(__file__).resolve().parents[1] / 'scripts/teams_assistant/desktop.py').read_text(encoding='utf-8')
+        package = Path(__file__).resolve().parents[1] / 'scripts/teams_assistant'
+        source = (package / 'desktop.py').read_text(encoding='utf-8')
         self.assertIn("text='Pause replies', command=lambda: self._command('pause')", source)
         self.assertIn("self._command('resume')", source)
-        self.assertIn('control(self.controller, command)', source)
+        self.assertIn('control(self.controller, command)', (package / 'desktop_controller.py').read_text(encoding='utf-8'))
 
 
 class Clock:

@@ -1,5 +1,6 @@
 """First-run setup on the existing Tk root; no worker or model is started here."""
 import json
+import os
 from pathlib import Path
 import queue
 import threading
@@ -15,6 +16,7 @@ from .state import InstanceLock
 from .characters import STYLES, character_code, character_picker
 
 ASSETS = Path(__file__).resolve().parents[2] / 'apps' / 'teams-assistant' / 'assets'
+ICON = ASSETS / 'logo.ico'
 
 
 def _uuid(value):
@@ -109,7 +111,7 @@ def validated_setup(current, values):
             data['atlassian'] = connector
         else: data.pop('atlassian',None)
     # Reuse the existing connection, membership and reply validation.
-    from .desktop import validated_settings
+    from .desktop_controller import validated_settings
     webhook = data['webhook']
     data = validated_settings(data,'auto',data['send_mode'],webhook.get('public_url',''),webhook.get('port',8791),
                               mode=webhook.get('mode','automatic'),reply_behavior=data['reply_behavior'])
@@ -357,3 +359,104 @@ class SetupWizard:
 
     def _destroy(self,event):
         if event.widget==self.root:self.close()
+
+
+class ConnectionActivation:
+    """The small Teams connection window shown after Start; a mixin of desktop.Companion."""
+    def _show_activation(self):
+        from tkinter.scrolledtext import ScrolledText
+        self._dismiss_activation()
+        tk, ttk = self.tk, self.ttk
+        window = self.activation_window = tk.Toplevel(self.root)
+        window.withdraw()
+        window.title('Teams connection')
+        if os.name == 'nt':
+            try:
+                window.iconbitmap(str(ICON))
+            except tk.TclError:
+                pass
+        window.protocol('WM_DELETE_WINDOW', self._dismiss_activation)
+        window.bind('<Escape>', lambda event: self._dismiss_activation())
+        self.activation_geometry = self.activation_applied = None
+        self.activation_desired=(int(460*self.scale),int(300*self.scale))
+        frame = ttk.Frame(window, padding=20)
+        frame.pack(fill='both', expand=True)
+        self.activation_label = ttk.Label(frame, text='Connecting Teams…', font=('Segoe UI', 12, 'bold'), wraplength=420)
+        self.activation_label.pack(anchor='w', pady=(0, 4))
+        # Status line for the companion's speech when the bubble has no room beside this panel.
+        self.activation_note = ttk.Label(frame, text='', wraplength=420)
+        self.activation_note.pack(anchor='w', pady=(0, 8))
+        self.activation_progress = ttk.Progressbar(frame, mode='indeterminate')
+        self.activation_progress.pack(fill='x', pady=(0, 10))
+        self.activation_progress.start(16)
+        self.activation_running = True
+        self.activation_started = self.clock()
+        self.activation_details = ScrolledText(frame, height=6, wrap='word', font=('Segoe UI', 9),
+                                               bg='#ffffff', fg='#202339', takefocus=True)
+        self.activation_details.pack(fill='both', expand=True, pady=(0, 12))
+        self.activation_details.insert('end', 'Starting the local connection. You can hide this window while it works.')
+        self.activation_details.configure(state='disabled')
+        actions = ttk.Frame(frame)
+        actions.pack(fill='x')
+        ttk.Button(actions, text='View connection', command=lambda: self.show_panel('Connection')).pack(side='left')
+        ttk.Button(actions, text='Settings', command=lambda: self.show_panel('Settings')).pack(side='left', padx=6)
+        ttk.Button(actions, text='Hide', command=self._dismiss_activation).pack(side='right')
+        self.activation_signature = None
+        # Beside the character, never over it or its bubble; re-placed on resize and character moves.
+        self._anchor_notification()
+        window.deiconify()
+        window.bind('<Configure>', lambda event: event.widget is window and self.root.after_idle(self._anchor_notification))
+
+    def _dismiss_activation(self):
+        self._cancel('activation_close_job')
+        if self.activation_window is not None:
+            self.activation_progress.stop()
+            self.activation_running = False
+            self.activation_window.destroy()
+            self.activation_window = None
+            self._anchor_notification()     # the bubble may return to its preferred side
+        self.activation_signature = None
+
+    def _activation_error(self, message, heading='The connection needs attention'):
+        if self.activation_window is None:
+            return
+        self._cancel('activation_close_job')
+        self.activation_progress.stop()
+        self.activation_running = False
+        self.activation_label.configure(text=heading)
+        self.activation_details.configure(state='normal')
+        self.activation_details.delete('1.0', 'end')
+        self.activation_details.insert('end', message+'\n\nOpen Settings to check the connection and Microsoft sign-in.')
+        self.activation_details.configure(state='disabled')
+
+    def _update_activation(self, view):
+        if self.activation_window is None:
+            return
+        diagnostics = view.get('diagnostics', 'Waiting for a connection update.')
+        if diagnostics != self.activation_signature:
+            self.activation_signature = diagnostics
+            self.activation_details.configure(state='normal')
+            self.activation_details.delete('1.0', 'end')
+            self.activation_details.insert('end', diagnostics)
+            self.activation_details.configure(state='disabled')
+        if view.get('connection_failed') or view['label'] == 'Could not start' or view['error']:
+            heading = view.get('connection_phase', 'The connection needs attention') if view.get('connection_failed') else 'The connection needs attention'
+            self._activation_error(view['error'] or view['bubble'], heading)
+        elif view['label'] in ('Listening', 'Working') and view['active'] and view['fresh']:
+            self.activation_label.configure(text='Connected')
+            self.activation_progress.stop()
+            self.activation_running = False
+            if self.activation_close_job is None:
+                self.activation_close_job = self.root.after(2000, self._activation_finished)
+        elif not view['active'] and self.clock()-self.activation_started >= 5:
+            self._activation_error('Replies are paused. Choose Start replies when you are ready.')
+        else:
+            self._cancel('activation_close_job')
+            self.activation_label.configure(text=view.get('connection_phase', view['label']) if view['active'] else 'Starting the local connection…')
+            if not self.activation_running:
+                self.activation_progress.start(16)
+                self.activation_running = True
+
+    def _activation_finished(self):
+        self.activation_close_job = None
+        self._dismiss_activation()

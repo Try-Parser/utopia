@@ -14,10 +14,14 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import example_organization  # noqa: F401  Installs the neutral example organization profile.
-from teams_assistant.desktop import (APP_USER_MODEL_ID, CLI, BehaviorDraft, Companion, DesktopController, ControllerQueue, clamp_position,
-    active_history_row, clamp_visual_position, desktop_arguments, display_sender, message_notification,
+from teams_assistant.desktop import (APP_USER_MODEL_ID, BehaviorDraft, Companion, DesktopController, ControllerQueue,
+    active_history_row, desktop_arguments, display_sender, message_notification,
     photo_visible_bounds, clean_character_photo, initial_character_position, companion_style,
-    read_history, safe_text, save_settings, set_taskbar_identity, summarize, validated_settings, channel_access_message)
+    set_taskbar_identity, channel_access_message)
+from teams_assistant.desktop_controller import save_settings, summarize, validated_settings
+from teams_assistant.desktop_diagnostics import read_history, safe_text
+from teams_assistant.desktop_supervisor import CLI
+from teams_assistant.desktop_visuals import clamp_position, clamp_visual_position
 from teams_assistant.privacy import WITHHELD
 from teams_assistant.behavior import reply_behavior as normalized_reply_behavior
 from teams_assistant.state import Store
@@ -153,7 +157,7 @@ class DesktopTests(unittest.TestCase):
     def test_healthy_pid_must_be_verified_before_external_worker_is_active(self):
         self.ready()
         self.status()
-        with patch('teams_assistant.desktop._windows_worker', return_value=999):
+        with patch('teams_assistant.desktop_controller._windows_worker', return_value=999):
             view = self.controller.snapshot()
             self.assertTrue(view['active'])
             self.assertFalse(view['owned'])

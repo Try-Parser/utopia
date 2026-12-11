@@ -34,7 +34,7 @@ class SupervisorBase(unittest.TestCase):
         self.controller.provider_checked = float('inf')
         self.controller.provider_note = 'Fixture provider'
         self.addCleanup(self.controller.close)
-        patcher = patch('teams_assistant.desktop._windows_worker', return_value=None)
+        patcher = patch('teams_assistant.desktop_controller._windows_worker', return_value=None)
         self.windows_worker = patcher.start()
         self.addCleanup(patcher.stop)
 

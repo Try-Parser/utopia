@@ -475,7 +475,7 @@ class GuardedEngineTests(unittest.TestCase):
         self.assertTrue(requester['url'].startswith('https://teams.microsoft.com/l/message/'))
 
     def test_desktop_history_shows_the_hold_reason(self):
-        from teams_assistant.desktop import read_history
+        from teams_assistant.desktop_diagnostics import read_history
         self.test_rejected_restored_completion_is_held_once_not_requeued()
         states = [row['state'] for row in read_history(self.store.path, 10)]
         self.assertIn('Not sent — the retained local-agent result failed its reply check; it is not re-run or sent', states)

@@ -4,6 +4,7 @@ from datetime import datetime
 import math
 from pathlib import Path
 import sqlite3
+import uuid
 
 from .privacy import WITHHELD, blocks_request, contains_sensitive_material
 
@@ -150,3 +151,79 @@ def read_diagnostics(state_dir, status, now, worker_alive, mode):
         lines += ['', 'Some local diagnostics are temporarily unavailable.']
     lines += ['', 'Diagnostics include connection metadata and counts. Message contents and credentials are excluded.']
     return '\n'.join(lines)
+
+
+STATES = {
+    'queued': 'Waiting', 'generating': 'Looking for an answer',
+    'prepared': 'Ready to send', 'draft': 'Draft (not sent)', 'sending': 'Sending',
+    'sent': 'Sent', 'uncertain': 'Delivery unknown — not resent',
+    'ignored': 'Skipped', 'rejected': 'Not sent',
+}
+
+
+def display_sender(value):
+    name = ' '.join(safe_text(value, 120).split())
+    if not name or name == 'Private information withheld.':
+        return ''
+    try:
+        uuid.UUID(name)
+        return ''
+    except (ValueError, AttributeError):
+        return name
+
+
+def read_history(path, limit=80):
+    """Open SQLite in read-only mode, including WAL, without creating any file."""
+    path = Path(path)
+    if not path.is_file():
+        return []
+    limit = max(1, min(int(limit), 100))
+    uri = path.resolve().as_uri() + '?mode=ro'
+    with closing(sqlite3.connect(uri, uri=True, timeout=0.5)) as db:
+        db.execute('PRAGMA query_only=ON')
+        has_progress = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='progress'").fetchone()
+        progress_column = 'p.state' if has_progress else 'NULL'
+        progress_join = ' LEFT JOIN progress p ON p.message_key=m.key' if has_progress else ''
+        columns = {row[1] for row in db.execute('PRAGMA table_info(messages)')}
+        sender_column = 'substr(m.sender_name,1,120)' if 'sender_name' in columns else 'NULL'
+        action_column = 'm.action' if 'action' in columns else "'reply'"
+        reaction_column = 'm.reaction' if 'reaction' in columns else "''"
+        attempts_column = 'm.attempts' if 'attempts' in columns else '0'
+        error_column = 'substr(m.last_error,1,200)' if 'last_error' in columns else 'NULL'
+        retry_column = 'm.next_attempt' if 'next_attempt' in columns else 'NULL'
+        # substr bounds data transferred even for an unexpectedly oversized row.
+        rows = db.execute('''SELECT m.key,substr(m.question,1,6000),substr(m.reply,1,10000),
+                             m.state,substr(m.created,1,40),substr(m.provider,1,30),''' + progress_column + ',' + sender_column +
+                          ',' + action_column + ',' + reaction_column + ',' + attempts_column + ',' + error_column +
+                          ',' + retry_column + ' FROM messages m' + progress_join +
+                          ' ORDER BY m.created DESC,m.key DESC LIMIT ?', (limit,)).fetchall()
+    history = []
+    for r in rows:
+        row = dict(key=r[0], question=safe_text(r[1]), reply=safe_text(r[2], 10000), raw_state=r[3], progress_state=r[6],
+                   created=r[4], provider=r[5] or '', sender_name=display_sender(r[7]),
+                   action=r[8] if r[8] in ('reply','react') else 'reply', reaction=safe_text(r[9], 16),
+                   attempts=r[10] if type(r[10]) is int and r[10] > 0 else 0, last_error=safe_text(r[11], 200),
+                   next_attempt=r[12] if type(r[12]) in (int, float) and math.isfinite(r[12]) and r[12] > 0 else None)
+        row['state'] = ('Reacted' if r[3] == 'sent' and r[8] == 'react' else
+                        'Progress delivery unknown / final held' if r[3] == 'prepared' and r[6] in ('sending', 'uncertain')
+                        else 'Retrying' if retrying_generation(row)
+                        else STATES['rejected'] + ' — ' + retry_reason(row['last_error']) if r[3] == 'rejected' and retry_reason(row['last_error'])
+                        # Owner-only note: why a native run was not used (the coworker got a research answer instead).
+                        else STATES.get(r[3], 'Unknown state') + ' — ' + row['last_error'] if (r[3] == 'sent' and row['last_error']
+                                                                                              and row['last_error'].startswith(('Native ', 'Unconfirmed claims ')))
+                        else STATES.get(r[3], 'Unknown state'))
+        history.append(row)
+    return history
+
+
+def retrying_generation(row):
+    """A queued row that already failed generation, as opposed to a first attempt."""
+    return row.get('raw_state') == 'queued' and (row.get('attempts') or 0) > 0 and bool(row.get('last_error'))
+
+
+def active_history_row(history):
+    for row in history:
+        held = row['raw_state'] == 'prepared' and row.get('progress_state') in ('sending', 'uncertain')
+        if not held and row['raw_state'] in ('queued', 'generating', 'prepared', 'sending'):
+            return row
+    return None

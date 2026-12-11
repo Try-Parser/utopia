@@ -1,5 +1,8 @@
 """Native speech balloon and cosmetic motion; no account or network access."""
 import math
+import os
+
+from .win32_types import MonitorInfo, MONITOR_INFO_POINTER, Point
 
 
 TRANSPARENT = '#010101'
@@ -220,3 +223,63 @@ class SpeechBalloon:
         self.canvas.tag_lower(shape, text)
         self.canvas.configure(height=height+tail+3*self.scale)
 
+
+def clamp_position(x, y, width, height, workarea):
+    left, top, right, bottom = workarea
+    return (max(left, min(int(x), max(left, right - width))),
+            max(top, min(int(y), max(top, bottom - height))))
+
+
+def clamp_visual_position(x, y, bounds, workarea):
+    """Keep visible character pixels on-screen while allowing transparent padding off-screen."""
+    left, top, right, bottom = workarea
+    ink_left, ink_top, ink_right, ink_bottom = bounds
+    minimum_x, minimum_y = math.ceil(left-ink_left), math.ceil(top-ink_top)
+    maximum_x, maximum_y = math.floor(right-ink_right), math.floor(bottom-ink_bottom)
+    return (max(minimum_x, min(int(x), max(minimum_x, maximum_x))),
+            max(minimum_y, min(int(y), max(minimum_y, maximum_y))))
+
+
+def initial_character_position(bounds, workarea):
+    """Align visible art, including its motion allowance, above the taskbar."""
+    return clamp_visual_position(workarea[2]-bounds[2], workarea[3]-bounds[3], bounds, workarea)
+
+
+def inset(area, margin):
+    """A work area shrunk by a margin on every side (never inverted)."""
+    left, top, right, bottom = area
+    return (left+margin, top+margin, max(left+margin, right-margin), max(top+margin, bottom-margin))
+
+
+def double_click_interval():
+    """Respect the desktop's click timing before treating a click as a poke."""
+    if os.name == 'nt':
+        import ctypes
+        try:
+            user = ctypes.WinDLL('user32', use_last_error=True)
+            user.GetDoubleClickTime.argtypes = ()
+            user.GetDoubleClickTime.restype = ctypes.c_uint
+            interval = int(user.GetDoubleClickTime())
+            if interval:
+                return interval
+        except (AttributeError, OSError):
+            pass
+    return 500
+
+
+def monitor_workarea(x, y, fallback):
+    if os.name != 'nt':
+        return fallback
+    import ctypes
+    from ctypes import wintypes
+    user = ctypes.WinDLL('user32', use_last_error=True)
+    user.MonitorFromPoint.argtypes = (Point, wintypes.DWORD)
+    user.MonitorFromPoint.restype = wintypes.HANDLE
+    user.GetMonitorInfoW.argtypes = (wintypes.HANDLE, MONITOR_INFO_POINTER)
+    user.GetMonitorInfoW.restype = wintypes.BOOL
+    monitor = user.MonitorFromPoint(Point(int(x), int(y)), 2)
+    info = MonitorInfo(size=ctypes.sizeof(MonitorInfo))
+    if monitor and user.GetMonitorInfoW(monitor, ctypes.byref(info)):
+        rect = info.work
+        return rect.left, rect.top, rect.right, rect.bottom
+    return fallback

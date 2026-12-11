@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import example_organization  # noqa: F401  Installs the neutral example organization profile.
-from teams_assistant import desktop, desktop_alpha, win32_types
+from teams_assistant import desktop_alpha, desktop_visuals, win32_types
 from teams_assistant.desktop_tray import WindowsTray
 
 
@@ -119,7 +119,7 @@ class DesktopNativeTests(unittest.TestCase):
     def test_alpha_uses_catalog_types_and_keeps_existing_layout_api(self):
         for name in ('Point', 'Size', 'Rect', 'Blend', 'BitmapHeader', 'StartupInput'):
             self.assertIs(getattr(desktop_alpha, name), getattr(win32_types, name))
-        self.assertIs(desktop.MonitorInfo, win32_types.MonitorInfo)
+        self.assertIs(desktop_visuals.MonitorInfo, win32_types.MonitorInfo)
 
     def test_repeated_monitor_reads_reuse_types_and_have_independent_buffers(self):
         snapshots, prototypes = [], []
@@ -129,11 +129,11 @@ class DesktopNativeTests(unittest.TestCase):
             value._obj.work = win32_types.Rect(-20, 0, 1900, 1000)
             return 1
         user = SimpleNamespace(MonitorFromPoint=Function(lambda *_:1), GetMonitorInfoW=Function(read))
-        with patch.object(ctypes, 'WinDLL', lambda *_args, **_kwargs:user, create=True), patch.object(desktop.os, 'name', 'nt'):
-            self.assertEqual(desktop.monitor_workarea(0, 0, (0, 0, 10, 10)), (-20, 0, 1900, 1000))
+        with patch.object(ctypes, 'WinDLL', lambda *_args, **_kwargs:user, create=True), patch.object(desktop_visuals.os, 'name', 'nt'):
+            self.assertEqual(desktop_visuals.monitor_workarea(0, 0, (0, 0, 10, 10)), (-20, 0, 1900, 1000))
             before = len(ctypes._pointer_type_cache)
             for index in range(100):
-                self.assertEqual(desktop.monitor_workarea(index, 0, (0, 0, 10, 10)), (-20, 0, 1900, 1000))
+                self.assertEqual(desktop_visuals.monitor_workarea(index, 0, (0, 0, 10, 10)), (-20, 0, 1900, 1000))
             self.assertEqual(len(ctypes._pointer_type_cache), before)
         self.assertEqual(len({id(value) for value in snapshots}), 101)
         self.assertTrue(all(type(value) is win32_types.MonitorInfo for value in snapshots))

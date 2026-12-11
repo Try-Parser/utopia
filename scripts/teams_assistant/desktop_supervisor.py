@@ -5,12 +5,19 @@ controller.worker) and with no sign-in open is restarted, after recovery.Backoff
 A worker that exits before it ever ran (lock held, configuration, profile) keeps the existing
 'Could not start'. Only the retained Popen handle is ever touched; nothing is killed by PID. While a restart is
 due, Pause stays enabled (it cancels the restart); once a restarted worker runs, Start stays disabled (one worker).
+_windows_worker identifies a worker by its status-provided PID (no Tk: teams_reply.py imports it too).
 """
 from contextlib import closing
+import json
+import os
+from pathlib import Path
 import sqlite3
 import subprocess
 
 from .recovery import Backoff, report_timestamp
+
+ROOT = Path(__file__).resolve().parents[2]
+CLI = ROOT / 'scripts' / 'teams_reply.py'
 
 RECOVERED_AFTER = 600   # Ten minutes of fresh running resets the restart delays.
 PAUSED_FLAG = 'replies_paused_by_owner'   # In the desktop's private folder; only Pause sets it, only Start clears it.
@@ -153,3 +160,47 @@ class WorkerSupervisor:
 def supervise(controller, view, status, other_worker):
     supervisor = controller.__dict__.setdefault('_supervisor', WorkerSupervisor(controller.clock))
     supervisor.check(controller, view, status, other_worker)
+
+
+def _windows_worker(pid, config_path):
+    """Inspect a status-provided PID, never enumerate/terminate unrelated tasks."""
+    if os.name != 'nt' or isinstance(pid, bool) or not isinstance(pid, int) or not 0 < pid < 2**31:
+        return None
+    command = ('$p=Get-CimInstance Win32_Process -Filter "ProcessId=' + str(pid) +
+               '"; if($p){$p | Select-Object ProcessId,CommandLine,CreationDate | ConvertTo-Json -Compress}')
+    result = subprocess.run(['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
+                            capture_output=True, text=True, timeout=5,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    if result.returncode or len(result.stdout) > 8192:
+        return None
+    try:
+        process = json.loads(result.stdout)
+        import ctypes
+        from ctypes import wintypes
+        shell = ctypes.WinDLL('shell32', use_last_error=True)
+        shell.CommandLineToArgvW.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int))
+        shell.CommandLineToArgvW.restype = ctypes.POINTER(wintypes.LPWSTR)
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.LocalFree.argtypes = (ctypes.c_void_p,)
+        kernel.LocalFree.restype = ctypes.c_void_p
+        count = ctypes.c_int()
+        argv = shell.CommandLineToArgvW(process['CommandLine'], ctypes.byref(count))
+        if not argv:
+            return None
+        try:
+            values = [argv[i] for i in range(count.value)]
+        finally:
+            kernel.LocalFree(argv)
+        if len(values) != 5 or Path(values[0]).name.casefold() not in ('python.exe', 'pythonw.exe'):
+            return None
+        if Path(values[1]).resolve() != CLI.resolve() or values[2:] != ['--config', str(config_path), 'run']:
+            return None
+        created = process['CreationDate']
+        # Windows PowerShell serializes CIM datetimes as /Date(milliseconds)/.
+        if isinstance(created, str) and created.startswith('/Date('):
+            started = int(created[6:].split(')')[0].split('+')[0]) / 1000
+        else:
+            started = report_timestamp(created)
+        return started or None
+    except (ValueError, KeyError, TypeError, OSError):
+        return None

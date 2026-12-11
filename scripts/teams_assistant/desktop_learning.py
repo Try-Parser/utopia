@@ -97,7 +97,7 @@ def local_date(value):
 
 
 def _name(value, fallback):
-    from .desktop import display_sender
+    from .desktop_diagnostics import display_sender
     return display_sender(value) or fallback
 
 

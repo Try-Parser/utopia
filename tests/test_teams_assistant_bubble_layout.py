@@ -6,7 +6,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from datetime import datetime, timezone
 import example_organization  # noqa: F401  Installs the neutral example organization profile.
-from teams_assistant.desktop import inset, worker_report
+from teams_assistant.desktop import inset
+from teams_assistant.desktop_controller import worker_report
 from teams_assistant.desktop_visuals import BUBBLE_GAP, SCREEN_MARGIN, bubble_layout, layout_scene, rects_overlap
 
 AREA = (0, 0, 1920, 1152)          # 1920x1200 monitor with a 48 px taskbar excluded

@@ -15,7 +15,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import example_organization  # noqa: F401  Installs the neutral example organization profile.
-from teams_assistant.desktop import DesktopController, read_history
+from teams_assistant.desktop import DesktopController
+from teams_assistant.desktop_diagnostics import read_history
 from teams_assistant.logs import ChildLogs
 from teams_assistant.state import Store
 
@@ -57,7 +58,7 @@ class DesktopResourceTests(unittest.TestCase):
             connection = real_connect(*args, **kwargs)
             connections.append(connection)
             return connection
-        with patch('teams_assistant.desktop.sqlite3.connect', side_effect=connect):
+        with patch('teams_assistant.desktop_diagnostics.sqlite3.connect', side_effect=connect):
             self.assertEqual(read_history(path), [])
             self.assertEqual(self.controller.review_learning(), [])
             self.controller.forget_learning()
@@ -78,7 +79,7 @@ class DesktopResourceTests(unittest.TestCase):
             return connection
         with closing(real_connect(path)) as db:
             db.execute('DROP TABLE messages')
-        with patch('teams_assistant.desktop.sqlite3.connect', side_effect=connect):
+        with patch('teams_assistant.desktop_diagnostics.sqlite3.connect', side_effect=connect):
             with self.assertRaises(sqlite3.OperationalError):
                 read_history(path)
             with self.assertRaises(sqlite3.OperationalError):

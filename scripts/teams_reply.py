@@ -327,7 +327,7 @@ def cli_status(root, config_path):
                 alive = current == report['process_identity']
             elif os.name == 'nt':
                 # Older workers predate the birth marker. Verify the desktop command and PID creation.
-                from teams_assistant.desktop import _windows_worker
+                from teams_assistant.desktop_supervisor import _windows_worker
                 birth = _windows_worker(report.get('pid'), config_path)
                 if birth is not None and started > 0:
                     alive = birth <= started
