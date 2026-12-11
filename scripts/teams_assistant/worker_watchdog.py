@@ -13,7 +13,7 @@ interruption: desktop_supervisor.stop_worker removes the marks once the stopped 
 
 Answer lanes (lanes.py) run beside the loop, so each lane has its own mark (in-progress:N, in-progress:Q) and its own
 watchdog that counts awake time only while the lane is busy: lane N up to stall_limit, lane Q up to quick_limit (its
-provider calls only). Residual: a stall exit of one lane, or of the loop, also counts the row the other lane was
+provider calls only). Each job a lane starts stamps that lane's watchdog (lane_hook), so back-to-back jobs never add up. Residual: a stall exit of one lane, or of the loop, also counts the row the other lane was
 answering as interrupted, so that row is held after a second such exit even if it never stalled itself.
 """
 import os
@@ -112,6 +112,17 @@ def finished(store, lane=None):
         _meta(store, LANE_MARKS[lane] if lane else IN_PROGRESS, None)
     except sqlite3.Error:
         pass
+
+
+def lane_hook(store, watchdogs):
+    """The live worker's on_lane: a started job marks its row and stamps its lane's watchdog; an ended one clears."""
+    def on_lane(lane, key):
+        if key is None:
+            finished(store, lane)
+            return
+        mark(store, key, lane)
+        watchdogs[lane].stamp()
+    return on_lane
 
 
 def recover_interrupted(store):
