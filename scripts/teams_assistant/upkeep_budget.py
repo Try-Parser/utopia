@@ -9,6 +9,9 @@ cut short, so one pass can run past the budget by at most one call.
 from time import monotonic
 
 STEP_BUDGET_SECONDS = 2.0
+# A subscription this close to expiry renews in the current pass whatever the budget: a pass that
+# includes a long answering step must never let it lapse (Graph then 404s and the gap's messages are lost).
+URGENT_RENEWAL_SECONDS = 1800
 
 
 class Budget:
@@ -21,9 +24,8 @@ class Budget:
         return monotonic() < self.deadline
 
 
-def within(budget, items):
-    """Yield items while the budget lasts, checking before each one (the first included)."""
+def within(budget, items, exempt=None):
+    """Yield items while the budget lasts, checking before each one (the first included); exempt items always."""
     for item in items:
-        if not budget.left():
-            return
-        yield item
+        if (exempt and exempt(item)) or budget.left():
+            yield item

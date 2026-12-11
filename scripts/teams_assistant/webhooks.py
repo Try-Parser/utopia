@@ -1026,7 +1026,7 @@ class WebhookRuntime:
         if catchup:
             self._resync_resource(resource)
 
-    def _consume(self):
+    def _consume(self, budget=None):
         now = self.clock()
         with self._db() as db:
             rows = db.execute("SELECT * FROM inbox WHERE next_attempt<=? ORDER BY created LIMIT 100", (now,)).fetchall()
@@ -1035,17 +1035,23 @@ class WebhookRuntime:
             destination = {}
             try:
                 with self._db() as db:
-                    subscription = db.execute("SELECT state FROM subscriptions WHERE id=?", (row["subscription"],)).fetchone()
+                    subscription = db.execute("SELECT state,resource FROM subscriptions WHERE id=?", (row["subscription"],)).fetchone()
                 if subscription and subscription["state"] == "retired":
                     with self._db() as db:
                         db.execute("DELETE FROM inbox WHERE key=? AND revision=?", observed)
                     continue
                 destination = json.loads(row["destination"])
+                if (row["lifecycle"] or destination["kind"] == "discovery") and budget and not budget.left():
+                    continue   # Spent pass: the row stays queued for the next pass; message events still flow.
                 if row["lifecycle"]:
                     self._consume_lifecycle(row)
                 elif destination["kind"] == "discovery":
                     self._consume_discovery(row, destination["chat_id"])
-                else:
+                else:   # This chat's due deferred catch-up goes first, so its older missed messages keep their order.
+                    resource = subscription["resource"] if subscription else None
+                    if self._recovery_pending.get(resource, {}).get("next_attempt", float("inf")) <= self.clock():
+                        try:self._resync_resource(resource);self._recovery_pending.pop(resource, None)
+                        except ApiError as error:self._queue_recovery(resource, error)   # Never holds the live message.
                     self.assistant.accept_event(destination, row["message_id"])
                 with self._db() as db:
                     db.execute("DELETE FROM inbox WHERE key=? AND revision=?", observed)
@@ -1117,17 +1123,18 @@ class WebhookRuntime:
                 self._record_discovery(discovered)
                 if not channel_stamp[0]:self._initial_resync = True
             with self._db() as db:
-                resources = [r[0] for r in db.execute("SELECT resource FROM subscriptions WHERE state!='retired' AND next_attempt<=? AND (state!='active' OR expires<=?) ORDER BY expires,resource",
-                                                    (now, now + 3600))]
-            for resource in upkeep_budget.within(budget, resources):   # Soonest expiry first; the rest next pass.
+                due = db.execute("SELECT resource,state,expires FROM subscriptions WHERE state!='retired' AND next_attempt<=? AND (state!='active' OR expires<=?) ORDER BY expires,resource",
+                                 (now, now + 3600)).fetchall()
+            urgent = lambda sub: sub["state"] == "active" and sub["expires"] <= now + upkeep_budget.URGENT_RENEWAL_SECONDS
+            for sub in upkeep_budget.within(budget, due, urgent):   # Soonest expiry first; urgent renewals ignore the budget.
                 self._progress("subscriptions")
-                self._maintain(resource)
+                self._maintain(sub["resource"])
             if self._initial_resync:
                 self._progress("recovering")
                 self._resync()
                 self._initial_resync = False
             self._retry_recovery(budget)
-            self._consume()
+            self._consume(budget)
             with self._db() as db:
                 failures=db.execute("SELECT resource,last_error FROM subscriptions WHERE state!='retired' AND last_error IS NOT NULL ORDER BY attempted").fetchall()
                 pending=db.execute("SELECT destination FROM inbox WHERE attempts>0").fetchall()

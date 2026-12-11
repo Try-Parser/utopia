@@ -138,6 +138,80 @@ class StepBudgetTests(unittest.TestCase):
                                 for row in self.subscriptions(runtime).values()))
             self.assertGreater(passes, 80)
 
+    def test_renewals_near_expiry_ignore_the_budget_when_each_pass_answers_for_a_minute(self):
+        self.graph.chat_rows = [{"id": "chat-" + str(index), "chatType": "group"} for index in range(87)]
+        self.graph.latency = 0.01
+        with self.runtime() as runtime:
+            for _ in range(10):
+                runtime.step()
+                self.elapse(1)
+            expiry = {row["id"]: row["expires"] for row in self.subscriptions(runtime).values()}
+            self.now = min(expiry.values()) - 3500
+            self.graph.latency = 8
+            passes = 0
+            while len(self.graph.renewed) < 88 and passes < 200:
+                runtime.step()
+                self.elapse(1 + 60)   # A long answering pass (main-thread classify of several rows).
+                passes += 1
+            self.assertEqual(sorted(identity for identity, _ in self.graph.renewed), sorted(expiry))
+            for identity, started in self.graph.renewed:   # Budgeted alone, about a third would lapse first.
+                self.assertLess(started + self.graph.latency, expiry[identity])
+            self.assertLess(passes, 88)   # The urgent rest renewed together in one pass.
+
+    def test_lifecycle_burst_waits_for_later_passes_while_a_fresh_message_is_taken_at_once(self):
+        self.graph.chat_rows = [{"id": "chat-" + str(index), "chatType": "group"} for index in range(50)]
+        self.graph.latency = 0.01
+        with self.runtime() as runtime:
+            for _ in range(5):
+                runtime.step()
+                self.elapse(1)
+            subscriptions = self.subscriptions(runtime)
+            for resource, row in subscriptions.items():
+                if resource.startswith("/chats/"):
+                    runtime.enqueue(self.event(row, lifecycleEvent="reauthorizationRequired", resource=None))
+            self.elapse(1)
+            fresh = subscriptions["/chats/chat-7/messages"]
+            runtime.enqueue(self.event(fresh, resource="chats('chat-7')/messages('500')"))
+            self.graph.latency = 1   # Each lifecycle renewal is a one-second Graph call.
+            self.graph.renewed.clear()
+            self.assistant.calls.clear()
+            start = self.mono
+            runtime.step()
+            events = [call for call in self.assistant.calls if call[0] == "event"]
+            self.assertEqual(len(events), 1)   # The fresh message was taken in the first pass.
+            self.assertLessEqual(self.mono - start, upkeep_budget.STEP_BUDGET_SECONDS + self.graph.latency)
+            self.assertLess(len(self.graph.renewed), 50)
+            passes = 1
+            while runtime.status()["pending_events"] and passes < 100:
+                self.elapse(1)
+                runtime.step()
+                passes += 1
+            self.assertEqual(sorted(identity for identity, _ in self.graph.renewed),
+                             sorted(row["id"] for resource, row in subscriptions.items() if resource.startswith("/chats/")))
+            self.assertEqual(len({call[1] for call in self.assistant.calls if call[0] == "resync_chat"}), 50)
+            self.assertGreater(passes, 10)
+
+    def test_a_live_message_waits_for_its_chats_deferred_catch_up_of_older_messages(self):
+        self.graph.chat_rows = [{"id": "chat-" + str(index), "chatType": "group"} for index in range(12)]
+        self.graph.latency = 0.01
+        with self.runtime() as runtime:
+            runtime.step()
+            self.assistant.calls.clear()
+            original = self.assistant.resync_chat
+            self.assistant.resync_chat = lambda chat_id: (self.elapse(3), original(chat_id))
+            runtime._initial_resync = True   # A reconnect queues every chat's catch-up.
+            live = self.subscriptions(runtime)["/chats/chat-11/messages"]
+            runtime.enqueue(self.event(live, resource="chats('chat-11')/messages('900')"))
+            runtime.step()
+            calls = [call[:2] if call[0] == "resync_chat" else call[0] for call in self.assistant.calls]
+            self.assertIn("event", calls)   # Still answered in this pass.
+            self.assertLess(calls.index(("resync_chat", "chat-11")), calls.index("event"))
+            for _ in range(15):
+                self.elapse(1)
+                runtime.step()
+            scanned = [call[1] for call in self.assistant.calls if call[0] == "resync_chat"]
+            self.assertEqual(sorted(scanned), sorted("chat-" + str(index) for index in range(12)))   # Each once.
+
 
 def iso(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
