@@ -127,7 +127,8 @@ class ReplyBehaviorTab:
                            ('reactions', 'Use emoji reactions when an acknowledgement fits'),
                            ('selective_replies', 'Choose when to reply, react or stay quiet')):
             ttk.Checkbutton(scope, text=label, variable=self.behavior_vars[key]).pack(anchor='w', pady=3)
-        build_file_section(self, scope)
+            if key == 'image_analysis':
+                build_file_section(self, scope)   # Attached files sit right after images.
         ttk.Label(scope, text='A real @mention gets a written reply. Automatic channel discovery uses Microsoft membership and approved work identities; it needs additional Microsoft permission. Personal and unapproved conversations stay excluded.', wraplength=500).pack(fill='x', pady=(6, 8))
         ttk.Label(scope, text='Previous exchanges to remember in the same conversation (1–10)').pack(anchor='w', pady=(6, 4))
         ttk.Spinbox(scope, from_=1, to=10, textvariable=self.behavior_vars['memory_turns'], width=8).pack(anchor='w')

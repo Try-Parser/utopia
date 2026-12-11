@@ -176,17 +176,53 @@ class DesktopTests(unittest.TestCase):
                 self.assertNotIn('Files.Read', text)
                 self.assertNotIn('scope', text.lower())
         self.assertIn('Needs approval', desktop_files.file_access_message({'state': 'permission_required'}, True))
-        self.assertIn('Off', desktop_files.file_access_message({'state': 'ready'}, False))
+        self.assertEqual(desktop_files.file_access_message({'state': 'ready'}, False), 'Off. Attached files are never '
+                         'opened. When on, replies can read the words in text and Word files a coworker attaches, only '
+                         'if that coworker owns the file. Nothing is saved.')
+        self.assertEqual(desktop_files.file_access_message({'state': 'ready'}, True), 'On. Text and Word files up to 2 MB '
+                         '(two per message) are read only when the sender owns them. Only the words are read, for that '
+                         'reply; nothing is saved.')
+        for state in ('permission_required', 'wrong_account'):
+            self.assertEqual(desktop_files.file_access_message({'state': state}, True, waiting=True), 'Finish signing in '
+                             'in the browser window. Until then coworkers are asked to paste the text.')
+        self.assertEqual(desktop_files.LABEL, 'Read text and Word files attached in approved conversations')
 
     def test_button_offers_approval_only_when_it_can_help(self):
         signed = {'signed_in': True, 'interactive_login_required': False}
         self.assertEqual(desktop_files.file_button({**signed, 'file_access': {'state': 'permission_required'}}),
                          (desktop_files.APPROVE, True))
-        self.assertEqual(desktop_files.file_button({**signed, 'file_access': {'state': 'ready'}}),
-                         (desktop_files.APPROVED, False))
+        self.assertIsNone(desktop_files.file_button({**signed, 'file_access': {'state': 'ready'}}))
         self.assertEqual(desktop_files.file_button({**signed, 'login_active': True, 'files_login_active': True}),
-                         (desktop_files.WAITING, False))
+                         ('Finish sign-in in your browser…', False))
         self.assertFalse(desktop_files.file_button({'signed_in': False, 'file_access': {}})[1])
+
+    def test_approved_hides_the_button_and_it_returns_under_the_note(self):
+        class Widget:
+            def __init__(self):
+                self.options, self.packed = {}, None
+            def configure(self, **options):
+                self.options.update(options)
+            def pack(self, **options):
+                self.packed = options
+            def pack_forget(self):
+                self.packed = None
+            def winfo_manager(self):
+                return 'pack' if self.packed is not None else ''
+        note, button = Widget(), Widget()
+        button.pack(anchor='w')
+        companion = SimpleNamespace(file_access_note=note, file_access_button=button,
+                                    behavior_vars={'attached_files': SimpleNamespace(get=lambda: True)})
+        signed = {'signed_in': True, 'interactive_login_required': False}
+        desktop_files.render_file_section(companion, {**signed, 'file_access': {'state': 'ready'}})
+        self.assertIsNone(button.packed)
+        self.assertTrue(note.options['text'].startswith('On.'))
+        desktop_files.render_file_section(companion, {**signed, 'file_access': {'state': 'wrong_account'}})
+        self.assertIs(button.packed['after'], note)
+        self.assertEqual((button.options['text'], button.options['state']), (desktop_files.APPROVE, 'normal'))
+        desktop_files.render_file_section(companion, {**signed, 'login_active': True, 'files_login_active': True,
+                                                      'file_access': {'state': 'permission_required'}})
+        self.assertEqual((button.options['state'], note.options['text']),
+                         ('disabled', desktop_files.MESSAGES['waiting']))
 
     def test_approval_starts_its_own_sign_in_child(self):
         controller = Controller({'signed_in': True, 'file_access': {'state': 'permission_required'}})
