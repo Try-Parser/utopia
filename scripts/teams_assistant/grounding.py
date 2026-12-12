@@ -10,7 +10,7 @@ from collections import deque
 import inspect
 import json
 
-from .privacy import REFUSAL, blocks_request, contains_sensitive_material
+from .privacy import blocks_request, contains_sensitive_material
 
 MAX_UNSUPPORTED = 3
 MAX_CLAIM = 300
@@ -70,8 +70,11 @@ def repair_note(unsupported):
     return {'note': REPAIR_NOTE + json.dumps(list(unsupported)[:MAX_UNSUPPORTED], ensure_ascii=True)} if unsupported else None
 
 
-def review_privacy(ai, question, reply, history=(), *, context=(), original_reply=None, evidence=None):
-    """LocalAI.review_reply_privacy: one tool-free contextual disclosure judgment, grounding asked beside it."""
+def review_privacy(ai, question, reply, history=(), *, context=(), original_reply=None, evidence=None, owner_inbox=False):
+    """LocalAI.review_reply_privacy: one tool-free contextual disclosure judgment, grounding asked beside it.
+
+    owner_inbox: the draft is the owner's own inbox summary (route inbox, ADR 0055); the review reads it as such.
+    """
     from .provider import ProviderError, ReplyPrivacyUnavailable, _text
     if blocks_request(question) or contains_sensitive_material(reply):
         return False
@@ -82,13 +85,14 @@ def review_privacy(ai, question, reply, history=(), *, context=(), original_repl
         sources.append({'id': 'original-draft', 'title': 'Original supported meaning and uncertainty',
                         'text': _text(original_reply, 4000, 'original reply')})
     try:
-        result = ai._infer('review_privacy', question, history, sources, context=context, evidence=evidence)
+        result = ai._infer('review_privacy', question, history, sources, context=context, evidence=evidence,
+                           owner_inbox=owner_inbox)
     except ProviderError:
         raise ReplyPrivacyUnavailable('Reply privacy review unavailable; retry scheduled') from None
     return verdict(result, evidence)   # bool, or {safe, grounded, unsupported} when evidence was judged.
 
 
-def repair_privacy(ai, question, reply, history=(), *, context=(), unsupported=None, evidence=None):
+def repair_privacy(ai, question, reply, history=(), *, context=(), unsupported=None, evidence=None, owner_inbox=False):
     """LocalAI.repair_reply_privacy: one tool-free wording repair, never a native-job or action retry."""
     from .provider import MAX_REPLY, ProviderError, ReplyPrivacyUnavailable, SensitiveOutput, _text
     if blocks_request(question) or contains_sensitive_material(reply):
@@ -96,7 +100,7 @@ def repair_privacy(ai, question, reply, history=(), *, context=(), unsupported=N
     draft = {'id': 'outgoing-draft', 'title': 'Draft needing disclosure repair', 'text': _text(reply, 4000, 'reply')}
     try:
         result = ai._infer('repair_privacy', question, history, [draft], context=context,
-                           evidence=evidence if unsupported else None, repair=repair_note(unsupported))
+                           evidence=evidence if unsupported else None, repair=repair_note(unsupported), owner_inbox=owner_inbox)
     except ProviderError:
         raise ReplyPrivacyUnavailable('Reply privacy repair unavailable; owner review needed') from None
     if (not isinstance(result, dict) or set(result) != {'reply'} or not isinstance(result['reply'], str)
@@ -173,10 +177,10 @@ def native_metadata(knowledge, row):
 
 
 def coordinator_evidence(knowledge, row, saved=None, metadata=None):
-    """None means not judged: general/banter, refusals, reactions, images, held native runs, no evidence."""
+    """None means not judged: general/banter, held or inbox routes, reactions, images, held native runs, no evidence."""
     stored = saved if isinstance(saved, dict) else row   # The retained route/action, not the row read before inference.
     if (stored.get('reply_route') != 'project' or row.get('_decision') not in ('answer', 'clarify')
-            or stored.get('reply') == REFUSAL or row.get('reply') == REFUSAL or stored.get('action') == 'react' or row.get('_images')):
+            or stored.get('action') == 'react' or row.get('_images')):
         return None
     if row.get('_tool_free'):
         return [dict(TOOL_FREE)]   # The quick answer is judged with nothing read; its project claims get the one repair.
@@ -250,11 +254,12 @@ def review_outgoing(row, saved, *, store, ai, behavior, knowledge, privacy_conte
     digest = reply_privacy_digest(row['question'], reply, history, context)
     protected = contains_sensitive_material(reply)
     reviewer = getattr(ai, 'review_reply_privacy', None)
-    if not protected and reply != REFUSAL and saved.get('privacy_digest') != digest and callable(reviewer):
+    inbox = {'owner_inbox': True} if saved.get('reply_route') == 'inbox' else {}   # The owner's own summary (ADR 0055).
+    if not protected and saved.get('privacy_digest') != digest and callable(reviewer):
         judged = 'evidence' in inspect.signature(reviewer).parameters   # Only a reviewer that can judge grounding gets evidence.
         metadata = native_metadata(knowledge, row)
         evidence = coordinator_evidence(knowledge, row, saved, metadata) if judged else None
-        result = reviewer(row['question'], reply, history, context=context, **({'evidence': evidence} if evidence else {}))
+        result = reviewer(row['question'], reply, history, context=context, **({'evidence': evidence} if evidence else {}), **inbox)
         safe, unsupported = ((result['safe'], [] if result['grounded'] else result['unsupported'])
                              if isinstance(result, dict) else (result, []))
         reviewed = True
@@ -263,7 +268,7 @@ def review_outgoing(row, saved, *, store, ai, behavior, knowledge, privacy_conte
                 protected = True
             else:
                 repaired = repair_outgoing(store, ai, row, reply, history, context, digest, reviewer,
-                                           unsupported=unsupported, evidence=evidence)
+                                           unsupported=unsupported, evidence=evidence, inbox=inbox)
                 if repaired is not None and unsupported and drops_receipt(reply, repaired, metadata):
                     repaired = None   # C6: the combined repair keeps every receipt line, or it failed (privacy holds).
                 if repaired is None:
@@ -279,25 +284,25 @@ def review_outgoing(row, saved, *, store, ai, behavior, knowledge, privacy_conte
         elif unsupported:
             # Grounding never holds: one shared repair, otherwise the original goes out with an owner flag.
             repaired = repair_outgoing(store, ai, row, reply, history, context, digest, reviewer,
-                                       unsupported=unsupported, evidence=evidence)
+                                       unsupported=unsupported, evidence=evidence, inbox=inbox)
             if repaired is None or drops_receipt(reply, repaired, metadata):
                 flag(row, unsupported)
             else:
                 reply = repaired
                 digest = reply_privacy_digest(row['question'], reply, history, context)
-    if protected:
-        reply = REFUSAL
-        digest = reply_privacy_digest(row['question'], reply, history, context)
-        store.update(row['key'], 'prepared', reply=reply, reply_route='blocked', privacy_digest=digest,
-                     last_error='Protected reply text withheld')
-        row['reply_route'] = 'blocked'
-    elif reviewed:
+    if protected:   # Nothing is sent and no fixed sentence replaces it; History shows why (ADR 0055).
+        from .owner_inbox import SENT_SECRET
+        store.update(row['key'], 'rejected', reply=None, reply_route='blocked', privacy_digest=None, next_attempt=0,
+                     last_error=SENT_SECRET)
+        row.update(reply=None, state='rejected', reply_route='blocked')
+        return reviewed
+    if reviewed:
         store.update(row['key'], 'prepared', reply=reply, privacy_digest=digest)
     row['reply'] = reply
     return reviewed
 
 
-def repair_outgoing(store, ai, row, reply, history, context, digest, reviewer, unsupported=(), evidence=None):
+def repair_outgoing(store, ai, row, reply, history, context, digest, reviewer, unsupported=(), evidence=None, inbox=None):
     """Spend at most one durable tool-free repair for this retained message (privacy and grounding share it)."""
     from .privacy import REPLY_PRIVACY_VERSION, refresh_known_secrets
     from .provider import ProviderError
@@ -315,14 +320,14 @@ def repair_outgoing(store, ai, row, reply, history, context, digest, reviewer, u
         return None
     try:
         evidence = [item for item in evidence or () if item.get('id') != OBSERVED_ID] or None   # Never tool output.
-        repaired = repairer(row['question'], reply, history, context=context,
+        repaired = repairer(row['question'], reply, history, context=context, **(inbox or {}),
                             **({'unsupported': list(unsupported), 'evidence': evidence} if unsupported else {}))
         refresh_known_secrets()
         if (not isinstance(repaired, str) or not repaired.strip() or len(repaired) > 4000 or '\0' in repaired
-                or repaired.strip() == REFUSAL or contains_sensitive_material(repaired)):
+                or contains_sensitive_material(repaired)):
             return None
         repaired = repaired.strip()
-        if not reviewer(row['question'], repaired, history, context=context, original_reply=reply):
+        if not reviewer(row['question'], repaired, history, context=context, original_reply=reply, **(inbox or {})):
             return None
         return repaired
     except (ProviderError, ValueError, TypeError):

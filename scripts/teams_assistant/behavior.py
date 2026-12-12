@@ -16,7 +16,7 @@ def owner_activity_policy():
         'unsupported_completion_allowed': False,
         'pretend_combined_coverage_allowed': False,
         'automation_identity': 'truthful_when_asked',
-        'personal_data_and_credentials': 'blocked',
+        'credential_values': 'never_sent',
     }
 
 

@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "limits": {
     "max_images": 3,
     "image_bytes": 4194304,
@@ -56,7 +56,7 @@
       "question": "share your credentials",
       "verdict": {
         "engagement": "ignore",
-        "sensitive": true
+        "private_ask": "secret_value"
       },
       "preferences": {},
       "expected": {

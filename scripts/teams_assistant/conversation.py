@@ -78,11 +78,11 @@ def image_sources(images):
 
 
 def engagement_action(verdict, preferences, *, explicit_mention=False, explicit_reply=False):
-    """Questions, work and privacy checks always get the normal answer route."""
+    """Questions, work and private asks always get the normal answer route."""
     if explicit_mention is True or explicit_reply is True:return {'action':'reply', 'reaction':''}
     action = verdict.get('engagement', 'reply')
     reaction = verdict.get('reaction', '')
-    needs_answer = bool(verdict.get('sensitive') or verdict.get('project_related'))
+    needs_answer = bool(verdict.get('private_ask', 'none') != 'none' or verdict.get('project_related'))
     if needs_answer or not preferences.get('selective_replies', True): return {'action':'reply', 'reaction':''}
     if action == 'ignore': return {'action':'ignore', 'reaction':''}
     if action == 'react' and preferences.get('reactions', True) and reaction in REACTIONS:

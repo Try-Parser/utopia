@@ -3,7 +3,8 @@
 Lane N runs the native (tool) answer, one at a time as before: the browser, the budgets and the guarded run assume
 one. Lane Q runs every other answer inference, one at a time, while N is busy: a retained completion's final check,
 and the tool-free answer to a message the classifier found needs no local work (needs_execution false). When N is
-idle that message takes the normal native path.
+idle that message takes the normal native path. A private ask and the owner's inbox summary always run on Q, tool-free,
+whether or not N is busy (ADR 0055).
 
 The main thread does all SQLite and Graph work: it takes pending rows, classifies them, dispatches the answer and
 finishes it (prepare, review, send). A lane thread runs only Assistant._answer, on its own provider copy (lane_copy).
@@ -16,7 +17,7 @@ from concurrent.futures import Future
 import json
 import threading
 
-from . import answer_age
+from . import answer_age, owner_inbox
 
 NATIVE, QUICK = 'N', 'Q'
 
@@ -117,7 +118,15 @@ class Lanes:
         self._row_step(row, step)
 
     def _lane_for(self, pending):
-        """(lane, tool_free): N for the native run; Q for a retained completion or the quick tool-free answer."""
+        """(lane, tool_free): N for the native run; Q for a retained completion or the quick tool-free answer.
+
+        A private ask (others' messages, a secret value) and the owner's inbox summary are always tool-free on Q, never
+        a native run (ADR 0055); with no tool-free answer available the row is rejected, never sent to N instead.
+        """
+        if owner_inbox.tool_free_only(pending):
+            if not callable(getattr(self.assistant.ai, 'answer_without_tools', None)):
+                raise owner_inbox.HeldReply(owner_inbox.QUICK_UNAVAILABLE)
+            return QUICK, True
         if pending.row.get('_native_cached_result') is not None:
             return QUICK, False
         if NATIVE in self.jobs and pending.verdict.get('needs_execution') is False and callable(

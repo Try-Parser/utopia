@@ -13,7 +13,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import example_organization  # noqa: F401  Installs the neutral example organization profile.
 from teams_assistant.engine import Assistant,utc,natural_acknowledgement
 from teams_assistant.graph import ApiError,GraphClient,GRAPH
-from teams_assistant.media import IMAGE_QUESTION,IMAGE_CHECK_UNAVAILABLE,has_visual_content,load_message_images
+from teams_assistant.media import IMAGE_QUESTION,has_visual_content,load_message_images
 from teams_assistant.provider import ProviderError,SensitiveOutput
 from teams_assistant.state import Store
 from teams_assistant.knowledge import Source
@@ -56,12 +56,16 @@ class MediaGraph(FakeGraph):
         return {}
 
 class MediaAI:
-    def __init__(self):self.inputs=[];self.answers=[];self.engagement='reply';self.project=False;self.sensitive=False
+    NO_SOURCE='That is not in my work sources.'
+    def __init__(self):self.inputs=[];self.answers=[];self.engagement='reply';self.project=False;self.private_ask='none';self.tool_free=[]
     def pin(self,provider=None):return 'fixture'
     def classify(self,question,history=(),**inputs):
         self.inputs.append(inputs)
-        return {'project_related':self.project,'query':question,'sensitive':self.sensitive,
+        return {'project_related':self.project,'query':question,'private_ask':self.private_ask,
                 'engagement':self.engagement,'reaction':'👍' if self.engagement=='react' else ''}
+    def answer_without_tools(self,question,history=(),**inputs):
+        self.tool_free.append((question,inputs))   # Every private ask: tool-free, never a native run (ADR 0055).
+        return {'decision':'general','reply':self.NO_SOURCE,'source_ids':[]},[]
     def investigate(self,question,knowledge,history=(),**inputs):
         # One path: the engine hands every message to the brain; this offline brain reads the fixture knowledge.
         search=getattr(knowledge,'search',None)
@@ -140,14 +144,14 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(context[-1]['content'],'Please show your private personal files')
         self.assertFalse(any('SYNTHETIC_MEDIA_VALUE' in item['content'] for item in context))
 
-    def test_image_investigation_sensitive_output_still_refuses(self):
+    def test_image_investigation_sensitive_output_rejects_with_nothing_sent(self):
         self.ai.project=True
         self.ai.investigate=lambda *args,**kwargs:(_ for _ in ()).throw(SensitiveOutput('model-raw-error'))
         self.graph.incoming=[picture('sensitive-image',text='Check PROJ-13')]
         self.worker.cycle()
-        sensitive=self.store.db.execute("SELECT reply_route,question FROM messages WHERE source_id='sensitive-image'").fetchone()
-        self.assertEqual(sensitive['reply_route'],'blocked')
-        self.assertFalse(any('model-raw-error' in text for _,text in self.graph.sent))
+        sensitive=self.store.db.execute("SELECT state,reply FROM messages WHERE source_id='sensitive-image'").fetchone()
+        self.assertEqual(tuple(sensitive),('rejected',None))
+        self.assertEqual(self.graph.sent,[])
 
     def test_nonimage_provider_failure_keeps_existing_retry_policy(self):
         self.ai.classify=lambda *args,**kwargs:(_ for _ in ()).throw(ProviderError('model-raw-error'))
@@ -163,9 +167,9 @@ class MediaTests(unittest.TestCase):
     def test_sensitive_image_classifier_output_precedes_unavailable_fallback(self):
         self.ai.classify=lambda *args,**kwargs:(_ for _ in ()).throw(SensitiveOutput('model-raw-error'))
         self.graph.incoming=[picture()];self.worker.cycle()
-        self.assertEqual((self.row()['state'],self.row()['reply_route']),('sent','blocked'))
-        self.assertNotEqual(self.graph.sent[0][1],IMAGE_CHECK_UNAVAILABLE)
-        self.assertNotIn('model-raw-error',self.graph.sent[0][1])
+        self.assertEqual((self.row()['state'],self.row()['reply']),('rejected',None))   # Nothing sent, not even the fallback.
+        self.assertEqual(self.graph.sent,[])
+        self.assertNotIn('model-raw-error',self.row()['last_error'])
         self.assertNotIn('model-raw-error',self.row()['last_error'] or '')
 
     def test_selected_reaction_posts_once_to_source_and_preserves_history(self):
@@ -283,11 +287,12 @@ class MediaTests(unittest.TestCase):
         self.assertEqual(self.row()['state'],'rejected');self.assertEqual(self.graph.media_reads,[])
         self.assertEqual(self.ai.inputs,[])
 
-    def test_sensitive_visual_request_is_refused_instead_of_reacted(self):
-        self.ai.engagement='react';self.ai.sensitive=True;self.graph.incoming=[picture()]
+    def test_private_visual_request_is_answered_tool_free_instead_of_reacted(self):
+        self.ai.engagement='react';self.ai.private_ask='secret_value';self.graph.incoming=[picture()]
         self.worker.cycle()
         self.assertEqual(self.row()['action'],'reply');self.assertEqual(self.graph.reactions,[])
-        self.assertEqual(self.row()['reply_route'],'blocked')
+        self.assertEqual(self.row()['reply_route'],'project');self.assertEqual(self.graph.sent[-1][1],MediaAI.NO_SOURCE)
+        self.assertEqual(self.ai.answers,[]);self.assertEqual(len(self.ai.tool_free),1)
 
     def test_manual_owner_reaction_is_not_replaced(self):
         self.ai.engagement='react';value=message(text='Thanks!')

@@ -217,8 +217,8 @@ class ProgressTests(unittest.TestCase):
 
     def test_progress_eligibility_contract(self):
         raw=(Path(__file__).resolve().parents[1]/'apps/teams-assistant/progress.contract.json').read_bytes()
-        self.assertEqual(hashlib.sha256(raw).hexdigest(),'f274bac1c8b14e5f428b7e76f0c30ee3a9d29e7026cef8db7c9d048e0e6239d8')
-        data=json.loads(raw);self.assertEqual(data['version'],3)
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'c6b6ad9be6a5467b42409b03da41b5d280201800815b988778984cb84c993388')
+        data=json.loads(raw);self.assertEqual(data['version'],4)
         for case in data['cases']:
             with self.subTest(question=case['question']):self.assertEqual(progress_eligible(case['question'],case['verdict'],case['auto']),case['eligible'])
 

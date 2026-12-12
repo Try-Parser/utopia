@@ -121,7 +121,7 @@ class EngineGeneralRouteTests(unittest.TestCase):
         def native_cached_completion(self, *args, **kwargs):
             return None
         def classify(self, question, history=(), **kwargs):
-            return {'project_related': True, 'query': question, 'sensitive': False}
+            return {'project_related': True, 'query': question, 'private_ask': 'none'}
         def investigate(self, question, knowledge, history=(), **kwargs):
             return {'decision': self.decision, 'reply': 'Got it, thanks for the update.', 'source_ids': []}, []
 

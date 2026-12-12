@@ -378,7 +378,7 @@ class Store:
                 not isinstance(values['privacy_digest'],str) or len(values['privacy_digest'])!=64
                 or any(char not in '0123456789abcdef' for char in values['privacy_digest'])):
             raise StateError('Invalid reply privacy marker')
-        if 'reply_route' in values and values['reply_route'] not in (None,'project','general','blocked'):
+        if 'reply_route' in values and values['reply_route'] not in (None,'project','general','blocked','inbox'):
             raise StateError('Invalid reply route')
         if 'action' in values and values['action'] not in ('reply','react'):
             raise StateError('Invalid delivery action')
@@ -397,7 +397,7 @@ class Store:
             return []
         rows = self.db.execute('''SELECT question,reply FROM messages
             WHERE conversation=? AND state='sent' AND reply IS NOT NULL AND question<>'' AND (? IS NULL OR sender=?)
-            AND question<>? AND (? IS NULL OR key<>?)
+            AND question<>? AND (? IS NULL OR key<>?) AND reply_route IS NOT 'inbox'
             ORDER BY created DESC,key DESC LIMIT ?''', (conversation,sender,sender,WITHHELD,exclude_key,exclude_key,turns)).fetchall()
         result = []
         for row in reversed(rows):
@@ -462,7 +462,7 @@ class Store:
             row = self.db.execute('SELECT * FROM messages WHERE key=?', (message_key,)).fetchone()
             if (row is None or row['state'] != 'sent' or not row['response_id']
                     or row['provider'] not in ('codex', 'claude') or row['action'] != 'reply'
-                    or row['reply_route'] == 'blocked' or not row['question']
+                    or row['reply_route'] in ('blocked','inbox') or not row['question']
                     or row['question'] == WITHHELD or not row['reply']
                     or contains_sensitive_material(row['question']) or contains_sensitive_material(row['reply'])
                     or row['native_learning_source'] is not None):
@@ -514,7 +514,7 @@ class Store:
         rows = self.db.execute('''SELECT n.content,n.project,n.source_id,n.observed FROM native_lessons n
             JOIN messages m ON m.key=n.message_key
             WHERE n.conversation=? AND n.sender=? AND m.state='sent' AND m.response_id IS NOT NULL
-            AND m.question<>'' AND m.question<>? AND m.reply_route IS NOT 'blocked'
+            AND m.question<>'' AND m.question<>? AND m.reply_route IS NOT 'blocked' AND m.reply_route IS NOT 'inbox'
             AND m.provider IN ('codex','claude') AND m.action='reply' AND m.native_learning_source=n.source_id
             AND (? IS NULL OR n.message_key<>?)
             ORDER BY n.observed DESC,n.rowid DESC LIMIT ?''',

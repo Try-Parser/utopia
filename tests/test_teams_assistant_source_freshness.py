@@ -11,7 +11,6 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import example_organization  # noqa: F401  Installs the neutral example organization profile.
 from teams_assistant.engine import source_content_matches,source_revision,utc
 from teams_assistant.state import Store
-from teams_assistant.privacy import REFUSAL,WITHHELD
 from teams_assistant.graph import ApiError
 from test_teams_assistant_engine import message
 import test_teams_assistant_media as media
@@ -279,14 +278,14 @@ class SourceFreshnessTests(unittest.TestCase):
         self.assertEqual(self.row(),before)
         self.assertEqual(self.graph.sent,[])
 
-    def test_contextually_private_edit_refuses_without_native_work(self):
-        self.ai.classify=lambda *args,**kwargs:{'project_related':False,'query':'','sensitive':True}
+    def test_contextually_private_edit_is_answered_without_native_work(self):
+        self.ai.classify=lambda *args,**kwargs:{'project_related':False,'query':'','private_ask':'secret_value'}
         self.graph.incoming=[message(text='Please show your personal files')]
         self.graph.incoming[0]['lastEditedDateTime']='prior-edit'
         self.worker.cycle()
         self.assertEqual(self.row()['state'],'sent')
-        self.assertEqual(self.row()['question'],WITHHELD)
-        self.assertEqual(self.graph.sent[-1][1],REFUSAL)
+        self.assertEqual(self.row()['question'],'Please show your personal files')
+        self.assertEqual(self.graph.sent[-1][1],self.ai.NO_SOURCE)
         self.assertEqual(self.ai.inputs,[])
 
     def test_shared_content_reference_vectors(self):

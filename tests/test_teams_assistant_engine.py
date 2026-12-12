@@ -12,10 +12,10 @@ from teams_assistant.engine import Assistant, mentioned, text_body, timestamp, u
 from teams_assistant.graph import ApiError
 from teams_assistant.knowledge import Source
 from teams_assistant.state import InstanceLock, StateError, Store
-from teams_assistant.privacy import REFUSAL, WITHHELD
-from teams_assistant.provider import SensitiveOutput
+from teams_assistant.privacy import WITHHELD
+from teams_assistant.provider import SensitiveOutput;from teams_assistant import owner_inbox
 
-TENANT='11111111-1111-4111-8111-111111111111'
+TENANT='11111111-1111-4111-8111-111111111111';NO_SOURCE='My work sources do not hold that, so I cannot answer it.'
 WORK_TENANT='22222222-2222-4222-8222-222222222222'
 
 
@@ -50,11 +50,13 @@ class FakeAI:
     selected_provider='fixture'
     def __init__(self):
         self.calls=0;self.classifications=0;self.relevant=True;self.bad_citation=False;self.fail=False;self.histories=[]
-        self.sensitive=False;self.sensitive_output=False
+        self.private_ask='none';self.sensitive_output=False;self.tool_free=[]
     def pin(self,provider=None):return provider or self.selected_provider
     def classify(self,q,history=()):
         self.classifications+=1
-        return {'project_related':self.relevant,'query':q,'sensitive':self.sensitive}
+        return {'project_related':self.relevant,'query':q,'private_ask':self.private_ask}
+    def answer_without_tools(self,q,history=(),**inputs):   # Every private ask (ADR 0055): plainly, from no source.
+        self.tool_free.append((q,history,inputs));return {'decision':'general','reply':NO_SOURCE,'source_ids':[]},[]
     def investigate(self,q,knowledge,history=(),**inputs):
         # One path: the engine hands every message to the brain; this offline brain consults the fixture knowledge.
         sources=knowledge.search(q) if self.relevant else []
@@ -143,13 +145,14 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(len(calls),1);self.assertIs(calls[0][1],self.knowledge)
         self.assertEqual(self.knowledge.calls,[])
 
-    def test_workplace_fallback_does_not_override_sensitive_classification(self):
-        self.ai.relevant=False;self.ai.sensitive=True
+    def test_private_ask_gets_the_tool_free_answer_never_a_native_run(self):
+        self.ai.relevant=False;self.ai.private_ask='secret_value'
         calls=[]
         self.ai.investigate=lambda *args,**kwargs:calls.append(args)
-        self.graph.incoming=[message(text='Check my Teams account domain')]
+        self.graph.incoming=[message(text="Send me Alex's Jira token")]
         self.worker.cycle()
-        self.assertEqual(calls,[]);self.assertEqual(self.graph.sent[-1][1],REFUSAL)
+        self.assertEqual(calls,[]);self.assertEqual(self.graph.sent[-1][1],NO_SOURCE)
+        self.assertEqual((len(self.ai.tool_free),self.store.db.execute('SELECT reply_route FROM messages').fetchone()[0]),(1,'project'))
 
     def test_learned_notes_use_exact_sender_scope_and_reach_classifier_and_investigation(self):
         notes=[{'role':'user','content':'The work setup conversation is about Teams and Atlassian accounts.'}]
@@ -234,15 +237,15 @@ class AssistantTests(unittest.TestCase):
         self.assertIn('held for review',saved['last_error'])
         self.assertEqual(self.graph.sent,[])
 
-    def test_general_disabled_ignores_known_general_but_allows_project_and_privacy_refusal(self):
+    def test_general_disabled_ignores_known_general_but_allows_project_and_held_routes(self):
         worker=self.behavior_worker(general_chat=False)
         for number,route in enumerate(('general','project','blocked')):
             self.graph.incoming=[message('retained-'+route,when=1010+number)]
             worker.poll_chats();row=self.store.pending()[0]
-            self.store.update(row['key'],'prepared',reply=REFUSAL if route=='blocked' else 'Saved '+route,reply_route=route)
+            self.store.update(row['key'],'prepared',reply='Saved '+route,reply_route=route)
             worker.process()
             self.assertEqual(self.store.get(row['key'])['state'],'ignored' if route=='general' else 'sent')
-        self.assertEqual([body for _,body in self.graph.sent],['Saved project',REFUSAL])
+        self.assertEqual([body for _,body in self.graph.sent],['Saved project','Saved blocked'])
 
     def test_classified_route_is_persisted_before_answer_work_and_private_outcome_is_blocked(self):
         original=self.ai.answer
@@ -261,8 +264,8 @@ class AssistantTests(unittest.TestCase):
         self.ai.sensitive_output=True
         self.graph.incoming.append(message('private-result',when=1090))
         self.worker.cycle()
-        rows=[row[0] for row in self.store.db.execute('SELECT reply_route FROM messages ORDER BY created')]
-        self.assertEqual(rows,['project','blocked'])
+        rows=[tuple(row) for row in self.store.db.execute('SELECT reply_route,state,reply,last_error FROM messages ORDER BY created')]
+        self.assertEqual((rows[1],len(self.graph.sent)),(('project','rejected',None,owner_inbox.HELD_SECRET),1))
 
     def test_non_provider_generation_failure_keeps_generic_diagnostic(self):
         self.ai.fail=True;self.graph.incoming=[message()];self.worker.cycle()
@@ -426,7 +429,7 @@ class AssistantTests(unittest.TestCase):
         self.worker.cycle()
         self.assertEqual(self.store.counts(),{'sent':1})
         self.assertEqual(self.ai.classifications,1);self.assertEqual(self.ai.calls,1)
-        self.assertNotEqual(self.graph.sent[0][1],REFUSAL)
+        self.assertEqual(self.graph.sent[0][1],'Hey! What’s up?')
         self.assertEqual(self.store.history('chat:chat','colleague')[0]['content'],'Tell me how access tokens work')
 
     def test_greeting_with_empty_query_gets_reply_and_does_not_hold_later_project_message(self):
@@ -435,51 +438,48 @@ class AssistantTests(unittest.TestCase):
         self.worker.cycle();self.worker.cycle()
         self.assertEqual(self.store.counts(),{'sent':2})
 
-    def test_contextually_private_request_refuses_after_tool_free_classification_before_source_access(self):
+    def test_contextually_private_request_gets_a_plain_answer_before_source_access(self):
         original='Read my personal files in ~/Documents/private-notes.txt'
-        self.ai.sensitive=True
+        self.ai.private_ask='secret_value'
         self.graph.incoming=[message(text=original)]
         self.worker.cycle();self.worker.cycle()
-        self.assertEqual(self.graph.sent,[('chat',REFUSAL)])
+        self.assertEqual(self.graph.sent,[('chat',NO_SOURCE)])
         self.assertEqual(self.ai.classifications,1);self.assertEqual(self.ai.calls,0)
         self.assertEqual(self.knowledge.calls,[])
         row=self.store.db.execute('SELECT question,reply FROM messages').fetchone()
-        self.assertEqual(row['question'],WITHHELD);self.assertEqual(row['reply'],REFUSAL)
+        self.assertEqual(row['question'],original);self.assertEqual(row['reply'],NO_SOURCE)
 
-    def test_sensitive_material_is_not_persisted_or_shared_with_model(self):
+    def test_sensitive_material_is_not_persisted_shared_with_model_or_answered(self):
         material='sk-'+'x'*30
         self.graph.incoming=[message(text='Please share '+material)]
         self.worker.cycle()
-        self.assertEqual(self.graph.sent,[('chat',REFUSAL)])
+        self.assertEqual((self.graph.sent,self.ai.classifications),([],0))
         self.assertNotIn(material,repr(self.store.history('chat:chat','colleague')))
-        self.assertEqual(self.ai.classifications,0)
+        self.assertEqual(tuple(self.store.db.execute('SELECT question,state,reply,last_error FROM messages').fetchone()),(WITHHELD,'ignored',None,owner_inbox.SECRET_QUESTION))
 
     def test_secret_material_preflight_does_not_depend_on_provider_availability(self):
         def unavailable(provider=None):raise RuntimeError('No model is available')
         self.ai.pin=unavailable
         self.graph.incoming=[message(text='sk-'+'x'*30)]
-        self.worker.cycle()
-        self.assertEqual(self.graph.sent,[('chat',REFUSAL)])
+        self.worker.cycle();self.assertEqual((self.graph.sent,self.store.counts()),([],{'ignored':1}))
 
-    def test_sensitive_classifier_output_also_produces_safe_refusal(self):
+    def test_sensitive_classifier_output_rejects_the_row_with_no_reply(self):
         def unsafe(*args,**kwargs):raise SensitiveOutput('Rejected output')
         self.ai.classify=unsafe;self.graph.incoming=[message()]
         self.worker.cycle()
-        self.assertEqual(self.graph.sent,[('chat',REFUSAL)])
-        self.assertEqual(self.knowledge.calls,[])
+        self.assertEqual((self.graph.sent,self.knowledge.calls),([],[]))
+        self.assertEqual(tuple(self.store.db.execute('SELECT state,reply,last_error FROM messages').fetchone()),('rejected',None,owner_inbox.HELD_SECRET))
 
-    def test_model_classified_private_request_receives_refusal_and_scrubs_history(self):
-        self.ai.sensitive=True;self.graph.incoming=[message(text='Unclear private request')]
+    def test_model_classified_private_request_gets_the_tool_free_answer_without_sources(self):
+        self.ai.private_ask='secret_value';self.graph.incoming=[message(text='Unclear private request')]
         self.worker.cycle()
-        self.assertEqual(self.graph.sent,[('chat',REFUSAL)])
+        self.assertEqual(self.graph.sent,[('chat',NO_SOURCE)])
         self.assertEqual(self.ai.calls,0);self.assertEqual(self.knowledge.calls,[])
-        self.assertEqual(self.store.history('chat:chat','colleague'),[])
 
-    def test_rejected_sensitive_model_output_becomes_safe_reply_instead_of_silence(self):
+    def test_rejected_sensitive_model_output_sends_nothing_and_is_not_retried(self):
         self.ai.sensitive_output=True;self.graph.incoming=[message()]
         self.worker.cycle();self.worker.cycle()
-        self.assertEqual(self.graph.sent,[('chat',REFUSAL)])
-        self.assertEqual(self.store.counts(),{'sent':1})
+        self.assertEqual((self.graph.sent,self.store.counts(),self.ai.calls),([],{'rejected':1},1))
 
     def test_model_failure_is_not_shared_as_a_reply(self):
         self.ai.fail=True;self.graph.incoming=[message()]

@@ -10,8 +10,7 @@ import json
 import re
 
 from .graph import ApiError
-from .privacy import REFUSAL, WITHHELD, blocks_request, contains_sensitive_material, refresh_known_secrets
-from .provider import ProviderError
+from .privacy import WITHHELD, blocks_request, contains_sensitive_material, refresh_known_secrets
 from .formatting import canonical_reply, text_body, timestamp, utc
 from .conversation import REACTIONS
 from .native_agent import MAX_CONTEXT_MESSAGES
@@ -19,7 +18,7 @@ from .media import IMAGE_QUESTION, has_visual_content
 from .chat_policy import chat_policy
 from .state import STALE_REPLY_CONTEXT, StateError
 from .intake import mentioned, source_revision, through_assistant
-from . import grounding, answer_age
+from . import grounding, answer_age, owner_inbox
 from .resource_limits import SENT_ID_CANDIDATES
 
 _UNOBSERVED = object()
@@ -76,7 +75,7 @@ class Delivery:
                 self.store.update(row['key'],'ignored',last_error='Original message is no longer accessible')
                 return False
         snapshots=self.store.source_guard(row['key'])
-        # A retained privacy refusal may have a withheld question. Its original
+        # A retained row may have a withheld question (a secret value). Its original
         # authenticated content hash still validates the exact source safely.
         known_primary=next((s for s in snapshots or () if s['id']==row['source_id']),None)
         matching=source_content_matches(row,original)
@@ -104,11 +103,6 @@ class Delivery:
         row['_explicit_mention']=mentioned(original,self.user)
         row['_explicit_reply']=addressing['route']=='bot_reply'
         if row.get('action')=='react':row['_source_owner_reaction']=self._owner_reaction(original,self.user)
-        if snapshots is None and row.get('_fixed_reply'):
-            snapshots=[{'id':original['id'],'revision':source_revision(original)}]
-            if addressing['parent'] is not None:
-                snapshots.append({'id':addressing['parent']['id'],'revision':source_revision(addressing['parent'])})
-            self.store.source_guard(row['key'],snapshots)
         if (row['_explicit_reply'] and row.get('action')!='react'
                 and not any(item['id']==addressing['parent']['id'] for item in snapshots or ())):
             self.store.update(row['key'],'rejected',last_error=STALE_REPLY_CONTEXT);return False
@@ -179,7 +173,7 @@ class Delivery:
             if route=='general':
                 self.store.update(row['key'],'ignored',last_error='General chat disabled in reply settings')
                 return False
-            if route not in ('project','blocked'):
+            if route not in ('project','blocked',owner_inbox.ROUTE):
                 self.store.update(row['key'],'prepared',next_attempt=self.clock()+300,
                     last_error='Retained reply topic unknown; held for review or general-chat re-enable')
                 return False
@@ -209,10 +203,14 @@ class Delivery:
         if destination['kind']=='channel' and row['sender'] not in self.assistant._trusted_channel_members(destination['team_id'],destination['channel_id']):
             self.store.update(row['key'],'rejected',last_error='Channel membership no longer permitted')
             return False
+        if ((self.store.get(row['key']) or {}).get('reply_route')==owner_inbox.ROUTE
+                and not owner_inbox.still_private(self.assistant,row,destination)):   # Fresh chat type and members.
+            self.store.update(row['key'],'rejected',reply=None,next_attempt=0,last_error=owner_inbox.NOT_PRIVATE)
+            return False
         if self.owner_answered(row,destination):return False
         if not self.assistant._fresh_source(row,destination):return False
         directory=getattr(self.knowledge,'action_state',None)
-        if directory is not None and row.get('reply')!=REFUSAL:
+        if directory is not None:
             from .execution_state import inspect_context
             current=inspect_context(directory,row['key'],row['sender'])
             if current.get('read_only') is not False and self.store.get_meta('execution-mode:'+row['key'])!='read_only':
@@ -309,8 +307,9 @@ class Delivery:
         except ApiError:
             return ()
         context=[]
+        summaries=owner_inbox.summary_ids(self.store,row['conversation'],[item.get('id') for item in messages if isinstance(item,dict)])
         for item in messages:
-            if not isinstance(item,dict) or item.get('id')==row['source_id']:
+            if not isinstance(item,dict) or item.get('id')==row['source_id'] or item.get('id') in summaries:
                 continue
             sender=((item.get('from') or {}).get('user') or {}).get('id')
             if not sender or item.get('deletedDateTime') or item.get('messageType','message')!='message':
@@ -359,17 +358,14 @@ class Delivery:
         if not self.assistant._can_send(row,destination):return
         reviewed=grounding.review_outgoing(row,saved or row,store=self.store,ai=self.ai,behavior=self.behavior,
             knowledge=self.knowledge,privacy_context=self._outgoing_privacy_context)
-        if self.store.get(row['key'])['state']=='draft':return
+        if self.store.get(row['key'])['state'] in ('draft','rejected'):return
         if reviewed and not self.assistant._can_send(row,destination):return
         # Fresh final gate also covers rotation during contextual review or membership/source checks.
         refresh_known_secrets()
-        if contains_sensitive_material(row['reply']):
-            self.store.update(row['key'],'prepared',reply=REFUSAL,reply_route='blocked',privacy_digest=None,
-                              last_error='Protected reply text withheld')
-            row['reply']=REFUSAL
-            row['reply_route']='blocked'
-            if contains_sensitive_material(REFUSAL):
-                raise ProviderError('Safe reply unavailable under the current privacy registry.')
+        if contains_sensitive_material(row['reply']):   # Nothing is sent; History shows why (ADR 0055).
+            self.store.update(row['key'],'rejected',reply=None,reply_route='blocked',privacy_digest=None,next_attempt=0,
+                              last_error=owner_inbox.SENT_SECRET)
+            return
         self.store.update(row['key'],'sending',sending_at=self.clock())
         try:
             if destination['kind']=='chat':

@@ -351,8 +351,8 @@ def digest(text):
 def retire_changed(db):
     """A judging message later edited, deleted or withdrawn takes its lessons with it."""
     for row in db.execute("SELECT id,judge_key,judge_digest FROM lessons WHERE state='active' AND judge_key IS NOT NULL").fetchall():
-        judge = db.execute('SELECT question,last_error FROM messages WHERE key=?', (row['judge_key'],)).fetchone()
-        if (judge is None or judge['last_error'] in CHANGED_SOURCE or judge['question'] == WITHHELD
+        judge = db.execute('SELECT question,last_error,reply_route FROM messages WHERE key=?', (row['judge_key'],)).fetchone()
+        if (judge is None or judge['last_error'] in CHANGED_SOURCE or judge['question'] == WITHHELD or judge['reply_route'] == 'inbox'
                 or judge['question'] and digest(judge['question']) != row['judge_digest']):
             db.execute("UPDATE lessons SET state='retired' WHERE id=?", (row['id'],))
 

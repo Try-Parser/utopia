@@ -41,7 +41,7 @@ class StreamRunner:
         if provider == 'codex':
             return subprocess.CompletedProcess(args, 0, '\n'.join(map(json.dumps, OUT_OF_CREDITS)), '')
         operation = json.loads(options['input'].split('UNTRUSTED DATA:\n', 1)[1])['operation']
-        value = ({'project_related': True, 'query': 'PROJ-12', 'banter': False, 'sensitive': False} if operation == 'classify'
+        value = ({'project_related': True, 'query': 'PROJ-12', 'banter': False, 'private_ask': 'none'} if operation == 'classify'
                  else {'decision': 'answer', 'reply': 'PROJ-12 is verified [issue-12].', 'source_ids': ['issue-12']})
         events = [{'type': 'system', 'subtype': 'init', 'tools': [], 'mcp_servers': []},
                   {'type': 'system', 'subtype': 'thinking_tokens', 'estimated_tokens': 42},

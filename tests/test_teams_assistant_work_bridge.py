@@ -19,7 +19,7 @@ class WorkBridgeContractTests(unittest.TestCase):
     def vectors(self):
         raw = (ROOT / 'apps/teams-assistant/work-bridge.contract.json').read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         '9bf5d00097e574df72f20cee269a37fb1c0be6fe0b31904261d647c449745c00')
+                         '5b00ec10ce8c6a827cef7cf0b5d54f67a1a00aa24d65748602c89582421a6533')
         return json.loads(raw)
 
     def test_shared_owner_voice_and_evidence_policy(self):

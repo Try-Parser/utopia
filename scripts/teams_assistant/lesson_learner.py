@@ -16,7 +16,7 @@ from .formatting import text_body, timestamp
 from .learning import created_epoch
 from .lessons import (CHANGED_SOURCE, LEARN_POLICY, LEARN_SCHEMA, MAX_OWNER_JOBS, MAX_PASS_SECONDS, OUTCOME_WINDOW_DAYS,
                       add, digest, learned, learning_prompt, local_infer, normalized, retire_changed, select_for_reply)
-from .privacy import REFUSAL, WITHHELD, blocks_request, contains_sensitive_material
+from .privacy import WITHHELD, blocks_request, contains_sensitive_material
 from .resource_limits import SENT_ID_CANDIDATES
 
 RECHECK_SECONDS = 600   # A sent reply whose chat had no judging message yet is read again at most every ten minutes.
@@ -36,7 +36,7 @@ def owner_body(message):
 def remember_native_learning(engine, message_key):
     """After a delivery: keep a native run's per-chat notes; a reply sent while learning is off is never judged later."""
     saved = engine.store.get(message_key)
-    if not saved or saved['state'] != 'sent' or saved.get('reply_route') == 'blocked':
+    if not saved or saved['state'] != 'sent' or saved.get('reply_route') in ('blocked', 'inbox'):
         return
     if not engine.behavior.get('conversation_learning', True):
         db = getattr(engine.store, 'db', None)
@@ -117,7 +117,8 @@ class LessonLearner:
     def capture_owner_reply(self, row, destination, recent, message):
         """The owner answered a message himself (engine pauses the bot): queue one owner_reply pass."""
         try:
-            if not self.enabled or row.get('reply_route') == 'blocked' or row.get('question') in ('', WITHHELD):
+            saved = self.assistant.store.get(row['key']) or {}   # H3: the saved route and text, never the row read earlier.
+            if not self.enabled or saved.get('reply_route') in ('blocked', 'inbox') or saved.get('question') in ('', None, WITHHELD):
                 return
             if not self._claim(row['key'], 'owner_reply'):
                 return
@@ -140,8 +141,8 @@ class LessonLearner:
             if not text or blocks_request(text) or contains_sensitive_material(text) or not self._quiet(row['conversation'], text):
                 return
             if len(self.owner_jobs) < MAX_OWNER_JOBS:
-                self.owner_jobs.append({'source': 'owner_reply', 'key': row['key'], 'question': row['question'],
-                    'draft': row.get('reply') or '', 'response': text, 'author': 'owner', 'judge_key': None})
+                self.owner_jobs.append({'source': 'owner_reply', 'key': row['key'], 'question': saved['question'],
+                    'draft': saved.get('reply') or '', 'response': text, 'author': 'owner', 'judge_key': None})
         except Exception:
             return  # Learning failure is no lesson; the pause itself already happened.
 
@@ -158,7 +159,7 @@ class LessonLearner:
                 continue
             if item['state'] not in ('sent', 'ignored', 'rejected'):
                 return 'wait'
-            if (item['last_error'] in CHANGED_SOURCE or item['reply_route'] == 'blocked'
+            if (item['last_error'] in CHANGED_SOURCE or item['reply_route'] in ('blocked', 'inbox')
                     or item['question'] in ('', WITHHELD) or blocks_request(item['question'])):
                 return None
             return dict(item)
@@ -215,9 +216,9 @@ class LessonLearner:
         self.recheck_at = {key: due for key, due in self.recheck_at.items() if due > now}
         waiting = []
         for row in store.db.execute('''SELECT key,conversation,sender,question,reply,created,sending_at,updated,destination
-                FROM messages WHERE state='sent' AND action='reply' AND reply IS NOT NULL AND reply<>? AND question<>''
-                AND question<>? AND reply_route IS NOT 'blocked' AND response_id IS NOT NULL AND lesson_pass IS NULL
-                AND created>=? ORDER BY created DESC,key DESC''', (REFUSAL, WITHHELD, _utc(max(oldest, cutoff)))).fetchall():
+                FROM messages WHERE state='sent' AND action='reply' AND reply IS NOT NULL AND question<>''
+                AND question<>? AND reply_route IS NOT 'blocked' AND reply_route IS NOT 'inbox' AND response_id IS NOT NULL
+                AND lesson_pass IS NULL AND created>=? ORDER BY created DESC,key DESC''', (WITHHELD, _utc(max(oldest, cutoff)))).fetchall():
             created = created_epoch(row['created'])
             if created is None or created <= cutoff or created < oldest:
                 continue
@@ -242,7 +243,7 @@ class LessonLearner:
             return
         row = store.get(job['key'])
         created = created_epoch(row['created']) if row else None
-        if created is None or created <= store._learning_cutoff() or row['reply_route'] == 'blocked':
+        if created is None or created <= store._learning_cutoff() or row['reply_route'] in ('blocked', 'inbox'):
             return
         if job['judge_key'] is None and not self._quiet(row['conversation'], job['response']):
             return

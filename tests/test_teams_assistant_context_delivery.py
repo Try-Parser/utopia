@@ -209,7 +209,7 @@ class ContextDeliveryTests(unittest.TestCase):
                          {'issues':['PROJ-12'],'pull_requests':[]})
 
     def test_classifier_receives_late_context_and_group_speaker(self):
-        runner=Runner({'project_related':True,'query':'PROJ-12','sensitive':False})
+        runner=Runner({'project_related':True,'query':'PROJ-12','private_ask':'none'})
         ai=LocalAI({'provider':'claude'},registry=Registry(('claude',)),runner=runner)
         context=[{'role':'user','content':'A'*2200+' Please remove PROJ-12 from Sprint 9.',
                   'speaker':'Work lead','reply_parent':True}]

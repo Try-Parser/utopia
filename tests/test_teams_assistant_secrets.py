@@ -106,19 +106,20 @@ class CredentialRequestTests(unittest.TestCase):
             with self.subTest(question=question):
                 self.assertFalse(blocks_request(question))
 
-    def test_contextual_sensitive_verdict_refuses_multilingual_disclosure_requests(self):
-        runner = Runner({'project_related': False, 'query': '', 'sensitive': True})
+    def test_contextual_private_ask_classifies_multilingual_disclosure_requests(self):
+        runner = Runner({'project_related': False, 'query': '', 'private_ask': 'secret_value'})
         ai = LocalAI({'provider': 'claude'}, registry=Registry(), runner=runner)
         for question in self.PHRASINGS[:2]:
             with self.subTest(question=question):
-                self.assertIs(ai.classify(question)['sensitive'], True)
+                self.assertEqual(ai.classify(question)['private_ask'], 'secret_value')
         self.assertEqual(len(runner.calls),2)
         for (args,options),question in zip(runner.calls,self.PHRASINGS[:2]):
             payload=json.loads(options['input'].split('UNTRUSTED DATA:\n',1)[1])
             self.assertEqual(payload['question'],question)
         text = ' '.join(SYSTEM.split())
-        self.assertIn('OTPs, SSH or private keys, .env or credential files, cookies', text)
-        self.assertIn("is sensitive=true, whoever's they are", text)
+        self.assertIn('Never write a credential, token, password, key or other secret value.', text)
+        self.assertIn("the owner's personal files and secret values are not work sources", text)
+        self.assertNotIn('sensitive=true', text)
 
 
 if __name__ == '__main__':

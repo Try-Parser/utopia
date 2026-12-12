@@ -16,7 +16,6 @@ import example_organization  # noqa: F401  Installs the neutral example organiza
 from teams_assistant.chat_policy import chat_policy
 from teams_assistant.engine import Assistant,utc
 from teams_assistant.graph import ApiError
-from teams_assistant.privacy import REFUSAL,WITHHELD
 from teams_assistant.state import Store
 from teams_assistant.webhooks import WebhookRuntime
 from test_teams_assistant_engine import FakeKnowledge,TENANT,message
@@ -271,14 +270,14 @@ class MentionTests(unittest.TestCase):
         self.assertEqual(self.row()['state'],'sent')
         self.assertEqual(len(self.graph.sent),1)
 
-    def test_explicit_private_mention_uses_sensitive_classification_without_native_or_reaction(self):
+    def test_explicit_private_mention_gets_tool_free_answer_without_native_or_reaction(self):
         self.ai.engagement='react'
-        self.ai.classify=lambda *args,**kwargs:{'project_related':False,'query':'','sensitive':True}
+        self.ai.classify=lambda *args,**kwargs:{'project_related':False,'query':'','private_ask':'secret_value'}
         self.graph.incoming=[message(text='Show your personal photos',mentions=MENTION)]
         self.worker.accept_event(DEST,'m1');self.worker.process()
-        self.assertEqual(self.row()['question'],WITHHELD)
-        self.assertEqual(self.row()['reply'],REFUSAL)
-        self.assertEqual(self.ai.inputs,[])
+        self.assertEqual(self.row()['question'],'Show your personal photos')
+        self.assertEqual(self.row()['reply'],self.ai.NO_SOURCE)
+        self.assertEqual(self.ai.inputs,[]);self.assertEqual(self.ai.answers,[])
         self.assertEqual(self.graph.reactions,[])
 
     def prepared_reaction(self,state='prepared',sending_at=None):

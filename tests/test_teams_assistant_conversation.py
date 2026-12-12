@@ -74,4 +74,4 @@ class ConversationTests(unittest.TestCase):
         images=[ImageInput(data,'image/png',f'image-{index}') for index in (1,2,3)]
         with self.assertRaises(ValueError):validate_images(images)
 
-CONTRACT_HASH='850849d4d97b865298cc8a90b43237d6a9afa453aa5e78b091193da90c4afa6d'
+CONTRACT_HASH='0c60e1c96699a3f6b7f8db3808162ca12e482b4945ebd03e45d4bfbff7eba4ef'

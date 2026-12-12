@@ -1841,7 +1841,7 @@ class OnePathTests(unittest.TestCase):
 
     def test_classify_reports_whether_work_is_needed(self):
         from test_teams_assistant_provider import Runner as ProviderRunner
-        value = {'project_related': True, 'query': 'ENG-1036 sprint', 'banter': False, 'sensitive': False, 'acknowledgement': '',
+        value = {'project_related': True, 'query': 'ENG-1036 sprint', 'banter': False, 'private_ask': 'none', 'acknowledgement': '',
                  'engagement': 'reply', 'reaction': '', 'needs_execution': False}
         runner = ProviderRunner(value)
         ai = LocalAI({'provider': 'claude', 'reply_behavior': {'native_execution': True}}, registry=Registry(('claude',)), runner=runner)
@@ -1864,7 +1864,7 @@ class OnePathEngineTests(unittest.TestCase):
         seen, investigate = self.recording()
         verdicts = iter([True, False, False, False, True])
         self.ai.classify = lambda question, history=(), **inputs: {'project_related': True, 'query': question[:200], 'banter': False,
-            'sensitive': False, 'engagement': 'reply', 'reaction': '', 'needs_execution': next(verdicts)}
+            'private_ask': 'none', 'engagement': 'reply', 'reaction': '', 'needs_execution': next(verdicts)}
         with patch.object(self.ai, 'investigate', side_effect=investigate):
             for index, text in enumerate(SAM_MESSAGES):
                 self.now[0] += 20

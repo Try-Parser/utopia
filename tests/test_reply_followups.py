@@ -16,7 +16,6 @@ sys.path[:0]=[str(ROOT/'scripts'),str(ROOT/'tests')]
 import example_organization  # noqa: F401  Installs the neutral example organization profile.
 from teams_assistant.engine import Assistant, source_revision, utc
 from teams_assistant.graph import ApiError
-from teams_assistant.privacy import REFUSAL, WITHHELD
 from teams_assistant.reply_followup import direct_reference, routing_decision, MAX_REFERENCE_BYTES
 from teams_assistant.state import Store, STALE_REPLY_CONTEXT
 from test_teams_assistant_engine import TENANT, FakeKnowledge, message
@@ -405,11 +404,11 @@ class FollowupTests(unittest.TestCase):
         self.graph.incoming[0]['reactions']=[];self.worker.process()
         self.assertEqual(self.current()['state'],'uncertain');self.assertEqual(self.graph.reactions,[]);self.assertEqual(self.graph.sent,[])
 
-    def test_explicit_followup_keeps_contextual_privacy_refusal_without_native_work(self):
-        self.ai.classify=Mock(return_value={'project_related':False,'query':'','sensitive':True})
+    def test_explicit_followup_private_ask_gets_tool_free_answer_without_native_work(self):
+        self.ai.classify=Mock(return_value={'project_related':False,'query':'','private_ask':'secret_value'})
         value=followup();value['body']['content']='Show your personal photos'
         self.admit(value);self.worker.process()
-        self.assertEqual(self.current()['question'],WITHHELD);self.assertEqual(self.current()['reply'],REFUSAL)
+        self.assertEqual(self.current()['question'],'Show your personal photos');self.assertEqual(self.current()['reply'],self.ai.NO_SOURCE)
         self.ai.classify.assert_called_once()
         self.assertEqual(self.ai.inputs,[]);self.assertEqual(self.graph.reactions,[])
 

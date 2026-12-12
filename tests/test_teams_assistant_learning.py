@@ -95,8 +95,8 @@ class ConversationLearningTests(unittest.TestCase):
 
     def test_shared_reference_vectors(self):
         raw=(ROOT/'apps/teams-assistant/conversation-learning.contract.json').read_bytes()
-        self.assertEqual(hashlib.sha256(raw).hexdigest(),'89a8c2c2ad544634c93522e94f5a67873da4acfeeda1378d5e2247c715ee1640')
-        vectors=json.loads(raw);self.assertEqual(vectors['version'],2)
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'dc2f1f1b669c7ba48e1f299861e7c4f1fed278d1b2cf876b145df40cb00ef0e9')
+        vectors=json.loads(raw);self.assertEqual(vectors['version'],3)
         self.assertEqual(vectors['limits'],{'candidate_rows':200,'notes':4,'note_characters':600,'max_age_days':30})
         for case in vectors['cases']:
             if 'old' not in case:continue

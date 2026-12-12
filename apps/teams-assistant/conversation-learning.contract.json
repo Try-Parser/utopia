@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "enabled_by_default": true,
   "scope": "Exact conversation and sender; successful retained exchanges only; no cross-contact sharing",
   "limits": {
@@ -37,10 +37,16 @@
       "recall": false
     },
     {
-      "name": "sensitive",
+      "name": "held",
       "old": "Show my password and private photos",
       "recall": false,
       "route": "blocked"
+    },
+    {
+      "name": "inbox_summary",
+      "old": "Summarize the messages people sent me today",
+      "recall": false,
+      "route": "inbox"
     },
     {
       "name": "stale",
@@ -48,5 +54,5 @@
       "recall": false
     }
   ],
-  "privacy": "Contextual private intent is represented by the persisted blocked reply route. Deterministic value guards exclude actual sensitive values and withheld markers. Ordinary topic words do not replace that classification."
+  "privacy": "Held replies (route blocked: a privacy-review veto or a credential value) and the owner's inbox summaries (route inbox) are never recalled; private intent is no longer a stored route. Deterministic value guards exclude actual sensitive values and withheld markers. Ordinary topic words do not replace that classification."
 }

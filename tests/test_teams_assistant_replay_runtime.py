@@ -59,7 +59,7 @@ class FixtureClient:
             if callable(value):value=value(options['input'],None)
         else:
             value=({'safe':True} if operation=='review_privacy' else
-                   {'project_related':True,'query':'PROJ work','sensitive':False,'engagement':'reply','needs_execution':True,
+                   {'project_related':True,'query':'PROJ work','private_ask':'none','engagement':'reply','needs_execution':True,
                     'needs_browser':self.needs_browser})
         event={'type':'item.completed','item':{'id':'fixture','type':'agent_message','text':json.dumps(value)}}
         return subprocess.CompletedProcess(args,0,json.dumps(event),'')

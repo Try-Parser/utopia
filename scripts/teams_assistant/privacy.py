@@ -15,7 +15,6 @@ from . import org_profile
 
 
 WITHHELD='[Private information request withheld]'
-REFUSAL="I can’t share personal files, private personal data, or credentials. I can help with other questions."
 _MATERIAL=re.compile(
     r'-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-|gh[pousr]_|xox[baprs]-)[A-Za-z0-9_-]{12,}'
     r'|\beyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.'

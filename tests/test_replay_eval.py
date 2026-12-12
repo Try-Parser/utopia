@@ -285,7 +285,7 @@ class OfflineReplayTests(unittest.TestCase):
         def pin(self, provider=None):
             return 'fixture'
         def classify(self, question, history=(), **kwargs):
-            return {'project_related': True, 'query': question, 'sensitive': False}
+            return {'project_related': True, 'query': question, 'private_ask': 'none'}
         def answer(self, question, sources, history=(), **kwargs):
             self.histories.append(history)
             return {'decision': 'answer', 'reply': 'ENG-1036 is now out of 9_Q4 [jira-ENG-1036].', 'source_ids': ['jira-ENG-1036']}

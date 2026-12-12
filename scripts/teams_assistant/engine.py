@@ -11,7 +11,7 @@ import time
 
 from .graph import ApiError
 from .membership import MembershipPolicy
-from .privacy import REFUSAL, WITHHELD, blocks_request, contains_sensitive_material, PrivacyRegistryUnavailable
+from .privacy import WITHHELD, blocks_request, contains_sensitive_material, PrivacyRegistryUnavailable
 from .provider import NativeWithheld, SensitiveOutput, ReplyPrivacyUnavailable
 from .behavior import reply_behavior
 from .provider import ProviderError, ProviderUnavailable, LocalAI
@@ -29,6 +29,7 @@ from . import answer_age
 from .resource_limits import DIAGNOSTIC_ENTRIES
 from .intake import Intake, mentioned, source_revision
 from .delivery import Delivery, natural_acknowledgement, source_content_matches   # noqa: F401 (imported from engine)
+from . import owner_inbox
 
 NATIVE_RETAINED_RERUN='Re-running fresh (the retained local-agent result failed its reply check; no action had been taken)'
 NATIVE_RETAINED_REJECTED='Held for owner review (the retained local-agent result failed its reply check; it is not re-run or sent)'
@@ -54,9 +55,9 @@ def generation_failure(error,previous):
 
 
 def progress_eligible(question,verdict,auto=True):
-    """A progress note only for work the classifier found (never banter, privacy refusals or credential requests)."""
+    """A progress note only for work the classifier found (never banter, private asks or credential requests)."""
     return bool(auto and verdict.get('project_related') is True and not blocks_request(question)
-                and verdict.get('sensitive') is not True and verdict.get('banter') is not True)
+                and verdict.get('private_ask','none')=='none' and verdict.get('banter') is not True)
 
 
 def provider_diagnostic(error,lead,tail=''):
@@ -156,7 +157,7 @@ class Assistant:
 
     def _turn_inputs(self,row,destination):
         """Fresh access checks precede all raw-context and media retrieval."""
-        getter='get_chat_message' if destination['kind']=='chat' else 'get_channel_message'
+        getter='get_chat_message' if destination['kind']=='chat' else 'get_channel_message';row['_owner_private_chat']=False
         if not callable(getattr(self.graph,getter,None)):
             # Historical injected offline graphs implement only text delivery.
             return (),()
@@ -164,7 +165,7 @@ class Assistant:
             self.store.update(row['key'],'rejected',last_error='Sender no longer enabled');return (),()
         if destination['kind']=='channel' and not self.behavior['channel_mentions']:
             self.store.update(row['key'],'ignored',last_error='Channel replies disabled');return (),()
-        require_mention=destination['kind']=='channel'
+        require_mention,chat=destination['kind']=='channel',None
         if destination['kind']=='chat':
             chat=self.graph.get_chat(destination['chat_id'])
             policy=chat_policy(chat.get('chatType')) if isinstance(chat,dict) else None
@@ -218,6 +219,7 @@ class Assistant:
             return (),()
         row['_explicit_mention']=mentioned(original,self.user)
         row['_explicit_reply']=addressing['route']=='bot_reply'
+        row['_owner_private_chat']=owner_inbox.turn_flag(chat,allowed,original,self.user,self.behavior.get('native_owner_user_ids',()))
         snapshots=[{'id':original['id'],'revision':source_revision(original)}]
         parent=addressing['parent']
         parent_id=(addressing['reference']['id'] or
@@ -241,10 +243,12 @@ class Assistant:
                 recent=(self.graph.message_context(destination) if callable(getattr(self.graph,'message_context',None))
                         else self._recent(destination,since=utc(timestamp(row['created'])-timedelta(days=1))))
             except ApiError:recent=[]
+            summaries=owner_inbox.summary_ids(self.store,row['conversation'],[item.get('id') for item in ([parent] if parent else [])+recent if isinstance(item,dict)])   # H1
             for item in ([parent] if parent else [])+recent:
                 if not isinstance(item,dict):continue
                 identity=item.get('id') if isinstance(item,dict) else None
-                if identity in seen:continue
+                if identity in summaries:parent=None if parent is not None and identity==parent['id'] else parent
+                if identity in seen or identity in summaries:continue
                 seen.add(identity)
                 sender=((item.get('from') or {}).get('user') or {}).get('id')
                 if (sender not in allowed or item.get('id')==row['source_id'] or item.get('deletedDateTime')
@@ -287,18 +291,17 @@ class Assistant:
 
 
     def _reply(self,row):
-        """(reply, private, provider): one path, the brain (local AI CLI) answers every message with full context."""
+        """(reply, provider) or a Pending answer: one path, the brain (local AI CLI) answers every message with full context."""
         self.store.update(row['key'],'generating',action='reply',reaction='')
-        if blocks_request(row['question']):
-            row['_fixed_reply']=True
-            self.store.update(row['key'],'generating',reply_route='blocked')
-            return REFUSAL,True,row.get('provider')
+        if row['question']==WITHHELD or blocks_request(row['question']):   # Owner, 2026-12-12: unanswered, shown in History.
+            self.store.update(row['key'],'ignored',question=WITHHELD,last_error=owner_inbox.SECRET_QUESTION)
+            return None,row.get('provider')
         history=self.store.history(row['conversation'],row['sender'],turns=self.behavior['memory_turns'],exclude_key=row['key'])
         images,context=self._turn_inputs(row,json.loads(row['destination']))
         files=row.pop('_attached_file_text',[])   # Transient: one answer; never stored, logged or cached.
         row['_images']=bool(images)
         row['_privacy_context']=context
-        if self.store.get(row['key'])['state'] in ('ignored','rejected'):return None,False,row.get('provider')
+        if self.store.get(row['key'])['state'] in ('ignored','rejected'):return None,row.get('provider')
         directory=getattr(self.knowledge,'action_state',None)
         if directory is not None:
             from .execution_state import inspect_context
@@ -335,29 +338,24 @@ class Assistant:
                 project_context=self.store.native_project_context(row['conversation'],row['sender'],row['question'],exclude_key=row['key'])
                 if project_context:inputs['project_context']=project_context
         lessons=self.learning.for_reply(row) if self.learning is not None else []   # Answer generation only, never classify.
-        try:
-            # The model's own first read: engagement, sensitivity and whether the message needs work.
-            verdict=self.ai.classify(row['question'],history,**inputs)
-            if self._produced_by(provider)!=provider:
-                provider=self._produced_by(provider)
-                self.store.update(row['key'],'generating',provider=provider)
-            if verdict.get('sensitive') is True:
-                self.store.update(row['key'],'generating',reply_route='blocked')
-                return REFUSAL,True,provider
-            self.store.update(row['key'],'generating',reply_route='project' if verdict.get('project_related') is True else 'general')
-            if verdict.get('project_related') is not True and not self.behavior['general_chat']:
-                return None,False,provider
-            engagement=engagement_action(verdict,self.behavior,
-                                         explicit_mention=row.get('_explicit_mention',False),explicit_reply=row.get('_explicit_reply',False))
-            if engagement['action']=='ignore':
-                self.store.update(row['key'],'ignored',last_error='Conversation does not need an automatic reply')
-                return None,False,provider
-            if engagement['action']=='react':
-                self.store.update(row['key'],'generating',action='react',reaction=engagement['reaction'])
-                return engagement['reaction'],False,provider
-        except SensitiveOutput:
-            self.store.update(row['key'],'generating',reply_route='blocked')
-            return REFUSAL,True,provider
+        # The model's own first read: engagement, private asks and whether the message needs work.
+        verdict=self.ai.classify(row['question'],history,**inputs)
+        if self._produced_by(provider)!=provider:
+            provider=self._produced_by(provider)
+            self.store.update(row['key'],'generating',provider=provider)
+        if verdict.get('private_ask','none')!='none':   # M2: before general chat and engagement; never a native run.
+            return owner_inbox.private_pending(self,row,verdict,provider,history,inputs)
+        self.store.update(row['key'],'generating',reply_route='project' if verdict.get('project_related') is True else 'general')
+        if verdict.get('project_related') is not True and not self.behavior['general_chat']:
+            return None,provider
+        engagement=engagement_action(verdict,self.behavior,
+                                     explicit_mention=row.get('_explicit_mention',False),explicit_reply=row.get('_explicit_reply',False))
+        if engagement['action']=='ignore':
+            self.store.update(row['key'],'ignored',last_error='Conversation does not need an automatic reply')
+            return None,provider
+        if engagement['action']=='react':
+            self.store.update(row['key'],'generating',action='react',reaction=engagement['reaction'])
+            return engagement['reaction'],provider
         inputs['reply_lessons']=lessons
         if not progress_eligible(row['question'],verdict,self.auto_send and self.behavior['acknowledgement']):
             return Pending(row,history,verdict,provider,inputs)
@@ -373,13 +371,14 @@ class Assistant:
         return selected if selected in ('codex','claude') else provider
 
     def _answer(self,row,history,verdict,provider,*,images=(),context=(),learned_context=(),project_context=(),reply_lessons=(),
-                attached_file_text=(),ai=None,tool_free=False):
+                attached_file_text=(),ai=None,tool_free=False,inbox_messages=None):
         """The brain's reply on an answer lane: no SQLite or Graph operations here. Only secrets stop what it wrote.
 
         ai is the lane's own provider copy. tool_free is the quick answer while a task runs: the same answer prompt with
         no tools and no native run; it has no tool evidence, so grounding judges every project claim in it.
         """
         ai=self.ai if ai is None else ai
+        if inbox_messages is not None and not tool_free:raise owner_inbox.HeldReply(owner_inbox.QUICK_UNAVAILABLE)   # M2
         result=()   # A retained completion without a review keeps its provider.
         try:
             if row.get('_native_cached_result') is not None:
@@ -389,7 +388,8 @@ class Assistant:
                     answer,sources=result
             else:
                 inputs={key:value for key,value in (('images',images),('context',context),('learned_context',learned_context),
-                                                   ('project_context',project_context),('attached_file_text',attached_file_text)) if value}
+                                                   ('project_context',project_context),('attached_file_text',attached_file_text),
+                                                   ('inbox_messages',inbox_messages)) if value}
                 if tool_free:
                     result=ai.answer_without_tools(row['question'],history,**inputs)
                 else:
@@ -409,7 +409,6 @@ class Assistant:
             provider=self._produced_by(provider,result)
         except Exception as error:
             if note_of(error):row['_provider_diagnostic']=note_of(error)[:200]   # Owner-only: desktop History, never Teams.
-            if isinstance(error,SensitiveOutput):return REFUSAL,True,provider
             raise
         if note_of(result):row['_provider_diagnostic']=note_of(result)[:200]
         if not isinstance(answer,dict) or answer.get('decision') not in ('answer','general','clarify','banter','blocked'):
@@ -420,9 +419,9 @@ class Assistant:
             raise ValueError('Invalid reply')
         body=canonical_reply(body,answer.get('source_ids') or [])
         if not body:raise ValueError('Empty formatted reply')
-        if contains_sensitive_material(body):
-            return REFUSAL,True,provider   # The outgoing secret / known-token filter applies to every reply.
-        return body,False,provider
+        if contains_sensitive_material(body):   # The outgoing secret / known-token filter applies to every reply.
+            raise SensitiveOutput('Drafted reply contained possible credentials.')
+        return body,provider
 
     def _from_owner(self,row):
         """The owner himself: the signed-in account or one of his configured other accounts."""
@@ -446,16 +445,15 @@ class Assistant:
 
     def _complete(self,row,destination,outcome):
         """Main thread: keep a finished answer as prepared and send it."""
-        body,private,provider=outcome
-        if self.store.get(row['key'])['state'] in ('ignored','rejected'):return
+        body,provider=outcome
+        if (saved:=self.store.get(row['key']))['state'] in ('ignored','rejected'):return
         if body is None:
             self.store.update(row['key'],'ignored',last_error='General chat disabled in reply settings')
             return
         values={'reply':body,'provider':provider,'last_error':row.get('_provider_diagnostic')}
         if row.get('_reply_route'):values['reply_route']=row['_reply_route']
-        if private:values.update(question=WITHHELD,reply_route='blocked')
         self.store.update(row['key'],'prepared',**values)
-        row.update(reply=body,state='prepared')
+        row.update(reply=body,state='prepared',reply_route=values.get('reply_route',saved['reply_route']))   # H3
         self._send(row,destination)
         self._remember_native_learning(row['key'])
 
@@ -464,13 +462,15 @@ class Assistant:
         saved=self.store.get(row['key'])
         if saved and saved['state'] in ('sending','uncertain'):
             self.store.update(row['key'],'uncertain',next_attempt=self.clock()+120,last_error='Delivery reconciliation unavailable')
+        elif isinstance(error,(SensitiveOutput,owner_inbox.HeldReply)):   # M1: before every retry or re-run branch.
+            self.store.update(row['key'],'rejected',reply=None,next_attempt=0,last_error=owner_inbox.held_reason(error))
         elif row['state']=='prepared':
             reason=('Reply privacy check unavailable; retry scheduled'
                     if isinstance(error,(ReplyPrivacyUnavailable,PrivacyRegistryUnavailable)) else 'Reply delivery deferred')
             self.store.update(row['key'],'prepared',next_attempt=self.clock()+120,last_error=reason)
         elif isinstance(error,NativeWithheld):
             # A coworker's run that produced no reply he may see: nothing is sent, the owner's History has why.
-            self.store.update(row['key'],'rejected',next_attempt=0,last_error=str(error)[:200])
+            self.store.update(row['key'],'rejected',reply=None,next_attempt=0,last_error=str(error)[:200])
         elif row.get('_native_cached_result') is not None or row.get('_native_restore_failed'):
             # N9: a retained native completion that fails restore or final reply validation once is
             # discarded and run fresh ONCE when its request recorded no owner action; otherwise (or on
@@ -478,7 +478,7 @@ class Assistant:
             if self._discard_retained_native(row['key']):
                 self.store.update(row['key'],'queued',next_attempt=0,last_error=NATIVE_RETAINED_RERUN)
             else:
-                self.store.update(row['key'],'rejected',next_attempt=0,last_error=NATIVE_RETAINED_REJECTED)
+                self.store.update(row['key'],'rejected',reply=None,next_attempt=0,last_error=NATIVE_RETAINED_REJECTED)
         else:
             state,reason=generation_failure(error,row.get('last_error'))
             self.store.update(row['key'],state,next_attempt=0 if state=='rejected' else self.clock()+min(900,60*(row['attempts']+1)),

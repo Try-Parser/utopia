@@ -12,7 +12,6 @@ from teams_assistant import grounding
 from teams_assistant.answer_result import AnswerResult
 from teams_assistant.engine import Assistant
 from teams_assistant.provider import LocalAI, ReplyPrivacyUnavailable
-from teams_assistant.privacy import REFUSAL
 from teams_assistant.state import Store
 from test_teams_assistant_engine import TENANT, FakeAI, FakeGraph, FakeKnowledge, message
 from test_teams_assistant_provider import Registry, Runner
@@ -118,7 +117,7 @@ class GroundingEngineTests(unittest.TestCase):
 
     def test_privacy_still_holds_and_grounding_never_widens_it(self):
         self.ai.verdict = {'safe': False, 'grounded': True, 'unsupported': []}
-        self.ai.repair_text = REFUSAL
+        self.ai.post_repair_safe = False   # The repair's own review vetoes it too: the draft is held.
         row = self.ask()
         self.assertEqual(row['state'], 'draft')
         self.assertEqual(self.graph.sent, [])
@@ -180,7 +179,7 @@ class GroundingUnitTests(unittest.TestCase):
         knowledge = object()
         base = {'reply_route': 'project', '_decision': 'answer', 'reply': 'x', '_evidence': [{'id': 's', 'title': 't', 'text': 'x'}]}
         self.assertTrue(grounding.coordinator_evidence(knowledge, base))
-        for change in ({'reply_route': 'general'}, {'_decision': 'banter'}, {'_decision': 'general'}, {'reply': REFUSAL},
+        for change in ({'reply_route': 'general'}, {'_decision': 'banter'}, {'_decision': 'general'}, {'reply_route': 'inbox'},
                        {'action': 'react'}, {'_images': True}, {'_evidence': []},
                        {'_native_cached_result': ({}, [], {'held': True, 'failure_reason': 'trigger_scope'})}):
             with self.subTest(change=change):

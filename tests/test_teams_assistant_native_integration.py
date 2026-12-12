@@ -42,7 +42,7 @@ class NativeFixtureAI(LocalAI):
 
     def classify(self,question,history=(),**inputs):
         # The model's reading of the message; every message is then answered by the native run (one path).
-        return {'project_related':True,'query':question[:200],'banter':False,'sensitive':False,'acknowledgement':'',
+        return {'project_related':True,'query':question[:200],'banter':False,'private_ask':'none','acknowledgement':'',
                 'engagement':'reply','reaction':'','needs_execution':True}
 
     def investigate(self,question,knowledge,history=(),**inputs):

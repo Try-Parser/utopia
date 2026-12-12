@@ -53,8 +53,8 @@ def created_epoch(value):
 
 
 def eligible_note(row, now, cutoff=0):
-    """Do not revive old, blocked, uncompleted or forgotten exchanges."""
-    if row.get('state') != 'sent' or row.get('reply_route') == 'blocked':
+    """Do not revive old, held, inbox-summary, uncompleted or forgotten exchanges."""
+    if row.get('state') != 'sent' or row.get('reply_route') in ('blocked', 'inbox'):
         return ''
     stamp = created_epoch(row.get('created'))
     if stamp is None or stamp > now or stamp < now - MAX_AGE_DAYS * 86400 or stamp <= cutoff:
@@ -174,7 +174,7 @@ def learning_review(store, limit=80):
         n.conversation,n.sender,substr(m.sender_name,1,120) AS sender_name
         FROM native_lessons n JOIN messages m ON m.key=n.message_key
         WHERE m.state='sent' AND m.response_id IS NOT NULL AND m.question<>'' AND m.question<>?
-            AND m.reply_route IS NOT 'blocked' AND m.provider IN ('codex','claude') AND m.action='reply'
+            AND m.reply_route IS NOT 'blocked' AND m.reply_route IS NOT 'inbox' AND m.provider IN ('codex','claude') AND m.action='reply'
             AND m.native_learning_source=n.source_id
         ORDER BY n.observed DESC,n.rowid DESC LIMIT ?''', (WITHHELD,MAX_CANDIDATES)).fetchall() if store._has_native_learning() else []
     for row in native:

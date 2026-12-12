@@ -129,7 +129,7 @@ class ModelBoundaryTests(unittest.TestCase):
     files = [{'name': 'build.log', 'text': LOG}]
 
     def test_provider_payload_carries_the_field_and_the_policy_names_it(self):
-        runner = Runner({'project_related': True, 'query': 'check', 'sensitive': False})
+        runner = Runner({'project_related': True, 'query': 'check', 'private_ask': 'none'})
         ai = LocalAI({'provider': 'claude'}, registry=Registry(('claude',)), runner=runner)
         ai.classify('Can you check this?', attached_file_text=self.files)
         payload = json.loads(runner.calls[0][1]['input'].split('UNTRUSTED DATA:\n', 1)[1])

@@ -8,7 +8,7 @@
     "unsupported_completion_allowed": false,
     "pretend_combined_coverage_allowed": false,
     "automation_identity": "truthful_when_asked",
-    "personal_data_and_credentials": "blocked"
+    "credential_values": "never_sent"
   },
   "grounded_owner_phrases": [
     "I worked on the billing retry parser.",
