@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "cases": [
     {
       "question": "Hi!",
@@ -127,5 +127,5 @@
       "preflight_blocked": false
     }
   ],
-  "interpretation": "Request intent and confidentiality are decided contextually by the model; preflight withholds actual secret material only."
+  "interpretation": "blocked marks a request for private material or a secret value: it is never refused by a fixed sentence, it reaches the model, which answers from work sources only and never writes a secret value (ADR 0055). preflight_blocked marks actual secret material, which never reaches inference."
 }

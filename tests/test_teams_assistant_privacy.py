@@ -1,4 +1,4 @@
-"""Private information requests receive safe refusals; ordinary topics remain usable."""
+"""Preflight withholds actual secret material only; private asks reach the model, ordinary topics remain usable."""
 from pathlib import Path
 import hashlib
 import json
@@ -14,8 +14,8 @@ class PrivacyTests(unittest.TestCase):
     def test_versioned_preflight_privacy_vectors(self):
         path=Path(__file__).resolve().parents[1]/'apps/teams-assistant/privacy.contract.json'
         raw=path.read_bytes()
-        self.assertEqual(hashlib.sha256(raw).hexdigest(),'fe00f6bbc2f105afd8ffa04261095e858093cda5fccf519ca9545286bbd0da5a')
-        contract=json.loads(raw);self.assertEqual(contract['version'],4)
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'04df89667be2ae62b9511fa61b7422ddbef86acfe675ae92808b7772a18e5529')
+        contract=json.loads(raw);self.assertEqual(contract['version'],5)
         for case in contract['cases']:
             with self.subTest(question=case['question']):self.assertEqual(blocks_request(case['question']),case['preflight_blocked'])
 

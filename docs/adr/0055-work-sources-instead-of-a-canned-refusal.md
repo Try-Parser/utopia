@@ -100,5 +100,8 @@ summary, whether or not a native run is busy.
 - Facts in the owner's own Claude memory are a source by his decision, so a
   coworker answer may draw on them. The privacy review still holds a draft it
   judges private.
+- Native runs may read `~/.claude/**`, including the owner's session
+  transcripts, which hold other people's Teams text. The stops are the native
+  rule line, the final self-check, and the privacy review with REVIEW_RULE.
 - The owner account list (`native_owner_user_ids`) is not shown in the UI. If it
   is empty, the owner is treated as a coworker and gets no summary.
