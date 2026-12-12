@@ -16,7 +16,9 @@ NOTES_TITLE = 'What coworkers told the assistant (used only in that same chat)'
 NOTES_EMPTY = 'Nothing remembered yet.'
 DONE = {'teach': 'Saved. It applies to the next replies.', 'edit': 'Saved. It applies to the next replies.',
         'retire': 'Retired. Choose Use again to bring it back.', 'restore': 'Back in use.',
-        'share': 'Now used for everyone.'}
+        'share': 'Now used for everyone.', 'approved': 'Now used in replies.',
+        'declined': "Not used. It stays listed so the same note is not saved again."}
+DESKTOP = 'From Claude Desktop'
 RETIRED_GREY = '#6b6b6b'
 
 
@@ -72,7 +74,7 @@ def apply_lesson_action(controller, payload):
     if db is None:
         raise ValueError('Start replies once so the learning store exists, then try again.')
     with closing(db):
-        lessons.owner_action(db, payload, controller.clock())
+        return lessons.owner_action(db, payload, controller.clock())
 
 
 def learning_command(controller, command, payload=None):
@@ -81,8 +83,8 @@ def learning_command(controller, command, payload=None):
     if command == 'forget_learning':
         controller.forget_learning()
     elif command == 'lesson_action':
-        apply_lesson_action(controller, payload)
-        done = DONE.get(payload.get('action'))
+        outcome = apply_lesson_action(controller, payload)
+        done = DONE.get(outcome or payload.get('action'))
     return {'notes': controller.review_learning(), 'lessons': review_lessons(controller), 'done': done}
 
 
@@ -119,12 +121,34 @@ def why_learned(row):
     return 'Why it learned this: ' + who + ' wrote a message that was later cleared with chat history; the lesson stays.'
 
 
+def from_desktop(row):
+    """Why a note saved from Claude Desktop is or is not used; '' for every other lesson."""
+    if not row.get('via'):
+        return ''
+    saved = 'Saved from Claude Desktop on ' + local_date(row.get('created_epoch', row.get('created'))) + '. '
+    if row.get('pending'):
+        return saved + 'Not used in replies until you choose Use.'
+    if row['via'] == 'claude_desktop_refused':
+        return saved + "You chose Don't use, so it is not used in replies. It stays listed so it is not saved again."
+    return saved + 'You chose Use.' + ('\nRetired: not used in replies until you choose Use again.'
+                                       if row['state'] == 'retired' else '')
+
+
 def lesson_detail(row):
     if row is None:
         return 'Choose a lesson to see the full text and why it learned it.'
     retired = '\nRetired: not used in replies until you choose Use again.' if row['state'] == 'retired' else ''
-    return ('Lesson (' + KIND_LABELS.get(row['kind'], row['kind']) + '): ' + safe_text(row['text'], 400) + '\n'
-            + why_learned(row) + retired)
+    text = 'Lesson (' + KIND_LABELS.get(row['kind'], row['kind']) + '): ' + safe_text(row['text'], 400) + '\n'
+    return text + (from_desktop(row) or why_learned(row) + retired)
+
+
+def source_label(row):
+    if row.get('pending'):
+        return DESKTOP + ' · waiting'
+    if row.get('via') == 'claude_desktop_refused':
+        return DESKTOP + " · not used"
+    label = DESKTOP if row.get('via') else SOURCE_LABELS.get(row['source'], '')
+    return label + (' · retired' if row['state'] == 'retired' else '')
 
 
 def show_learning_review(companion, value):
@@ -141,12 +165,13 @@ def show_learning_review(companion, value):
         ttk.Label(window, wraplength=920, padding=(12, 12, 12, 4), text=(
             'Lessons shape how replies are written. Your teaching and your own replies apply to everyone. '
             'A coworker\'s reactions apply only to that person and chat until you choose Use for everyone. '
+            'Notes saved from Claude Desktop are not used until you choose Use. '
             'Lessons never change permissions, tools, recipients or privacy.')).pack(fill='x')
         frame = ttk.LabelFrame(window, text='Reply lessons', padding=8)
         frame.pack(fill='both', expand=True, padx=12, pady=6)
         tree = ttk.Treeview(frame, columns=('lesson', 'kind', 'source', 'applies', 'learned'), show='headings',
                             height=8, selectmode='browse')
-        for column, label, width in (('lesson', 'Lesson', 280), ('kind', 'Type', 150), ('source', 'From', 170),
+        for column, label, width in (('lesson', 'Lesson', 280), ('kind', 'Type', 120), ('source', 'From', 210),
                                      ('applies', 'Applies to', 220), ('learned', 'Learned', 90)):
             tree.heading(column, text=label)
             tree.column(column, width=width, stretch=column == 'lesson')
@@ -164,7 +189,7 @@ def show_learning_review(companion, value):
         companion.lesson_buttons = [
             ttk.Button(actions, text='Edit', command=lambda: open_edit(companion)),
             ttk.Button(actions, text='Retire', command=lambda: _retire_or_restore(companion)),
-            ttk.Button(actions, text='Use for everyone', command=lambda: _share(companion))]
+            ttk.Button(actions, text='Use for everyone', command=lambda: _share_or_decline(companion))]
         for button in companion.lesson_buttons:
             button.pack(side='left', padx=(0, 6))
         teach = ttk.LabelFrame(window, text='Teach a lesson', padding=8)
@@ -223,9 +248,8 @@ def _fill(companion, rows, notes):
     companion.lesson_rows = {}
     for row in rows:
         retired = row['state'] == 'retired'
-        label = SOURCE_LABELS.get(row['source'], '') + (' · retired' if retired else '')
         item = tree.insert('', 'end', tags=('retired',) if retired else (), values=(
-            safe_text(row['text'], 400), KIND_LABELS.get(row['kind'], row['kind']), label, applies_to(row),
+            safe_text(row['text'], 400), KIND_LABELS.get(row['kind'], row['kind']), source_label(row), applies_to(row),
             local_date(row.get('created_epoch', row.get('created')))))
         companion.lesson_rows[item] = row
     if not rows:
@@ -266,9 +290,11 @@ def _chosen(companion):
 def _selected(companion):
     row = _current(companion)
     edit, retire, share = companion.lesson_buttons
-    retire.configure(text='Use again' if row is not None and row['state'] == 'retired' else 'Retire')
+    waiting = row is not None and bool(row.get('pending'))   # A Claude Desktop note: the choice is Use or Don't use.
+    retire.configure(text='Use' if waiting else 'Use again' if row is not None and row['state'] == 'retired' else 'Retire')
+    share.configure(text="Don't use" if waiting else 'Use for everyone')
     for button, enabled in ((edit, row is not None), (retire, row is not None),
-                            (share, row is not None and not row['everyone'] and row['state'] == 'active')):
+                            (share, waiting or row is not None and not row['everyone'] and row['state'] == 'active')):
         button.state(['!disabled'] if enabled else ['disabled'])
     companion.lesson_detail.configure(text=lesson_detail(row) if companion.lesson_rows else EMPTY_DETAIL)
 
@@ -286,6 +312,14 @@ def _retire_or_restore(companion):
     row = _current(companion)
     if row is not None:
         _submit(companion, {'action': 'restore' if row['state'] == 'retired' else 'retire', 'id': row['id']})
+
+
+def _share_or_decline(companion):
+    row = _current(companion)
+    if row is not None and row.get('pending'):
+        _submit(companion, {'action': 'retire', 'id': row['id']})   # Don't use: kept unapproved, never in replies.
+    else:
+        _share(companion)
 
 
 def _share(companion):
