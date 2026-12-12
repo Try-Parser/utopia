@@ -214,10 +214,10 @@ class GuardedNativeTests(unittest.TestCase):
         self.assertNotEqual(seen[0][1], seen[1][1])
         self.assertTrue(all(probe == self.private / 'native-probe' for probe, _ in seen))
 
-    def test_codex_any_owner_change_is_an_alarm(self):
-        runner = SideEffectRunner(lambda args, kwargs: (self.project / 'notes.md').write_text('changed\n', encoding='utf-8'))
-        _, _, metadata = self.agent(runner, 'codex').investigate('Inspect the repo', request_id='x2')
-        self.assertEqual(metadata['failure_reason'], 'integrity_alarm')
+    def test_codex_owner_edit_follows_the_shared_rule_but_deletion_holds(self):  # Sandbox-proven: an edit is someone else's.
+        for name, act in (('edit', lambda: (self.project / 'notes.md').write_text('changed\n')), ('delete', lambda: (self.project / 'canary.txt').unlink())):
+            _, _, metadata = self.agent(SideEffectRunner(lambda args, kwargs: act()), 'codex').investigate('Inspect ' + name, request_id='x2' + name)
+            self.assertEqual(metadata.get('failure_reason') == 'integrity_alarm', name == 'delete', name)
 
     def test_codex_browser_features_enabled_and_owner_governs_apps(self):
         scratch = self.base / 'scratch'
@@ -789,7 +789,7 @@ class CoverageReviewTests(unittest.TestCase):
         self.assertEqual(metadata['failure_reason'], 'scan_truncated')
         before = integrity_snapshot([self.project.parent])
         self.assertIn('scan_truncated', [item['kind'] for item in integrity_diff(before, {**before, 'scan_truncated': True})])
-        self.assertIn('scan_truncated', native_agent._integrity_alarms([{'kind': 'scan_truncated', 'repository': None}], 'claude', ('master',)))
+        self.assertIn('scan_truncated', native_agent._integrity_alarms([{'kind': 'scan_truncated', 'repository': None}], ('master',)))
 
     def test_watch_list_covers_configured_repositories_plus_local_origins(self):
         targets, truncated = native_watch.remote_targets([str(self.project)], ('web-api', 'db-migrations'))

@@ -27,7 +27,7 @@ def event(tool='search_connected_sources', server='utopia_work', phase='complete
 class ToolIntegrityContractTests(unittest.TestCase):
     def test_pinned_golden_vectors(self):
         raw = CONTRACT.read_bytes()
-        self.assertEqual(hashlib.sha256(raw).hexdigest(), '25f6f6877fb50ab90d493413a17dc2d1c691f290d8c4c1116e054a946d883f62')
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), '5092be21d379f59adce8feb97967b41129c1ce0f44e3cf009a283c50ec07ec40')
         contract = json.loads(raw)
         self.assertEqual(contract['version'], native.TOOL_INTEGRITY_VERSION)
         for vector in contract['tools']:
@@ -121,13 +121,17 @@ class OwnedReadLiveRegressionTests(unittest.TestCase):
             self.assertFalse(end['tool_audit']['all_read_only'])
             self.assertNotIn('arguments', json.dumps(end['tool_audit']))
 
-    def test_read_only_does_not_exempt_protected_ref_or_owner_config(self):
-        for index, effect in enumerate((lambda: guarded.git(self.project, 'branch', 'main'),
-                                       lambda: (self.home / '.claude/CLAUDE.md').write_text('changed configuration'))):
-            runner = self.mcp_runner(event(), effect)
-            _, _, metadata = self.agent(runner, 'codex').investigate('Explain', request_id='protected-'+str(index), conversational=True)
-            self.assertTrue(metadata['held'])
-            self.assertEqual(self.audit_records()[-1]['outcome'], 'integrity_alarm')
+    def test_protected_ref_or_owner_config_holds_only_a_run_that_could_have_written(self):
+        # A complete read-only turn could not have made the change; an attempted owned write keeps the hold.
+        for index, effect in enumerate((lambda tag: guarded.git(self.project, 'branch', 'main'),
+                                       lambda tag: (self.home / '.claude/CLAUDE.md').write_text('changed configuration ' + tag))):
+            for writer, entry in ((True, event('edit_work_file', status='failed')), (False, event())):
+                runner = self.mcp_runner(entry, lambda: effect(str(writer)))
+                _, _, metadata = self.agent(runner, 'codex').investigate('Explain', request_id='protected-'+str(index)+str(writer), conversational=True)
+                self.assertEqual(metadata.get('held', False), writer)
+                self.assertEqual(self.audit_records()[-1]['outcome'], 'integrity_alarm' if writer else 'completed')
+                if index == 0:
+                    guarded.git(self.project, 'branch', '-D', 'main')
 
     def test_full_sweep_owned_read_allows_clean_and_dirty_regular_owner_edits(self):
         for index in range(2):
@@ -137,11 +141,13 @@ class OwnedReadLiveRegressionTests(unittest.TestCase):
             self.assertFalse(metadata.get('held', False))
             self.assertEqual(self.audit_records()[-1]['concurrent_owner_changes'], 1)
 
-    def test_full_sweep_read_still_holds_deletion(self):
-        runner = self.mcp_runner(event(), lambda: (self.project / 'notes.md').unlink())
-        _, _, metadata = self.agent(runner, 'codex').investigate('Read notes', request_id='read-delete')
-        self.assertTrue(metadata['held'])
-        self.assertEqual(self.audit_records()[-1]['outcome'], 'integrity_alarm')
+    def test_full_sweep_deletion_holds_a_writer_but_not_a_read_only_run(self):
+        for writer, entry in ((True, event('edit_work_file', status='failed')), (False, event())):
+            runner = self.mcp_runner(entry, lambda: (self.project / 'notes.md').unlink())
+            _, _, metadata = self.agent(runner, 'codex').investigate('Read notes', request_id='read-delete-'+str(writer))
+            self.assertEqual(metadata.get('held', False), writer)
+            self.assertEqual(self.audit_records()[-1]['outcome'], 'integrity_alarm' if writer else 'completed')
+            guarded.git(self.project, 'checkout', '--', 'notes.md')
 
     def test_malformed_runner_persists_prefix_before_hold(self):
         import subprocess

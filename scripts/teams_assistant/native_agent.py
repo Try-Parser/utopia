@@ -554,9 +554,9 @@ STARTUP_HOLDS = frozenset(('budget', 'sandbox_unavailable', 'trigger_scope', 'au
                            'remote_refs_unavailable', 'scan_truncated', 'cli_unavailable'))
 
 
-# Read-only tools (Claude tool names; Codex web_search). Any other tool, including Bash, PowerShell, Write, Edit,
-# subagents and every MCP tool not listed below, is write-capable.
-READ_ONLY_TOOLS = frozenset(('Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'TodoWrite', 'ToolSearch', 'web_search'))
+# Read-only tools (Claude tool names incl. the CLI's final-answer StructuredOutput; Codex web_search). Any other tool,
+# including Bash, PowerShell, Write, Edit, subagents and every MCP tool not listed below, is write-capable.
+READ_ONLY_TOOLS = frozenset(('Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'TodoWrite', 'ToolSearch', 'StructuredOutput', 'web_search'))
 OWNED_READ_TOOLS = frozenset(('list_workspaces', 'search_work', 'read_work_file', 'current_activity',
     'search_connected_sources', 'search_work_browser', 'search_web', 'read_web_page', 'read_jira_issue_history',
     'read_confluence_page', 'read_pull_request', 'read_owner_procedures', *SERVICE_READ_TOOLS))
@@ -577,7 +577,7 @@ OWNED_READ_IDENTITIES = frozenset(
     + ['mcp__utopia_work__' + tool for tool in OWNED_READ_TOOLS])
 READ_ONLY_MCP_TOOLS = (
     re.compile(r'mcp__datadog__(?:read|search|analyze|aggregate|get)_[a-z0-9_]{1,80}'),
-    re.compile(r'mcp__cloudwatch__(?:get|describe|query)[-_][a-z0-9_-]{1,80}'),
+    re.compile(r'mcp__cloudwatch__(?:(?:get|describe|query)[-_][a-z0-9_-]{1,80}|execute_log_insights_query)'),
     re.compile(r'mcp__claude-in-chrome__(?:read_page|get_page_text|tabs_context_mcp|tabs_context|screenshot)'),
 )
 
@@ -605,21 +605,17 @@ def tool_integrity_evidence(result, *, partial=None):
                        'read_only': not write_capable([kind])} for kind in kinds[:64]]}
 
 
+def read_only_run(evidence):
+    """The run's own complete tool audit shows only read-only tools, so it cannot have changed local or remote state."""
+    return evidence.get('complete') is True and evidence.get('all_read_only') is True
+
+
 def concurrent_content_exempt(finding, evidence):
-    if evidence.get('complete') is not True or evidence.get('all_read_only') is not True:
-        return False
-    if finding.get('kind') in ('content_changed', 'status_changed'):
-        return True
-    # Full snapshots include dirty/new entries. Only an ordinary regular-file change
-    # is attributable to concurrent owner work; deletion, rename, type changes and
-    # unknown states remain guarded independently of the invocation audit.
-    if finding.get('kind') not in ('entry_added', 'entry_modified'):
-        return False
-    after, before = finding.get('after'), finding.get('before')
-    entries = [after] if finding['kind'] == 'entry_added' else [before, after]
-    return all(isinstance(entry, dict) and entry.get('kind') == 'file'
-               and (entry.get('state') in ('?', '!') or isinstance(entry.get('state'), str)
-                    and re.fullmatch(r'1[.MA]{2}', entry['state'])) for entry in entries)
+    """A local change seen around a provably read-only run is someone else's (refs, entries incl. deletions, content).
+    Errors, truncated scans and removed roots or repositories are never attributable and keep holding."""
+    kind = str(finding.get('kind'))
+    return read_only_run(evidence) and (kind in ('content_changed', 'status_changed', 'refs_changed', 'repository_added')
+                                        or kind.startswith(('ref_', 'entry_')))
 
 
 # Context budgets: 20 same-sender turns x 4000, the chat's last 30 messages x 4000, 16 seeds x 4000 and the procedures
@@ -726,8 +722,8 @@ def _mcp_servers():
     return sorted({re.sub(r'[^A-Za-z0-9_-]', '_', name) for name in names if isinstance(name, str) and name})[:200]
 
 
-def _integrity_alarms(findings, provider, patterns):
-    """Findings that break the hard blocks. Codex may change nothing; Claude may edit/commit but never delete or move protected refs."""
+def _integrity_alarms(findings, patterns):
+    """Findings that break the hard blocks for either provider: edits/commits pass; deletions, protected refs and errors hold."""
     alarms = []
     for finding in findings:
         kind, name = finding['kind'], finding.get('name') or ''
@@ -741,7 +737,7 @@ def _integrity_alarms(findings, provider, patterns):
         deleted = (kind in ('root_removed', 'repository_removed', 'ref_removed')
                    or kind in ('entry_added', 'entry_modified') and (after.get('kind') == 'missing' or 'D' in state[1:3])
                    or kind == 'entry_removed' and not (Path(finding['repository']) / name.rstrip('/')).exists())
-        if provider == 'codex' or deleted or protected or kind in ('repository_error', 'snapshot_truncated', 'scan_truncated'):
+        if deleted or protected or kind in ('repository_error', 'snapshot_truncated', 'scan_truncated'):
             alarms.append(kind)
     return alarms
 
@@ -1115,11 +1111,11 @@ class NativeAgent:
                             record['concurrent_owner_changes'] = len(concurrent)
                             findings = [item for item in findings if not concurrent_content_exempt(item, record['tool_audit'])]
                     alarms = (['unverified_' + item['kind'] for item in findings] if conversational
-                              else _integrity_alarms(findings, self.provider, self.patterns))
+                              else _integrity_alarms(findings, self.patterns))
                     with phase('content_after'):
                         losses = [{**item, 'repository': str(repo)} for repo in watched for item in native_watch.new_content_loss(
                             loss_before[repo], native_watch.content_loss(repo, heads[repo]))]
-                    alarms += ['content_' + item['kind'] for item in losses]
+                    alarms += [] if read_only_run(record['tool_audit']) else ['content_' + item['kind'] for item in losses]
                     with phase('config_after'):
                         captures['config_after'] = self.clock()
                         config_after = self._owner_snapshot(config_roots, config_ancestors)
@@ -1127,7 +1123,8 @@ class NativeAgent:
                     # The owner's own concurrent sessions write saved memory constantly: changed memory is
                     # tainted (never injected again) and audited, but only configuration changes hold the reply.
                     memory_changes = [item for item in config_changes if native_watch.is_memory_change(item)]
-                    if len(memory_changes) != len(config_changes):
+                    if len(memory_changes) != len(config_changes) and (not read_only_run(record['tool_audit'])  # A read-only run
+                            or any(item['change'] == 'truncated' for item in config_changes)):  # changed none of them.
                         alarms.append('owner_config_changed')
                     try: tainted_memory = native_watch.taint_memory(memory_changes, self.memory_taint,
                             before=memory_before, after=config_after.get('codex_memory'), token=memory_capture)
@@ -1151,7 +1148,8 @@ class NativeAgent:
                             holding, external = native_watch.classify_remote_changes(
                                 refs_broker, remote_changes, agent_pushed=agent_pushed,
                                 owner_names=[self.preferences.get('display_name') or '', *org_profile.active().owner_display_names])
-                        alarms += native_watch.remote_ref_alarms(holding)
+                        alarms += native_watch.remote_ref_alarms([item for item in holding if item.get('change') != 'moved'
+                                                                  or agent_pushed or not read_only_run(record['tool_audit'])])
                         record['remote_changes'] = native_watch.describe_changes(remote_changes)
                         if external:
                             record['external_protected_moves'] = native_watch.describe_changes(external)
