@@ -139,7 +139,7 @@ class LocalAttributionTests(unittest.TestCase):
         draft.write_text('draft\n', encoding='utf-8')
         _, metadata, end = self.run_claude(['Read', 'StructuredOutput'], lambda: draft.write_text('changed\n'), 'incomplete',
                                            True, unanswered=('Read',))
-        self.assertTrue(metadata['held'])
+        self.assertTrue(metadata.get('held', False))
         self.assertEqual(end['outcome'], 'integrity_alarm')
         self.assertFalse(end['tool_audit']['complete'])
         self.assertNotIn('concurrent_owner_changes', end)
@@ -156,7 +156,7 @@ class LocalAttributionTests(unittest.TestCase):
         truncated = lambda before, after: [*real(before, after), {'path': None, 'change': 'truncated'}]
         with patch.object(native_watch, 'owner_config_changes', side_effect=truncated):
             _, metadata, end = self.run_claude(['StructuredOutput'], lambda: None, 'config-truncated', True)
-        self.assertTrue(metadata['held'])
+        self.assertTrue(metadata.get('held', False))
         self.assertIn('owner_config_changed', end['integrity']['alarms'])
 
 
@@ -191,7 +191,7 @@ class RemoteAttributionTests(unittest.TestCase):
                                   ('unreadable', {'canary-repo': None}, 'protected_remote_unavailable')):
             with self.subTest(case=name):
                 metadata, end = self.run_claude(['Read', 'StructuredOutput'], refs, 'remote-' + name)
-                self.assertTrue(metadata['held'])
+                self.assertTrue(metadata.get('held', False))
                 self.assertIn(alarm, end['integrity']['alarms'])
 
 
