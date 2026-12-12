@@ -214,6 +214,18 @@ class OwnerInboxTests(unittest.TestCase):
                 self.assertEqual((row['state'], row['reply'], row['last_error']), ('rejected', None, owner_inbox.NOT_PRIVATE))
                 self.assertEqual(self.graph.sent, [])
 
+    def test_f3_rows_past_the_read_limit_are_counted_exactly_in_more_count(self):
+        def item(source, sender, created):
+            return {'id': source, 'sender': sender, 'sender_name': sender, 'question': 'Note ' + source, 'created': at(created),
+                    'destination': {'kind': 'chat', 'chat_id': 'bulk'}, 'source_revision': 'r', 'parent_key': None,
+                    'parent_known': False}
+        bulk = [item('b%d' % index, 'p%d' % index, ASK - 10000 - index) for index in range(owner_inbox.MAX_ROWS + 5)]
+        mine = [item('own%d' % index, OWNER2, ASK - 80000 - index) for index in range(3)]   # Owner rows past the limit.
+        self.store.ingest('chat:bulk', at(ASK), bulk + mine)
+        inbox = owner_inbox.recent(self.store, {'me', OWNER, OWNER2}, at(ASK), 'chat:chat')
+        # Read: sam, lee, sec, held, mine + 1995 bulk (1997 shown); unread: 10 bulk rows, never the 3 owner rows.
+        self.assertEqual((len(inbox['items']), inbox['withheld_count'], inbox['more_count']), (40, 2, 1997 - 40 + 10))
+
     def test_a_restart_recomputes_the_same_rows_from_the_asking_messages_time(self):
         owners = {'me', OWNER, OWNER2}
         first = owner_inbox.recent(self.store, owners, at(ASK), 'chat:chat')

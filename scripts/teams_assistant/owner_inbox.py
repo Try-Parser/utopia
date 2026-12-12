@@ -19,7 +19,7 @@ WINDOW_HOURS = 24
 MAX_ITEMS = 40
 MAX_TEXT = 500            # Code points per message.
 MAX_ENCODED = 60000       # Bytes of the ASCII-escaped JSON the model receives.
-MAX_ROWS = 2000           # Rows read from the store per summary; the rest only lengthen more_count.
+MAX_ROWS = 2000           # Rows read from the store per summary; later rows are counted, not read, into more_count.
 ITEM_KEYS = frozenset(('from', 'time', 'where', 'answered', 'text'))
 
 SECRET_QUESTION = 'Message held a credential value; not read or answered'
@@ -105,10 +105,16 @@ def recent(store, owners, anchor, own_conversation):
     """
     from .delivery import ALREADY_ANSWERED
     end = timestamp(anchor)
-    rows = store.db.execute('''SELECT sender,sender_name,question,created,state,action,last_error,destination FROM messages
-        WHERE created>=? AND created<? AND conversation<>? AND question<>''
-        ORDER BY created DESC,key DESC LIMIT ?''',
-        (utc(end - timedelta(hours=WINDOW_HOURS)), utc(end), own_conversation, MAX_ROWS)).fetchall()
+    where = "created>=? AND created<? AND conversation<>? AND question<>''"
+    params = (utc(end - timedelta(hours=WINDOW_HOURS)), utc(end), own_conversation)
+    rows = store.db.execute('SELECT sender,sender_name,question,created,state,action,last_error,destination FROM messages '
+                            'WHERE ' + where + ' ORDER BY created DESC,key DESC LIMIT ?', (*params, MAX_ROWS)).fetchall()
+    unread = 0
+    if len(rows) == MAX_ROWS:   # More rows than one summary reads: count the others' rows past the limit, never read them.
+        others = tuple(owners)
+        total = store.db.execute('SELECT count(*) FROM messages WHERE ' + where + ' AND sender NOT IN ('
+                                 + ','.join('?' * len(others)) + ')', (*params, *others)).fetchone()[0]
+        unread = total - sum(1 for row in rows if row['sender'] not in owners)
     shown, withheld = [], 0
     for row in rows:
         if row['sender'] in owners:
@@ -126,7 +132,7 @@ def recent(store, owners, anchor, own_conversation):
                       'answered': (row['state'] == 'sent' and row['action'] == 'reply') or row['last_error'] == ALREADY_ANSWERED,
                       'text': row['question'][:MAX_TEXT]})
     return {'items': list(reversed(shown[:MAX_ITEMS])), 'withheld_count': withheld,
-            'more_count': max(0, len(shown) - MAX_ITEMS)}
+            'more_count': max(0, len(shown) - MAX_ITEMS) + unread}
 
 
 def checked(value):
