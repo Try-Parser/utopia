@@ -35,6 +35,13 @@ function Assert-Stopped {
         catch{throw 'Close Utopia Teams Assistant from its tray menu before uninstalling. Your settings are kept.'}
         finally{if($stream){$stream.Dispose()}}
     }}
+    # Claude Desktop's Utopia extension runs the installed runtime; a folder holding a running program cannot be removed.
+    foreach($process in Get-Process){
+        $path=$null;try{$path=$process.Path}catch{$path=$null}
+        if($path -and $path.StartsWith($installRoot+'\',[StringComparison]::OrdinalIgnoreCase)){
+            throw 'Quit Claude Desktop (or turn off the Utopia extension), then run this again.'
+        }
+    }
 }
 try {
     Assert-Target;Assert-Stopped

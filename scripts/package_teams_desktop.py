@@ -20,6 +20,8 @@ MAX_FILES=6000
 MAX_FILE_BYTES=32*1024*1024
 MAX_PAYLOAD_BYTES=220*1024*1024
 TEMPLATES=ROOT/'apps/teams-assistant/installer'
+CONNECTOR=ROOT/'apps/teams-assistant/connector'
+CONNECTOR_BUNDLE='Utopia-Teams-Claude-Connector.mcpb'
 EVALUATION_ONLY=frozenset({'replay_runtime.py','replay_world.py'})
 
 
@@ -81,17 +83,48 @@ def write_package(path,files,*,kind):
     if len({safe_name(name).casefold() for name in files})!=len(files):raise ValueError('Package paths collide on Windows.')
     hashes={safe_name(name):hashlib.sha256(data).hexdigest() for name,data in sorted(files.items())}
     manifest={'format':1,'product':'Utopia Teams Assistant','version':VERSION,'kind':kind,'files':hashes}
+    write_zip(path,[*sorted(files.items()),(MANIFEST,(json.dumps(manifest,sort_keys=True,indent=2)+'\n').encode())])
+    return manifest
+
+
+def write_zip(path,entries):
+    """Safe names, fixed dates and regular-file modes; the archive appears only when complete."""
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
     temporary=path.with_name(path.name+'.building')
     try:
         with zipfile.ZipFile(temporary,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as archive:
-            for name,data in [*sorted(files.items()),(MANIFEST,(json.dumps(manifest,sort_keys=True,indent=2)+'\n').encode())]:
-                entry=zipfile.ZipInfo(name,date_time=(2026,1,1,0,0,0));entry.compress_type=zipfile.ZIP_DEFLATED
+            for name,data in entries:
+                entry=zipfile.ZipInfo(safe_name(name),date_time=(2026,1,1,0,0,0));entry.compress_type=zipfile.ZIP_DEFLATED
                 entry.external_attr=(stat.S_IFREG|0o644)<<16
                 archive.writestr(entry,data)
         temporary.replace(path)
     finally:temporary.unlink(missing_ok=True)
-    return manifest
+
+
+def connector_manifest():
+    """MCPB 0.3 manifest: the installed assistant's own runtime runs the bundled launcher (no LOCALAPPDATA variable
+    exists in MCPB, so the runtime path is built from the user's home folder)."""
+    return {'manifest_version':'0.3','name':'utopia-teams-assistant','display_name':'Utopia Teams Assistant',
+        'version':VERSION,'description':'Save short facts about your own work for your Utopia Teams Assistant. '
+        'Saved notes are not used until you choose Use in its Learning window.',
+        'author':{'name':'Utopia'},'icon':'icon.png',
+        'server':{'type':'python','entry_point':'server/launch.py','mcp_config':{
+            'command':'${HOME}\\AppData\\Local\\Programs\\UtopiaTeamsAssistant\\runtime\\python.exe',
+            'args':['-I','-B','${__dirname}\\server\\launch.py']}},
+        'tools':[{'name':'save_work_context','description':'Save short facts about your own work for review in the '
+                  'Utopia Teams Assistant Learning window.'}],
+        'compatibility':{'platforms':['win32']}}
+
+
+def write_connector(output):
+    """The Claude Desktop extension (manifest, launcher, icon) and its checksum, next to the installer."""
+    target=Path(output)/CONNECTOR_BUNDLE
+    write_zip(target,[('manifest.json',(json.dumps(connector_manifest(),indent=2)+'\n').encode()),
+        ('server/launch.py',regular_bytes(CONNECTOR/'launch.py')),
+        ('icon.png',regular_bytes(ROOT/'apps/teams-assistant/assets/logo.png'))])
+    digest=hashlib.sha256(target.read_bytes()).hexdigest()
+    (target.parent/(target.name+'.sha256')).write_text(digest+'  '+target.name+'\n',encoding='ascii')
+    return digest
 
 
 def read_package(path):
@@ -201,7 +234,9 @@ def wrap_windows(source,runtime,output):
     digest=hashlib.sha256(target.read_bytes()).hexdigest()
     (output/'Utopia-Teams-Setup.exe.sha256').write_text(digest+'  '+target.name+'\n',encoding='ascii')
     shutil.copyfile(TEMPLATES/'README.txt',output/'README.txt')
-    return {'installer':str(target),'sha256':digest,'files':len(manifest['files']),'bytes':target.stat().st_size}
+    connector=write_connector(output)
+    return {'installer':str(target),'sha256':digest,'files':len(manifest['files']),'bytes':target.stat().st_size,
+            'connector':str(output/CONNECTOR_BUNDLE),'connector_sha256':connector}
 
 
 def main(argv=None):

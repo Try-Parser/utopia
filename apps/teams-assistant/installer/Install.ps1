@@ -64,6 +64,17 @@ function Test-AssistantRunning {
             } catch {return $true} finally {if($stream){$stream.Dispose()}}
         }
     }
+    # Claude Desktop's Utopia extension runs the installed runtime; a folder holding a running program cannot be replaced.
+    if(Test-InstallInUse){throw 'Quit Claude Desktop (or turn off the Utopia extension), then run this again.'}
+    return $false
+}
+function Test-InstallInUse {
+    $prefix=$installRoot+'\'
+    foreach($process in Get-Process) {
+        $path=$null
+        try {$path=$process.Path} catch {$path=$null}
+        if($path -and $path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){return $true}
+    }
     return $false
 }
 function Extract-VerifiedPayload {
