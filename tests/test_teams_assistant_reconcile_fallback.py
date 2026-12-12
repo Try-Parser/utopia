@@ -11,7 +11,7 @@ from teams_assistant.answer_result import (FALLBACK_NOTE, RECONCILE_FAILED, Answ
                                            reconcile_or_tool_free)
 from teams_assistant.engine import generation_failure
 from teams_assistant.grounding import TOOL_FREE
-from teams_assistant.provider import BrainUnavailable, LocalAI, ProviderError, SensitiveOutput
+from teams_assistant.provider import BrainUnavailable, LocalAI, ProviderError, ProviderTransportError, SensitiveOutput
 import test_teams_assistant_engine as engine_tests   # Module, not the class: its tests must not run twice.
 from test_teams_assistant_engine import message
 from test_teams_assistant_provider import Registry
@@ -73,6 +73,23 @@ class ProviderFallbackTests(unittest.TestCase):
                 fallback=Mock(return_value=AnswerResult((FALLBACK,[])))
                 with self.assertRaises(type(error)):reconcile_or_tool_free(Mock(answer_without_tools=fallback),Mock(side_effect=error),'q',())
                 fallback.assert_not_called()
+
+    def test_withheld_credential_material_never_falls_back(self):
+        for code in ('protected_arguments','protected_final','protected_result'):
+            with self.subTest(code=code):
+                failure=reconcile_failure({**DIAGNOSTIC,'code':code})
+                fallback=Mock(return_value=AnswerResult((FALLBACK,[])))
+                with self.assertRaises(ProviderError) as caught:
+                    reconcile_or_tool_free(Mock(answer_without_tools=fallback),Mock(side_effect=failure),'q',())
+                self.assertIs(caught.exception,failure);fallback.assert_not_called()
+
+    def test_a_transport_failure_never_falls_back(self):
+        failure=ProviderTransportError('transport_cleanup',cleanup_complete=False)
+        failure.reconcile_failed=True   # As provider.py marks every ProviderError raised during reconciliation.
+        fallback=Mock(return_value=AnswerResult((FALLBACK,[])))
+        with self.assertRaises(ProviderTransportError):
+            reconcile_or_tool_free(Mock(answer_without_tools=fallback),Mock(side_effect=failure),'q',())
+        fallback.assert_not_called()
 
     def test_credential_output_from_the_fallback_is_never_hidden(self):
         ai=self.local_ai(Mock(side_effect=SensitiveOutput('Drafted reply contained possible credentials.')))

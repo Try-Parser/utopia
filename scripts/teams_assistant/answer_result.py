@@ -12,6 +12,7 @@ DEFAULTS = (None, False, (), None, None, False)
 RECONCILE_FAILED = 'Read-only reconciliation could not produce a checked reply.'
 FALLBACK_NOTE = 'Tool-free fallback: read-only reconciliation failed; no tools or actions ran.'
 _DECISIONS = ('answer', 'general', 'clarify', 'banter', 'blocked')
+PROTECTED_CODES = frozenset({'protected_arguments', 'protected_final', 'protected_result'})   # readonly_research.py
 
 
 class AnswerResult(tuple):
@@ -73,12 +74,15 @@ def reconcile_or_tool_free(ai, reconcile, question, history, **inputs):
     prior execution evidence is unresolved; the row then gets the same privacy review and grounding as every reply.
     Only a marked reconciliation failure falls back; a provider outage, a budget wait or credential-looking output
     raises as before. When the fallback also fails, the original failure is raised, so retries are unchanged.
+    Withheld credential-looking material (the read-only path's protected codes) and a transport failure never fall back.
     """
-    from .provider import ProviderUnavailable, SensitiveOutput
+    from .provider import ProviderTransportError, ProviderUnavailable, SensitiveOutput, _checked_diagnostic
     try:
         return reconcile()
     except Exception as error:
-        if getattr(error, 'reconcile_failed', False) is not True or isinstance(error, (ProviderUnavailable, SensitiveOutput)):
+        diagnostic = _checked_diagnostic(getattr(error, 'diagnostic', None)) or {}
+        if (getattr(error, 'reconcile_failed', False) is not True or diagnostic.get('code') in PROTECTED_CODES
+                or isinstance(error, (ProviderUnavailable, SensitiveOutput, ProviderTransportError))):
             raise
         failure = error
     try:
