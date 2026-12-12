@@ -464,8 +464,8 @@ def discard_native_completion(private_dir, request_id):
                     metadata = json.loads(json.loads(row['receipt'])['text']).get('metadata', {})
                 except (ValueError, TypeError, KeyError, AttributeError):
                     return False
-                if metadata.get('deliveries'):
-                    return False  # Something was delivered as the owner: keep the hold.
+                if metadata.get('deliveries') or metadata.get('delivery_refusals'):
+                    return False  # Something was, or may have been, delivered as the owner: keep the hold.
                 audit = metadata.get('audit')
                 invoked = audit.get('invoked_tools') if isinstance(audit, dict) else None
                 # Successful tool counts omit failed/uncertain writes. Old receipts without the

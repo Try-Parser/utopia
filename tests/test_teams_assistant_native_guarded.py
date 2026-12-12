@@ -214,10 +214,10 @@ class GuardedNativeTests(unittest.TestCase):
         self.assertNotEqual(seen[0][1], seen[1][1])
         self.assertTrue(all(probe == self.private / 'native-probe' for probe, _ in seen))
 
-    def test_codex_any_owner_change_is_an_alarm(self):
-        runner = SideEffectRunner(lambda args, kwargs: (self.project / 'notes.md').write_text('changed\n', encoding='utf-8'))
-        _, _, metadata = self.agent(runner, 'codex').investigate('Inspect the repo', request_id='x2')
-        self.assertEqual(metadata['failure_reason'], 'integrity_alarm')
+    def test_codex_owner_edit_follows_the_shared_rule_but_deletion_holds(self):  # Sandbox-proven: an edit is someone else's.
+        for name, act in (('edit', lambda: (self.project / 'notes.md').write_text('changed\n')), ('delete', lambda: (self.project / 'canary.txt').unlink())):
+            _, _, metadata = self.agent(SideEffectRunner(lambda args, kwargs: act()), 'codex').investigate('Inspect ' + name, request_id='x2' + name)
+            self.assertEqual(metadata.get('failure_reason') == 'integrity_alarm', name == 'delete', name)
 
     def test_codex_browser_features_enabled_and_owner_governs_apps(self):
         scratch = self.base / 'scratch'
@@ -789,7 +789,7 @@ class CoverageReviewTests(unittest.TestCase):
         self.assertEqual(metadata['failure_reason'], 'scan_truncated')
         before = integrity_snapshot([self.project.parent])
         self.assertIn('scan_truncated', [item['kind'] for item in integrity_diff(before, {**before, 'scan_truncated': True})])
-        self.assertIn('scan_truncated', native_agent._integrity_alarms([{'kind': 'scan_truncated', 'repository': None}], 'claude', ('master',)))
+        self.assertIn('scan_truncated', native_agent._integrity_alarms([{'kind': 'scan_truncated', 'repository': None}], ('master',)))
 
     def test_watch_list_covers_configured_repositories_plus_local_origins(self):
         targets, truncated = native_watch.remote_targets([str(self.project)], ('web-api', 'db-migrations'))
@@ -1052,10 +1052,7 @@ class WatchListAndAncestorTests(unittest.TestCase):
 
 class NativePolicyTests(unittest.TestCase):
     """policies.py in native mode: environment gate, ticket and Jira workflow rules, hook denies."""
-    agent = GuardedNativeTests.agent
-
-    def setUp(self):
-        GuardedNativeTests.setUp(self)
+    agent, setUp = GuardedNativeTests.agent, GuardedNativeTests.setUp
 
     def test_the_model_decides_when_an_environment_is_missing(self):
         # No keyword gate: the run starts and its prompt carries the owner's environment rule (ask, never guess).
@@ -1188,10 +1185,7 @@ class NativeRunReliabilityTests(unittest.TestCase):
 
 class RetainedRerunTests(unittest.TestCase):
     """N9 refinement: a retained native result that fails its reply check runs fresh ONCE when no owner action exists."""
-    agent = GuardedNativeTests.agent
-
-    def setUp(self):
-        GuardedNativeTests.setUp(self)
+    agent, setUp = GuardedNativeTests.agent, GuardedNativeTests.setUp
 
     def retained(self, request, result=None):
         runner = Runner(result or final(status='not_run', reply='The repository was inspected.'), tools=False)
@@ -1223,6 +1217,14 @@ class RetainedRerunTests(unittest.TestCase):
                        (request, 9, 'check', 'completed', '{}', 0))
         self.assertFalse(discard_native_completion(self.private, 'with-check'))
         self.assertFalse(discard_native_completion(self.private, 'never-ran'))
+
+    def test_a_delivery_refusal_of_unknown_outcome_keeps_the_hold(self):
+        from teams_assistant.action_state import discard_native_completion
+        from test_teams_assistant_integrity_attribution import ClaudeToolRunner
+        for request, refusals in (('refused', [{'kind': 'jira_comment', 'reason': 'Jira returned an incomplete comment.'}]), ('clean', [])):
+            with patch.object(native_agent.NativeAgent, '_deliver', return_value=([], refusals)):
+                self.agent(ClaudeToolRunner(['Read', 'StructuredOutput'])).investigate('Comment on ENG-1', request_id=request)
+            self.assertEqual(discard_native_completion(self.private, request), not refusals, request)
 
     def test_retained_completions_carry_this_builds_runtime_marker(self):
         self.retained('marked')
@@ -1635,10 +1637,7 @@ INTERNAL_TEXT = ('local agent', 'Held for owner review', 'run limit', 'hourly', 
 
 class OnePathTests(unittest.TestCase):
     """Owner pivot 2026-11-04: every message runs on the native CLI; rails act on actions, claim checks are advisory."""
-    agent = GuardedNativeTests.agent
-
-    def setUp(self):
-        GuardedNativeTests.setUp(self)
+    agent, setUp = GuardedNativeTests.agent, GuardedNativeTests.setUp
 
     def ai(self, runner=None, **behavior):
         config = {'provider': 'claude', 'reply_behavior': {'native_execution': True, 'native_workspace': str(self.project.parent),
