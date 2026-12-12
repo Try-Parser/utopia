@@ -130,8 +130,12 @@ class ProtocolTests(Fixture):
         self.assertEqual(self.serve(message + b'\n')[0]['result'], {})
 
     def test_bad_tool_calls_are_refused_before_any_store_write(self):
-        bad = [call([NOTE] * 6), call(['x' * 401]), call([NOTE, 5]), call([]), call(['']), call(NOTE),
-               {'jsonrpc': '2.0', 'id': 7, 'method': 'tools/call', 'params': {'name': 'save_work_context',
+        # Bad items are input validation errors: a tool result the model can correct (MCP 2025-11-25, SEP-1303).
+        for items in ([NOTE] * 6, ['x' * 401], [NOTE, 5], [], [''], NOTE, None, {'0': NOTE}):
+            with self.subTest(items=str(items)[:40]):
+                self.assertEqual(self.serve(lines(call(items)))[0], {'jsonrpc': '2.0', 'id': 7, 'result': {'content': [
+                    {'type': 'text', 'text': connector.ITEMS_SHAPE}], 'isError': True}})
+        bad = [{'jsonrpc': '2.0', 'id': 7, 'method': 'tools/call', 'params': {'name': 'save_work_context',
                                                                           'arguments': {'items': [NOTE], 'extra': 1}}},
                call([NOTE], extra=True), {'jsonrpc': '2.0', 'id': 7, 'method': 'tools/call', 'params': {'arguments': {}}},
                {'jsonrpc': '2.0', 'id': 7, 'method': 'tools/call', 'params': {'name': 'delete_lessons', 'arguments': {'items': [NOTE]}}},

@@ -26,6 +26,7 @@ LATEST = '2025-11-25'
 MAX_LINE = 65536
 MAX_ITEMS = 5
 MAX_ID = 200
+MAX_INT_ID = 2 ** 53   # Beyond this a JavaScript client cannot hold the id exactly.
 BUSY_SECONDS = 5
 SAVED = 'saved for review'
 KNOWN = 'already known'
@@ -35,6 +36,7 @@ NOT_SET_UP = 'Utopia Teams Assistant is not set up on this PC.'
 NO_STORE = 'Start replies once so the learning store exists, then try again.'
 BUSY = 'The assistant is busy; try again in a minute.'
 UNREADABLE = "The assistant's learning store could not be read."
+ITEMS_SHAPE = 'items must be one to five strings of at most 400 characters.'
 DESCRIPTION = (
     "Saves short facts about the user's own work to their Utopia Teams Assistant, which drafts replies to their "
     'Microsoft Teams messages. Call it when the user asks to save context to their Teams assistant, or, when their '
@@ -103,7 +105,11 @@ def _add(db, clean, now):
         return 'not saved: ' + str(error) if str(error) in (lessons.PENDING_FULL, lessons.LIST_FULL) else REFUSED
     except PrivacyRegistryUnavailable:
         return REFUSED
-    return SAVED if saved is not None else KNOWN
+    if saved is not None:
+        return SAVED
+    # add() also returns None when its own filter refuses: "already known" only when the same global sentence exists.
+    known = db.execute('SELECT 1 FROM lessons WHERE norm=? AND conversation IS NULL', (lessons.normalized(clean),)).fetchone()
+    return KNOWN if known else REFUSED
 
 
 def _connect(path):
@@ -148,7 +154,10 @@ def save(items, config_path, clock=time.time):
 
 
 def _items(params):
-    """Strict tools/call parameters: name, arguments and _meta; arguments hold items only."""
+    """Strict tools/call parameters: name, arguments and _meta; arguments hold items only.
+
+    A bad items value is an input validation error, which MCP 2025-11-25 (SEP-1303) reports as a tool result with
+    isError so the model can correct it: None here. Unknown tools and wrong keys stay protocol errors."""
     if not isinstance(params, dict) or not set(params) <= {'name', 'arguments', '_meta'} or 'name' not in params:
         raise RequestError(-32602, 'Invalid tool call parameters.')
     if params['name'] != NAME:
@@ -159,7 +168,7 @@ def _items(params):
     items = arguments['items']
     if (not isinstance(items, list) or not 1 <= len(items) <= MAX_ITEMS
             or any(not isinstance(item, str) or not item or len(item) > lessons.MAX_TEXT for item in items)):
-        raise RequestError(-32602, 'items must be one to five strings of at most 400 characters.')
+        return None
     return items
 
 
@@ -178,14 +187,16 @@ def handle(message, config_path):
     try:
         if method == 'initialize':
             asked = params.get('protocolVersion') if isinstance(params, dict) else None
-            return _result(request_id, {'protocolVersion': asked if asked in PROTOCOL_VERSIONS else LATEST,
+            known = isinstance(asked, str) and asked in PROTOCOL_VERSIONS   # A list or object is not a version.
+            return _result(request_id, {'protocolVersion': asked if known else LATEST,
                                         'capabilities': {'tools': {}}, 'serverInfo': SERVER_INFO})
         if method == 'ping':
             return _result(request_id, {})
         if method == 'tools/list':
             return _result(request_id, {'tools': [TOOL]})
         if method == 'tools/call':
-            text, failed = save(_items(params), config_path)
+            items = _items(params)
+            text, failed = (ITEMS_SHAPE, True) if items is None else save(items, config_path)
             return _result(request_id, {'content': [{'type': 'text', 'text': text}], 'isError': failed})
     except RequestError as error:
         return _error(request_id, error.code, error.message)
@@ -193,8 +204,9 @@ def handle(message, config_path):
 
 
 def _valid_id(value):
-    """Echo only a string of at most 200 characters or a true integer (L6)."""
-    return isinstance(value, str) and len(value) <= MAX_ID or isinstance(value, int) and not isinstance(value, bool)
+    """Echo only a string of at most 200 characters or a true integer a JSON number holds exactly (L6)."""
+    return (isinstance(value, str) and len(value) <= MAX_ID
+            or isinstance(value, int) and not isinstance(value, bool) and abs(value) <= MAX_INT_ID)
 
 
 def _result(request_id, result):
