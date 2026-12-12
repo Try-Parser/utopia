@@ -87,6 +87,41 @@ class ToolIntegrityContractTests(unittest.TestCase):
                     native.codex_mcp_identity(event()['item']).encode()).hexdigest())
 
 
+SERVER_TOOL = {'type': 'assistant', 'message': {'content': [{'type': 'server_tool_use', 'id': 's1', 'name': 'bash_code_execution', 'input': {}}]}}
+UNKNOWN_BLOCK = {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'x'}, {'type': 'local_command', 'id': 'c1'}]}}
+UNKNOWN_EVENT = {'type': 'tool_execution', 'tool': 'Bash'}
+
+
+class ClaudeStreamTests(unittest.TestCase):
+    """The Claude audit fails closed like the Codex one: unread operations never make a run read-only."""
+    def evidence(self, *events):
+        audit = native.NativeAudit('claude')
+        for entry in (*events, {'type': 'result', 'subtype': 'success', 'structured_output': {'reply': 'Done.'}}):
+            audit.feed(entry)
+        return native.tool_integrity_evidence(native.NativeRun(0, audit))
+
+    def test_current_stream_shapes_stay_complete_and_read_only(self):
+        evidence = self.evidence(
+            {'type': 'system', 'subtype': 'init', 'session_id': 's'}, {'type': 'system', 'subtype': 'hook_response'},
+            {'type': 'rate_limit_event', 'rate_limit_info': {'status': 'allowed'}},
+            {'type': 'stream_event', 'event': {'type': 'content_block_delta'}},
+            {'type': 'assistant', 'message': {'content': [{'type': 'thinking', 'thinking': 'x'}, {'type': 'redacted_thinking', 'data': 'x'},
+                                                          {'type': 'tool_use', 'id': 'r1', 'name': 'Read', 'input': {'file_path': 'notes.md'}}]}},
+            {'type': 'tool_progress', 'tool_use_id': 'r1'},
+            {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'r1', 'content': 'ok'}]}},
+            {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Done.'}]}})
+        self.assertEqual((evidence['complete'], evidence['all_read_only']), (True, True))
+
+    def test_unknown_blocks_and_events_are_never_read_only(self):
+        loss = {'kind': 'entry_modified', 'repository': '/r', 'name': 'a', 'after': {'kind': 'missing', 'state': '1.D'}}
+        for entry in (SERVER_TOOL, UNKNOWN_BLOCK, {'type': 'assistant', 'message': {'content': ['raw']}}, UNKNOWN_EVENT):
+            with self.subTest(entry=entry):
+                evidence = self.evidence(entry)
+                self.assertTrue(evidence['complete'])
+                self.assertFalse(evidence['all_read_only'])
+                self.assertFalse(native.concurrent_content_exempt(loss, evidence))
+
+
 class OwnedReadLiveRegressionTests(unittest.TestCase):
     setUp = guarded.GuardedNativeTests.setUp
     agent = guarded.GuardedNativeTests.agent

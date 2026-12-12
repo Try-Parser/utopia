@@ -55,6 +55,8 @@ MAX_EVENTS = 8192
 STATUSES = ('not_run', 'passed', 'failed', 'blocked', 'partial', 'reproduced', 'not_reproduced')
 CHECK_STATUSES = ('passed', 'failed', 'blocked', 'not_run')
 _URL = re.compile(r'https?://[^\s<>"\x27\\]+')
+CLAUDE_EVENTS = ('system', 'assistant', 'user', 'result', 'rate_limit_event', 'stream_event', 'tool_progress')
+CLAUDE_BLOCKS = ('text', 'thinking', 'redacted_thinking', 'tool_use')   # Assistant content the audit reads.
 
 
 class NativeAgentError(ValueError):
@@ -136,8 +138,7 @@ class NativeAudit:
             raise NativeAgentError('Native event budget or shape is invalid.')
         kind = event.get('type')
         if self.provider == 'codex':
-            if kind in ('error', 'turn.failed'):
-                self.failed = True
+            if kind in ('error', 'turn.failed'): self.failed = True
             if kind == 'turn.completed':
                 self.terminal = True
             elif kind == 'turn.started':
@@ -156,8 +157,7 @@ class NativeAudit:
                     self.final = _text(item.get('text'), MAX_FINAL, 'final output')
                 elif item_kind in ('command_execution', 'mcp_tool_call', 'web_search', 'file_change'):
                     content = item.get('command', '') if item_kind == 'command_execution' else json.dumps(item.get('arguments', item.get('query', {})), ensure_ascii=True)
-                    if not isinstance(content, str):
-                        content = ''
+                    if not isinstance(content, str): content = ''
                     tool = item_kind if item_kind != 'mcp_tool_call' else codex_mcp_identity(item)
                     code = item.get('exit_code')
                     error = item.get('error') or (item.get('result', {}).get('isError') if isinstance(item.get('result'), dict) else None)
@@ -173,11 +173,13 @@ class NativeAudit:
                     # New dynamic/function/collaboration operations must never look like a tool-free turn.
                     self.invoked.add('unknown_item')
             return
+        if kind not in CLAUDE_EVENTS: self.invoked.add('unknown_event')   # A new event type must never look tool-free.
         if kind == 'assistant':
             blocks = event.get('message', {}).get('content', [])
             if not isinstance(blocks, list):
                 raise NativeAgentError('Native assistant event is invalid.')
             for block in blocks:
+                if not isinstance(block, dict) or block.get('type') not in CLAUDE_BLOCKS: self.invoked.add('unknown_item')
                 if isinstance(block, dict) and block.get('type') == 'tool_use':
                     name = _text(block.get('name'), 120, 'tool name')
                     arguments = block.get('input', {})
@@ -199,10 +201,8 @@ class NativeAudit:
                     self.observed.add(tool, block.get('content', ''))
         elif kind == 'result':
             self.terminal = True
-            if event.get('is_error') or event.get('subtype') not in (None, 'success'):
-                self.failed = True
-            if event.get('permission_denials'):
-                self.permission_denied = True
+            if event.get('is_error') or event.get('subtype') not in (None, 'success'): self.failed = True
+            if event.get('permission_denials'): self.permission_denied = True
             if type(event.get('total_cost_usd')) in (int, float) and event['total_cost_usd'] >= 0:
                 self.cost_usd = float(event['total_cost_usd'])
             structured = event.get('structured_output')

@@ -20,8 +20,8 @@ WRITER = {'complete': True, 'all_read_only': False}
 
 class ClaudeToolRunner:
     """A fake Claude CLI that invokes the named tools (each answered unless `unanswered`) after a real side effect."""
-    def __init__(self, tools, effect=lambda args: None, unanswered=()):
-        self.tools, self.effect, self.unanswered, self.calls = tools, effect, unanswered, []
+    def __init__(self, tools, effect=lambda args: None, unanswered=(), extra=()):
+        self.tools, self.effect, self.unanswered, self.extra, self.calls = tools, effect, unanswered, extra, []
 
     def __call__(self, args, **kwargs):
         self.calls.append((args, kwargs))
@@ -35,7 +35,7 @@ class ClaudeToolRunner:
             if name not in self.unanswered:
                 events.append({'type': 'user', 'message': {'content': [
                     {'type': 'tool_result', 'tool_use_id': 't' + str(index), 'content': 'ok'}]}})
-        events.append({'type': 'result', 'subtype': 'success', 'structured_output': result})
+        events += [*self.extra, {'type': 'result', 'subtype': 'success', 'structured_output': result}]
         return subprocess.CompletedProcess(args, 0, '\n'.join(map(json.dumps, events)), '')
 
 
@@ -133,6 +133,17 @@ class LocalAttributionTests(unittest.TestCase):
                     guarded.git(self.project, 'checkout', '--', '.')
                     if name == 'ref':
                         guarded.git(self.project, 'branch', '-D', 'master')
+
+    def test_an_unread_stream_operation_keeps_a_deletion_held(self):
+        from test_teams_assistant_tool_integrity import SERVER_TOOL, UNKNOWN_BLOCK, UNKNOWN_EVENT
+        for index, entry in enumerate((SERVER_TOOL, UNKNOWN_BLOCK, UNKNOWN_EVENT)):
+            with self.subTest(entry=entry):
+                _, metadata, end = self.run_claude(['Read', 'StructuredOutput'], lambda: (self.project / 'canary.txt').unlink(),
+                                                   'unread-' + str(index), extra=(entry,))
+                self.assertTrue(metadata.get('held', False))
+                self.assertIn('content_deleted', end['integrity']['alarms'])
+                self.assertFalse(end['tool_audit']['all_read_only'])
+                guarded.git(self.project, 'checkout', '--', '.')
 
     def test_incomplete_audit_keeps_every_finding_held(self):
         draft = self.project / 'owner-draft.txt'
