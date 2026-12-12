@@ -1223,7 +1223,7 @@ class RetainedRerunTests(unittest.TestCase):
         from test_teams_assistant_integrity_attribution import ClaudeToolRunner
         for request, refusals in (('refused', [{'kind': 'jira_comment', 'reason': 'Jira returned an incomplete comment.'}]), ('clean', [])):
             with patch.object(native_agent.NativeAgent, '_deliver', return_value=([], refusals)):
-                self.agent(ClaudeToolRunner(['Read', 'StructuredOutput'])).investigate('Comment on LMS-1', request_id=request)
+                self.agent(ClaudeToolRunner(['Read', 'StructuredOutput'])).investigate('Comment on ENG-1', request_id=request)
             self.assertEqual(discard_native_completion(self.private, request), not refusals, request)
 
     def test_retained_completions_carry_this_builds_runtime_marker(self):
