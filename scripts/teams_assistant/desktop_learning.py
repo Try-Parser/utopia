@@ -17,8 +17,9 @@ NOTES_EMPTY = 'Nothing remembered yet.'
 DONE = {'teach': 'Saved. It applies to the next replies.', 'edit': 'Saved. It applies to the next replies.',
         'retire': 'Retired. Choose Use again to bring it back.', 'restore': 'Back in use.',
         'share': 'Now used for everyone.', 'approved': 'Now used in replies.',
-        'declined': "Not used. It stays listed so the same note is not saved again."}
+        'declined': "Not used. Choose Use if you change your mind; it stays listed so the same note is not saved again."}
 DESKTOP = 'From Claude Desktop'
+NOTE_KIND = 'Note'   # Claude Desktop saves facts about the owner's work, not only steps to follow.
 RETIRED_GREY = '#6b6b6b'
 
 
@@ -121,31 +122,42 @@ def why_learned(row):
     return 'Why it learned this: ' + who + ' wrote a message that was later cleared with chat history; the lesson stays.'
 
 
+def kind_label(row):
+    return NOTE_KIND if row.get('via') else KIND_LABELS.get(row['kind'], row['kind'])
+
+
+def _declined(row):
+    """Don't use chosen and still retired: what is true now, not only what the owner chose once."""
+    return row.get('via') == 'claude_desktop_refused' and row['state'] == 'retired'
+
+
 def from_desktop(row):
-    """Why a note saved from Claude Desktop is or is not used; '' for every other lesson."""
+    """Whether a note saved from Claude Desktop is used now; '' for every other lesson."""
     if not row.get('via'):
         return ''
     saved = 'Saved from Claude Desktop on ' + local_date(row.get('created_epoch', row.get('created'))) + '. '
     if row.get('pending'):
         return saved + 'Not used in replies until you choose Use.'
-    if row['via'] == 'claude_desktop_refused':
-        return saved + "You chose Don't use, so it is not used in replies. It stays listed so it is not saved again."
-    return saved + 'You chose Use.' + ('\nRetired: not used in replies until you choose Use again.'
-                                       if row['state'] == 'retired' else '')
+    if _declined(row):
+        return saved + ("You chose Don't use, so it is not used in replies. Choose Use if you change your mind. "
+                        'It stays listed so the same note is not saved again.')
+    if row['state'] == 'active':
+        return saved + 'Used in replies.'
+    return saved + 'Retired: not used in replies until you choose Use again.'
 
 
 def lesson_detail(row):
     if row is None:
         return 'Choose a lesson to see the full text and why it learned it.'
     retired = '\nRetired: not used in replies until you choose Use again.' if row['state'] == 'retired' else ''
-    text = 'Lesson (' + KIND_LABELS.get(row['kind'], row['kind']) + '): ' + safe_text(row['text'], 400) + '\n'
+    text = 'Lesson (' + kind_label(row) + '): ' + safe_text(row['text'], 400) + '\n'
     return text + (from_desktop(row) or why_learned(row) + retired)
 
 
 def source_label(row):
     if row.get('pending'):
         return DESKTOP + ' · waiting'
-    if row.get('via') == 'claude_desktop_refused':
+    if _declined(row):
         return DESKTOP + " · not used"
     label = DESKTOP if row.get('via') else SOURCE_LABELS.get(row['source'], '')
     return label + (' · retired' if row['state'] == 'retired' else '')
@@ -249,7 +261,7 @@ def _fill(companion, rows, notes):
     for row in rows:
         retired = row['state'] == 'retired'
         item = tree.insert('', 'end', tags=('retired',) if retired else (), values=(
-            safe_text(row['text'], 400), KIND_LABELS.get(row['kind'], row['kind']), source_label(row), applies_to(row),
+            safe_text(row['text'], 400), kind_label(row), source_label(row), applies_to(row),
             local_date(row.get('created_epoch', row.get('created')))))
         companion.lesson_rows[item] = row
     if not rows:
@@ -291,7 +303,8 @@ def _selected(companion):
     row = _current(companion)
     edit, retire, share = companion.lesson_buttons
     waiting = row is not None and bool(row.get('pending'))   # A Claude Desktop note: the choice is Use or Don't use.
-    retire.configure(text='Use' if waiting else 'Use again' if row is not None and row['state'] == 'retired' else 'Retire')
+    use = waiting or row is not None and _declined(row)   # Never used yet: Use, not Use again.
+    retire.configure(text='Use' if use else 'Use again' if row is not None and row['state'] == 'retired' else 'Retire')
     share.configure(text="Don't use" if waiting else 'Use for everyone')
     for button, enabled in ((edit, row is not None), (retire, row is not None),
                             (share, waiting or row is not None and not row['everyone'] and row['state'] == 'active')):
@@ -346,7 +359,9 @@ def open_edit(companion):
     text = tk.StringVar(dialog, row['text'])
     entry = ttk.Entry(body, textvariable=text, width=72)
     entry.pack(fill='x', pady=(4, 8))
-    ttk.Label(body, text='Type: ' + KIND_LABELS.get(row['kind'], row['kind']) + ' (cannot be changed)').pack(anchor='w')
+    if row['state'] == 'retired':   # Edit turns a retired or waiting note on: say so before the owner saves.
+        ttk.Label(body, text='Saving also starts using it in replies.').pack(anchor='w', pady=(0, 6))
+    ttk.Label(body, text='Type: ' + kind_label(row) + ' (cannot be changed)').pack(anchor='w')
     message = ttk.Label(body, wraplength=520)
     message.pack(anchor='w', pady=(6, 0))
     buttons = ttk.Frame(body)
@@ -359,7 +374,8 @@ def open_edit(companion):
         elif _submit(companion, {'action': 'edit', 'id': row['id'], 'text': value}):
             dialog.destroy()
         return 'break'
-    ttk.Button(buttons, text='Save', default='active', command=save).pack(side='left', padx=(0, 6))
+    ttk.Button(buttons, text='Save and use' if row['state'] == 'retired' else 'Save', default='active',
+               command=save).pack(side='left', padx=(0, 6))
     ttk.Button(buttons, text='Cancel', command=dialog.destroy).pack(side='left')
     dialog.bind('<Return>', save)
     dialog.bind('<Escape>', lambda event: dialog.destroy())

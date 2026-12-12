@@ -170,12 +170,13 @@ def add(db, text, kind, source, *, now, conversation=None, sender=None, evidence
             raise ValueError(PENDING_FULL)
     elif source == 'owner_taught' and db.execute("SELECT count(*) FROM lessons WHERE state='active'").fetchone()[0] >= MAX_ACTIVE:
         raise ValueError(FULL)
-    cursor = db.execute('''INSERT INTO lessons(text,norm,kind,source,conversation,sender,evidence_key,evidence,
-        judge_key,judge_digest,created) VALUES (?,?,?,?,?,?,?,?,?,?,?)''',
-        (clean, norm, kind, source, conversation, sender, evidence_key, evidence_text(evidence), judge_key, judge_digest, now))
-    if pending:
-        db.execute("UPDATE lessons SET state='retired',via='claude_desktop' WHERE id=?", (cursor.lastrowid,))
+    values = (clean, norm, kind, source, conversation, sender, evidence_key, evidence_text(evidence), judge_key, judge_digest, now)
+    if pending:   # Retired from its first statement: no moment exists where the note is active.
+        cursor = db.execute('''INSERT INTO lessons(text,norm,kind,source,conversation,sender,evidence_key,evidence,
+            judge_key,judge_digest,created,state,via) VALUES (?,?,?,?,?,?,?,?,?,?,?,'retired','claude_desktop')''', values)
     else:
+        cursor = db.execute('''INSERT INTO lessons(text,norm,kind,source,conversation,sender,evidence_key,evidence,
+            judge_key,judge_digest,created) VALUES (?,?,?,?,?,?,?,?,?,?,?)''', values)
         # Over the active cap, coworker-reaction lessons retire first; the owner's own teaching last.
         db.execute('''UPDATE lessons SET state='retired' WHERE id IN (SELECT id FROM lessons WHERE state='active'
             ORDER BY source='owner_taught', conversation IS NULL, created, id
@@ -269,7 +270,7 @@ def owner_action(db, payload, now):
     """teach | edit | retire | restore | share, from the desktop's one controller queue.
 
     On a note saved from Claude Desktop and still waiting, restore is the owner's Use ('approved') and retire is
-    Don't use ('declined', left unapproved); every other result is None."""
+    Don't use ('declined', left unapproved); Use on a declined note is 'approved' too. Every other result is None."""
     if not isinstance(payload, dict) or payload.get('action') not in ('teach', 'edit', 'retire', 'restore', 'share'):
         raise ValueError('Unknown lesson action.')
     ensure_schema(db)
@@ -288,6 +289,7 @@ def owner_action(db, payload, now):
         retired = row['state'] == 'retired'
         pending = retired and row['via'] == 'claude_desktop' and not db.execute(
             'SELECT 1 FROM lesson_approvals WHERE lesson=?', (lesson_id,)).fetchone()
+        declined = retired and row['via'] == 'claude_desktop_refused'
         if action == 'share' and retired:
             raise ValueError('Choose Use first, then Use for everyone.')
         if retired and action in ('restore', 'edit') and db.execute(
@@ -300,19 +302,29 @@ def owner_action(db, payload, now):
         db.execute('INSERT OR IGNORE INTO lesson_approvals(lesson) VALUES (?)', (lesson_id,))   # The owner acted on it.
         if action in ('retire', 'restore'):
             db.execute('UPDATE lessons SET state=? WHERE id=?', ('retired' if action == 'retire' else 'active', lesson_id))
-            return 'approved' if pending else None
+            if action == 'restore':
+                _undecline(db, lesson_id)
+            return 'approved' if pending or declined and action == 'restore' else None
         elif action == 'edit':
             text = lesson_text(payload.get('text'))
             if not text or db.execute('''SELECT 1 FROM lessons WHERE id<>? AND norm=? AND (conversation IS NULL
                     OR (conversation IS ? AND sender IS ?))''', (lesson_id, normalized(text), row['conversation'], row['sender'])).fetchone():
                 raise ValueError('That edit cannot be saved: keep it to one short safe sentence that is not a duplicate.')
             db.execute("UPDATE lessons SET text=?,norm=?,state='active' WHERE id=?", (text, normalized(text), lesson_id))
+            _undecline(db, lesson_id)
         elif row['conversation'] is not None:
             # Only this owner action makes a coworker-reaction lesson apply to everyone.
-            if db.execute('SELECT 1 FROM lessons WHERE conversation IS NULL AND norm=?', (row['norm'],)).fetchone():
+            # Only a global lesson in use or decided by the owner counts; a waiting Claude Desktop note does not.
+            if db.execute("SELECT 1 FROM lessons WHERE conversation IS NULL AND norm=? AND (state='active' OR id IN ("
+                          + APPROVED + '))', (row['norm'],)).fetchone():
                 db.execute("UPDATE lessons SET state='retired' WHERE id=?", (lesson_id,))
             else:
                 db.execute("UPDATE lessons SET conversation=NULL,sender=NULL,state='active' WHERE id=?", (lesson_id,))
+
+
+def _undecline(db, lesson_id):
+    """Use or Edit after Don't use: the note is the owner's again, so it no longer reads as declined."""
+    db.execute("UPDATE lessons SET via='claude_desktop' WHERE id=? AND via='claude_desktop_refused'", (lesson_id,))
 
 
 def forget(db):

@@ -39,7 +39,7 @@ class PendingRowTests(unittest.TestCase):
         self.assertEqual((use.text, decline.text), ('Use', "Don't use"))
         self.assertNotIn('disabled', use.states)
         self.assertNotIn('disabled', decline.states)
-        self.assertEqual(companion.lesson_detail.text, 'Lesson (Steps to follow): ' + NOTE + '\nSaved from Claude Desktop on '
+        self.assertEqual(companion.lesson_detail.text, 'Lesson (Note): ' + NOTE + '\nSaved from Claude Desktop on '
                          '12 Dec 2026. Not used in replies until you choose Use.')
         self.assertNotIn('claude_desktop', companion.lesson_detail.text + str(values))   # No internal values shown.
 
@@ -56,13 +56,13 @@ class PendingRowTests(unittest.TestCase):
         values = companion.lesson_tree.items[companion.lesson_tree.get_children()[0]]['values']
         self.assertEqual(values[2], 'From Claude Desktop · not used')
         self.assertIn("You chose Don't use", companion.lesson_detail.text)
-        self.assertEqual(companion.lesson_buttons[1].text, 'Use again')
+        self.assertEqual(companion.lesson_buttons[1].text, 'Use')   # Never used yet: not 'Use again'.
         self.assertEqual(companion.lesson_buttons[2].text, 'Use for everyone')
         self.assertIn('disabled', companion.lesson_buttons[2].states)
         companion = self.show(note(state='active', pending=False, approved=True))
         values = companion.lesson_tree.items[companion.lesson_tree.get_children()[0]]['values']
         self.assertEqual(values[2], 'From Claude Desktop')
-        self.assertTrue(companion.lesson_detail.text.endswith('You chose Use.'))
+        self.assertTrue(companion.lesson_detail.text.endswith('12 Dec 2026. Used in replies.'))
 
     def test_the_status_line_clears_when_another_row_is_chosen(self):
         companion = self.show(note(), lesson(id=2))
@@ -97,7 +97,8 @@ class StoreRoundTripTests(unittest.TestCase):
             review = window.learning_command(Controller(), 'lesson_action', {'action': 'restore', 'id': first})
             self.assertEqual(review['done'], 'Now used in replies.')
             review = window.learning_command(Controller(), 'lesson_action', {'action': 'retire', 'id': second})
-            self.assertEqual(review['done'], 'Not used. It stays listed so the same note is not saved again.')
+            self.assertEqual(review['done'], 'Not used. Choose Use if you change your mind; it stays listed so the '
+                                             'same note is not saved again.')
         rows = {row['id']: row for row in review['lessons']}
         self.assertEqual((rows[first]['state'], rows[first]['pending']), ('active', False))
         self.assertEqual((rows[second]['via'], rows[second]['pending']), ('claude_desktop_refused', False))
