@@ -86,3 +86,5 @@ ADRs describe rationale and intended design. Applicable project instructions and
 - [0053: Read files a coworker attaches as input for one reply](0053-attached-files-as-reply-input.md)
 
 - [0054: Claude Desktop pushes owner-reviewed notes through a local MCP extension](0054-claude-desktop-owner-reviewed-notes.md)
+
+- [0055: Answer from work sources instead of a canned refusal; owner-only inbox summary](0055-work-sources-instead-of-a-canned-refusal.md)

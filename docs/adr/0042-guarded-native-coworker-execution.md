@@ -157,3 +157,4 @@ The owner ruled (2026-12-11, "yes allow quick answer") that a quick reply must n
 - Provider calls return an `AnswerResult` (provider, native flag, observed tool results, note, last proposal failure); nothing about a run is kept on the provider. A note that explains a failure rides the raised exception.
 - Each lane marks its message for the watchdog (`in-progress:N`, `in-progress:Q`) and has its own stall limit (N: the native limit; Q: provider calls only). Residual: a stall exit of one lane also counts the message the other lane was answering as interrupted.
 - Not built: a second native slot, per-lane database connections, a separate quick-reply prompt or model setting, a new queue.
+- Added 2026-12-12 (ADR 0055): every private ask (`private_ask` other than `none`) and the owner's inbox summary (route `inbox`) always run tool-free on lane Q, whether or not lane N is busy, and never as a native run. With no tool-free answer available the row is rejected.
