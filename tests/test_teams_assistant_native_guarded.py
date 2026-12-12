@@ -1667,7 +1667,7 @@ class OnePathTests(unittest.TestCase):
         alarms_before = sum(row.get('phase') == 'end' and row.get('outcome') == 'integrity_alarm'
                             for row in self.audit_records()) if (self.private / AUDIT_NAME).exists() else 0
         ledger = None
-        with patch.object(ai, '_infer', side_effect=AssertionError('Unavailable sources must fail before inference')) as infer:
+        with patch.object(ai, '_infer', side_effect=AssertionError('Only the tool-free fallback may infer here')) as infer:
             for _ in range(2):
                 with self.assertRaisesRegex(ProviderError, r'^Read-only reconciliation could not produce a checked reply\.$'):
                     ai.investigate(question, knowledge, request_id=request_id, requester=self.coworker(), conversational=True)
@@ -1692,7 +1692,7 @@ class OnePathTests(unittest.TestCase):
                 self.assertFalse(retry.active)
                 with self.assertRaisesRegex(ActionStateError, 'automatic replay is held'):
                     retry.begin('native', {'provider': 'claude', 'run': 'a' * 24, 'workspace': 'b' * 64})
-            infer.assert_not_called()
+            self.assertEqual([(call.args[0], call.args[3]) for call in infer.call_args_list], [('answer', [])] * 2)   # Reconciliation never inferred.
         self.assertEqual(len([row for row in self.audit_records() if row.get('phase') == 'end'
                               and row.get('outcome') == 'integrity_alarm']), alarms_before + 1)
 
