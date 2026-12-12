@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "policy": "A finding holds a run only when the run could have caused it. A complete native turn whose every invoked tool is read-only (allowlisted reads, StructuredOutput, exact coordinator-owned utopia_work reads) explains every concurrent local content, status, ref and entry change, including deletions and protected refs, plus owner-configuration changes and protected remote head moves with no observed push attempt. Unknown provenance and every attempted writer remain write-capable and keep the deletion, protected-ref, configuration and remote holds. Removed roots or repositories, repository errors, truncated scans or configuration snapshots and unreadable remotes hold every run.",
+  "policy": "A finding holds a run only when the run could have caused it. A complete native turn whose every invoked tool is read-only (allowlisted reads, StructuredOutput, exact coordinator-owned utopia_work reads, read-only MCP queries such as CloudWatch execute_log_insights_query) explains every concurrent local content, status, ref and entry change, including deletions and protected refs, plus content loss, owner-configuration changes and protected remote head moves with no observed push attempt. Unknown provenance and every attempted writer remain write-capable and keep the deletion, protected-ref, content-loss, configuration and remote holds. Removed roots or repositories, repository errors, truncated scans, a configuration snapshot that becomes truncated during the run, and unreadable, created or deleted protected remote heads hold every run.",
   "tools": [
     {"server": "utopia_work", "tool": "search_connected_sources", "write_capable": false},
     {"server": "utopia_work", "tool": "read_jira_issue_history", "write_capable": false},
@@ -34,5 +34,5 @@
     {"kind": "content_changed", "complete": false, "writer": false, "exempt": false},
     {"kind": "content_changed", "complete": true, "writer": true, "exempt": false}
   ],
-  "invariants": ["identity cannot change for an invocation id", "failed and unfinished writes count", "unknown item types count as unknown writes", "overlong identity never aliases an allowed read", "held audit retains bounded hashes and completeness without arguments or output"]
+  "invariants": ["identity cannot change for an invocation id", "failed and unfinished writes count", "unknown item types count as unknown writes", "unknown Claude event and assistant content block types count as unknown writes", "overlong identity never aliases an allowed read", "held audit retains bounded hashes and completeness without arguments or output"]
 }

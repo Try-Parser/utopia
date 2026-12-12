@@ -27,7 +27,7 @@ def event(tool='search_connected_sources', server='utopia_work', phase='complete
 class ToolIntegrityContractTests(unittest.TestCase):
     def test_pinned_golden_vectors(self):
         raw = CONTRACT.read_bytes()
-        self.assertEqual(hashlib.sha256(raw).hexdigest(), '5092be21d379f59adce8feb97967b41129c1ce0f44e3cf009a283c50ec07ec40')
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), '7f17cc0559466153df299c9113cf426938e9b694719b934e2c0bbf1073dda188')
         contract = json.loads(raw)
         self.assertEqual(contract['version'], native.TOOL_INTEGRITY_VERSION)
         for vector in contract['tools']:
