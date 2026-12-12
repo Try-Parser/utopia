@@ -58,7 +58,7 @@ class VisionProviderTests(unittest.TestCase):
         return ai,runner
 
     def test_classification_has_same_images_and_context_and_accepts_only_listed_engagement(self):
-        decision={'project_related':False,'query':'','engagement':'react','reaction':REACTIONS[0]}
+        decision={'project_related':False,'query':'','engagement':'react','reaction':REACTIONS[0],'private_ask':'none'}
         for provider in ('codex','claude'):
             ai,runner=self.ai(provider,decision)
             self.assertEqual(ai.classify('Thanks',images=[IMAGE],context=[{'role':'assistant','content':'The finding is above.'}]),decision)
@@ -70,7 +70,7 @@ class VisionProviderTests(unittest.TestCase):
             self.assertEqual(json.loads(payload)['images'][0]['source_id'],'image-1')
         for invalid in ({'engagement':'delete'}, {'engagement':'react','reaction':'not-an-emoji'},
                         {'engagement':'ignore','reaction':REACTIONS[0]}, {'engagement':'react'}):
-            ai,_=self.ai(answer={'project_related':False,'query':'',**invalid})
+            ai,_=self.ai(answer={'project_related':False,'query':'',**invalid,'private_ask':'none'})
             with self.assertRaises(ProviderError):ai.classify('Thanks')
 
     def test_actual_broker_image_registration_is_pre_call_and_keeps_source_budget(self):

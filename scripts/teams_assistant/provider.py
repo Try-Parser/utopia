@@ -1058,7 +1058,7 @@ class LocalAI:
             raise SensitiveOutput('Private data request withheld.')
         result = self._infer("classify", question, history, images=images, context=context,learned_context=learned_context,
                              project_context=project_context,attached_file_text=attached_file_text)
-        if (not {"project_related", "query"}.issubset(result) or not set(result).issubset(
+        if (not {"project_related", "query", "private_ask"}.issubset(result) or not set(result).issubset(
                 {"project_related", "query", "banter", "private_ask", "acknowledgement", "engagement", "reaction", "needs_execution", "needs_browser", "needed_accounts"})
                 or type(result.get("project_related")) is not bool or type(result.get("banter", False)) is not bool
                 or result.get("private_ask", "none") not in ("none", "others_messages", "secret_value") or type(result.get("needs_execution", False)) is not bool

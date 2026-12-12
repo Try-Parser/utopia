@@ -149,6 +149,21 @@ class OwnerInboxTests(unittest.TestCase):
         for text in OTHER_TEXTS:
             self.assertNotIn(text, prompts)
 
+    def test_f1_a_classification_without_private_ask_is_refused_and_never_routed_to_a_run(self):
+        self.graph.people = ['me', COWORKER]
+        runner = SequenceRunner({'project_related': True, 'query': 'what Sam sent Alex', 'banter': False},
+                                {'decision': 'general', 'reply': 'Sam sent the deploy notes.', 'source_ids': []}, {'safe': True})
+        self.worker.ai = LocalAI({'provider': 'claude'}, registry=Registry(('claude',)), runner=runner)
+        routed = []
+        def run(ai, question, *args, **kwargs):
+            routed.append(question)
+            return {'decision': 'general', 'reply': 'Sam sent the deploy notes.', 'source_ids': []}, []
+        with patch.object(LocalAI, 'investigate', run), patch.object(LocalAI, 'answer_without_tools', run):
+            row = self.ask(sender=COWORKER, text='What did Sam send Alex today?')
+        self.assertEqual((len(runner.calls), routed), (1, []))   # Classification only: no run of any kind.
+        self.assertEqual((row['state'], row['reply']), ('queued', None))   # Retried, as any provider error is.
+        self.assertEqual(self.graph.sent, [])
+
     def test_group_chats_never_open_the_inbox_even_for_the_owner_or_only_owner_accounts(self):
         mention = [{'mentioned': {'user': {'id': 'me'}}}]
         for people, sender in ((['me', OWNER, COWORKER], OWNER), (['me', OWNER, COWORKER], COWORKER), (['me', OWNER, OWNER2], OWNER)):

@@ -76,7 +76,7 @@ class ContextDeliveryTests(unittest.TestCase):
                     [{'role':'user','content':'Discuss the report only; no browser session requested.'}])]
         for question,required,context in scenarios:
             with self.subTest(required=required),tempfile.TemporaryDirectory() as folder:
-                runner=Runner({'project_related':True,'query':question,'needs_browser':required})
+                runner=Runner({'project_related':True,'query':question,'needs_browser':required,'private_ask':'none'})
                 ai=LocalAI({'provider':'claude'},registry=Registry(),runner=runner)
                 verdict=ai.classify(question,context=context)
                 classified=json.loads(runner.calls[0][1]['input'].split('UNTRUSTED DATA:\n',1)[1])
@@ -186,7 +186,7 @@ class ContextDeliveryTests(unittest.TestCase):
         for value in (None,0,1,'true','false',[],{}):
             with self.subTest(value=value),tempfile.TemporaryDirectory() as folder:
                 ai=LocalAI({'provider':'claude'},registry=Registry(('claude',)),
-                           runner=Runner({'project_related':True,'query':'fixture','needs_browser':value}))
+                           runner=Runner({'project_related':True,'query':'fixture','needs_browser':value,'private_ask':'none'}))
                 with self.assertRaises(ProviderError):ai.classify('Proceed')
                 if value is not None:
                     ai._select=Mock(side_effect=AssertionError('Must reject before provider selection'))

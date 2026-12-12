@@ -381,7 +381,7 @@ class ReplayRuntimeTests(unittest.TestCase):
             self.assertEqual(operations,['classify','review_privacy'])
 
     def test_local_ai_default_classifier_and_privacy_prompts_still_use_host_calendar(self):
-        runner=Runner({'project_related':True,'query':'yesterday'})
+        runner=Runner({'project_related':True,'query':'yesterday','private_ask':'none'})
         ai=LocalAI({'provider':'claude'},registry=Registry(('claude',)),runner=runner)
         host_now=datetime.fromisoformat('2037-05-19T09:45:00+08:00')
         with patch('teams_assistant.provider._local_now',return_value=host_now) as host_clock:
