@@ -20,9 +20,14 @@ from .state import STALE_REPLY_CONTEXT, StateError
 from .intake import mentioned, source_revision, through_assistant
 from . import grounding, answer_age, owner_inbox
 from .resource_limits import SENT_ID_CANDIDATES
+from .membership import TrustedMembers
 
 _UNOBSERVED = object()
 ALREADY_ANSWERED = 'Already answered in Teams'
+MEMBERSHIP_FAILURE_LIMIT = 3   # Consecutive failed member checks before a finished reply is dropped (owner, 2026-12-12).
+MEMBERSHIP_RETRY_SECONDS = 120
+MEMBERSHIP_REFUSALS = (*TrustedMembers.REFUSALS, 'sender_missing', 'member_check_failed')
+_MEMBERSHIP_RETRY = re.compile(r'Recipient membership check failed \([a-z_]+\); retry scheduled, failure ([0-9]+) of ')
 
 
 def source_content_matches(row,message):
@@ -197,9 +202,10 @@ class Delivery:
                 if item['team_id']==destination['team_id'] and item['channel_id']==destination['channel_id']),None)
             if channel is None or row['sender'] not in set(channel.get('allowed_users',[])):
                 self.store.update(row['key'],'rejected',last_error='Channel recipient no longer configured');return False
-        if destination['kind']=='chat' and row['sender'] not in self.assistant._trusted_members(destination['chat_id'],refresh=True):
-            self.store.update(row['key'],'rejected',last_error='Recipient membership no longer permitted')
-            return False
+        if destination['kind']=='chat':
+            allowed=self.assistant._trusted_members(destination['chat_id'],refresh=True)
+            if row['sender'] not in allowed:
+                return self._membership_refused(row,'sender_missing' if allowed else getattr(allowed,'refusal',None))
         if destination['kind']=='channel' and row['sender'] not in self.assistant._trusted_channel_members(destination['team_id'],destination['channel_id']):
             self.store.update(row['key'],'rejected',last_error='Channel membership no longer permitted')
             return False
@@ -221,6 +227,24 @@ class Delivery:
                                   last_error='Prior execution changed; read-only reconciliation required')
                 return False
         return True
+
+    def _membership_refused(self,row,reason):
+        """Never send while the member check fails; a finished reply is retried before it is dropped.
+
+        One failed member read (a Graph record briefly missing a field) no longer discards a reply, while a chat whose
+        membership really changed still ends rejected after MEMBERSHIP_FAILURE_LIMIT consecutive failed checks.
+        """
+        reason=reason if reason in MEMBERSHIP_REFUSALS else 'member_check_failed'
+        saved=self.store.get(row['key']) or {}
+        if saved.get('state')=='generating':return False   # A progress note: the finished reply is checked again.
+        match=_MEMBERSHIP_RETRY.match(saved.get('last_error') or '') if saved.get('state')=='prepared' else None
+        failures=1+(int(match.group(1)) if match else 0)
+        if saved.get('state')!='prepared' or failures>=MEMBERSHIP_FAILURE_LIMIT:
+            self.store.update(row['key'],'rejected',next_attempt=0,last_error=f'Recipient membership no longer permitted ({reason})')
+        else:
+            self.store.update(row['key'],'prepared',next_attempt=self.clock()+MEMBERSHIP_RETRY_SECONDS,
+                last_error=f'Recipient membership check failed ({reason}); retry scheduled, failure {failures} of {MEMBERSHIP_FAILURE_LIMIT}')
+        return False
 
     def owner_answered(self,row,destination):
         """True (row ignored) when the owner's own account wrote in this conversation after the row, from any client.

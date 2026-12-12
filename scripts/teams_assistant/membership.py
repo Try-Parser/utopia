@@ -32,20 +32,34 @@ class MembershipPolicy:
             self.trusted[tenant]=clean
 
     def allows(self,member):
-        if not isinstance(member,dict):return False
+        return self.refusal(member) is None
+
+    def refusal(self,member):
+        """None when the member is a trusted work identity, else the fixed check that failed (never a value)."""
+        if not isinstance(member,dict):return 'member_malformed'
         user=member.get('userId')
         roles=member.get('roles',[])
-        if (not isinstance(user,str) or not user.strip() or not isinstance(roles,list)
-                or any(not isinstance(r,str) or r.lower()=='guest' for r in roles)):
-            return False
+        if not isinstance(user,str) or not user.strip() or not isinstance(roles,list) or any(not isinstance(r,str) for r in roles):
+            return 'member_malformed'
+        if any(r.lower()=='guest' for r in roles):return 'member_guest'
         try:
             tenant=str(uuid.UUID(member.get('tenantId','')))
         except (ValueError,TypeError,AttributeError):
-            return False
-        if tenant==self.home:return True
-        if tenant not in self.trusted:return False
+            return 'member_malformed'
+        if tenant==self.home:return None
+        if tenant not in self.trusted:return 'member_tenant'
         email=member.get('email')
         if not isinstance(email,str) or len(email)>320 or any(c.isspace() or ord(c)<32 for c in email):
-            return False
+            return 'member_email'
         local,separator,domain=email.rpartition('@')
-        return bool(separator and local and '@' not in local and domain.lower() in self.trusted[tenant])
+        return None if separator and local and '@' not in local and domain.lower() in self.trusted[tenant] else 'member_email'
+
+
+class TrustedMembers(frozenset):
+    """Trusted member ids of one chat read; when empty, `refusal` names the fixed check that emptied it."""
+    REFUSALS=('member_malformed','member_guest','member_tenant','member_email','self_missing')
+
+    def __new__(cls,ids=(),refusal=None):
+        value=super().__new__(cls,ids)
+        value.refusal=refusal if refusal in cls.REFUSALS else None
+        return value

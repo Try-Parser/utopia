@@ -17,6 +17,7 @@ from .chat_policy import chat_policy
 from .reply_followup import direct_reference, routing_decision, message_id
 from .evidence_continuity import parent_evidence
 from .resource_limits import MEMBER_CACHE_ENTRIES, MEMBER_CACHE_SECONDS
+from .membership import TrustedMembers
 
 
 def through_assistant(name):
@@ -99,12 +100,12 @@ class Intake:
         # Every participant must belong to home or an explicitly trusted work tenant.
         allowed=set()
         for member in values:
-            if not self.membership.allows(member):
-                self._cache_members(chat_id,set())
-                return set()
+            if (refusal:=self.membership.refusal(member)) is not None:
+                allowed=TrustedMembers(refusal=refusal)
+                self._cache_members(chat_id,allowed)
+                return allowed
             allowed.add(member['userId'])
-        if self.user not in allowed:
-            allowed=set()
+        allowed=TrustedMembers(allowed) if self.user in allowed else TrustedMembers(refusal='self_missing')
         self._cache_members(chat_id,allowed)
         return allowed
 

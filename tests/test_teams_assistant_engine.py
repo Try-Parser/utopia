@@ -415,8 +415,8 @@ class AssistantTests(unittest.TestCase):
             result=original(*args,**kwargs)
             self.work_members[1]['email']='colleague'+'@other.example'
             return result
-        self.ai.answer=answer;worker.cycle()
-        self.assertEqual(self.graph.sent,[]);self.assertEqual(self.store.counts(),{'rejected':1})
+        self.ai.answer=answer;worker.cycle()   # Never sent; retried, then rejected after the member-check cap.
+        for expected in ('prepared','rejected','rejected'):self.now+=121;worker.cycle();self.assertEqual((self.graph.sent,self.store.counts()),([],{expected:1}))
 
     def test_general_questions_are_answered_without_project_retrieval(self):
         self.ai.relevant=False;self.graph.incoming=[message(text='What should I eat?')]
@@ -618,8 +618,8 @@ class AssistantTests(unittest.TestCase):
             return result
         self.ai.answer=answer
         self.worker.cycle()
-        self.assertEqual(self.graph.sent,[])
-        self.assertEqual(self.store.counts(),{'rejected':1})
+        for expected in ('prepared','prepared','rejected'):   # Never sent; retried, then rejected after the member-check cap.
+            self.assertEqual((self.graph.sent,self.store.counts()),([],{expected:1}));self.now+=121;self.worker.cycle()
 
     def test_short_banter_requires_existing_same_sender_project_history(self):
         self.graph.incoming=[message()];self.worker.cycle()
