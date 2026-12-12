@@ -435,14 +435,14 @@ class PriorEffectRoutingTests(unittest.TestCase):
                 gateway=Gateway();ai=LocalAI({'provider':'claude'},registry=Registry(('claude',)))
                 ai._native_run=Mock(side_effect=AssertionError('No native'))
                 ai._read_only_gateway=Mock(return_value=gateway)
-                ai._infer=Mock(side_effect=[call()]+[{**final(),'final_json':raw}]*(calls-1))
+                ai._infer=Mock(side_effect=[call()]+[{**final(),'final_json':raw}]*(calls-1)+[ProviderError('Provider did not return a structured response.')])
                 with self.assertRaises(ProviderError) as caught:
                     ai.investigate('What is known?',SimpleNamespace(action_state=self.actions),[],
                         request_id=self.current,requester=self.requester)
                 self.assertEqual(str(caught.exception),'Read-only reconciliation could not produce a checked reply.')
                 self.assertEqual(caught.exception.diagnostic,{'version':1,'stage':'readonly_validation',
                     'code':code,'error_class':error_class})
-                self.assertEqual(ai._infer.call_count,calls);self.assertEqual(len(gateway.calls),1)
+                self.assertEqual((ai._infer.call_count,ai._infer.call_args.args[0]),(calls+1,'answer'));self.assertEqual(len(gateway.calls),1)   # +1: the failed tool-free fallback.
                 ai._native_run.assert_not_called()
         with closing(sqlite3.connect(self.actions/'actions.sqlite3')) as db:
             self.assertEqual(db.execute('SELECT * FROM actions ORDER BY rowid').fetchall(),before)
@@ -506,7 +506,7 @@ class PriorEffectRoutingTests(unittest.TestCase):
         self.assertEqual(str(caught.exception),'Provider did not return a structured response.')
         self.assertEqual(caught.exception.diagnostic,{'version':1,'stage':'readonly_inference',
             'code':'invalid_response','error_class':'ProviderError'})
-        self.assertEqual(ai._infer.call_count,1)
+        self.assertEqual([item.args[0] for item in ai._infer.call_args_list],['read_only_research','answer'])   # Tool-free fallback, also failed.
 
     def test_repeated_negative_get_converges_through_provider_without_changing_actual_holds(self):
         gateway=Gateway();runner=SequenceRunner(call(),{**call(),'arguments_json':'{ "issue_key": "PROJ-1" }'},final())

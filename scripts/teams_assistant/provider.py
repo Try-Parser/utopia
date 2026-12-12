@@ -19,7 +19,7 @@ from datetime import datetime
 
 from agent_world_providers import ProviderRegistry
 from . import grounding, lessons, org_profile
-from .answer_result import AnswerResult, fields_of, noted
+from .answer_result import AnswerResult, fields_of, noted, reconcile_failure, reconcile_or_tool_free
 from .provider_shared import ProviderShared, epoch as _epoch
 from .privacy import contains_sensitive_material, blocks_request
 from .behavior import behavior_prompt, reply_behavior
@@ -1112,8 +1112,9 @@ class LocalAI:
         """
         if blocks_request(question):raise SensitiveOutput('Private data request withheld.')
         owner=isinstance(requester,dict) and requester.get('owner') is True
-        reconcile=lambda:self._result(self._read_only_reconcile(question, knowledge, history, images=images, context=context,
-            learned_context=learned_context, request_id=request_id, requester=requester, reply_lessons=reply_lessons, attached_file_text=attached_file_text))
+        reconcile=lambda:reconcile_or_tool_free(self,lambda:self._result(self._read_only_reconcile(question, knowledge, history, images=images, context=context,
+            learned_context=learned_context, request_id=request_id, requester=requester, reply_lessons=reply_lessons, attached_file_text=attached_file_text)),
+            question,history,images=images,context=context,learned_context=learned_context,project_context=project_context,attached_file_text=attached_file_text)
         prior = self._execution_context(knowledge, request_id, requester)
         if prior.get('read_only') is not False:
             return reconcile()
@@ -1208,12 +1209,11 @@ class LocalAI:
             return AnswerResult((answer, sources), note='Read-only reconciliation; prior execution evidence remains unresolved.',
                                 last_proposal_failure=failures[-1] if failures else None)
         except ProviderError as error:
-            error.diagnostic = failure_diagnostic(error, 'readonly_inference')
+            error.diagnostic, error.reconcile_failed = failure_diagnostic(error, 'readonly_inference'), True
             raise
         except (readonly_research.ReadOnlyError, ValueError, OSError, TypeError) as error:
             stage = 'readonly_validation' if isinstance(error, readonly_research.ReadOnlyError) else 'readonly_reconciliation'
-            raise ProviderError('Read-only reconciliation could not produce a checked reply.',
-                                diagnostic=failure_diagnostic(error, stage)) from None
+            raise reconcile_failure(failure_diagnostic(error, stage)) from None
         finally:
             budget.release(reservation['token'])
 

@@ -405,7 +405,7 @@ class Assistant:
                         needed_accounts=verdict.get('needed_accounts',()),
                         requester=native_requester(row,json.loads(row['destination']),self.user,self.behavior.get('native_owner_user_ids',())))
                 answer,sources=result
-                row.update(_evidence=sources,_native=getattr(result,'native',False) is True,_tool_free=tool_free,   # Memory only,
+                row.update(_evidence=sources,_native=getattr(result,'native',False) is True,_tool_free=tool_free or getattr(result,'tool_free',False) is True,   # Memory only,
                            _observed=tuple(getattr(result,'observed',()) or ()))   # never persisted or logged.
             provider=self._produced_by(provider,result)
         except Exception as error:
