@@ -231,6 +231,23 @@ class OwnerInboxTests(unittest.TestCase):
         self.assertNotIn(SUMMARY, json.dumps(later, default=str))   # Not in context, reply parent, history or notes.
         self.assertEqual(self.store.native_project_context('chat:chat', OWNER, 'deploy'), [])
 
+    def test_f2_a_retained_reply_reviewed_after_a_restart_never_reads_the_sent_summary(self):
+        self.ask()
+        self.worker.auto_send = False
+        self.graph.incoming.append(eng.message('go', OWNER, ASK + 60, 'ok go ahead'))
+        self.now = ASK + 200
+        self.worker.cycle()
+        key = self.store.db.execute("SELECT key FROM messages WHERE source_id='go'").fetchone()[0]
+        self.assertEqual(self.store.get(key)['state'], 'draft')
+        self.store.update(key, 'prepared', privacy_digest=None, next_attempt=0)   # Retained: no _privacy_context.
+        reviewed = []
+        self.ai.review_reply_privacy = lambda question, reply, history, context=(), **extra: reviewed.append(context) or True
+        self.worker.auto_send = True
+        self.worker.cycle()
+        (context,) = reviewed
+        self.assertIn('did you receive messages from other people', json.dumps(context))   # The chat context was read.
+        self.assertNotIn(SUMMARY, json.dumps(context))
+
 
 if __name__ == '__main__':
     unittest.main()
