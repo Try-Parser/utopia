@@ -5,6 +5,7 @@ callers and tests replace on the Assistant (_can_send, _send_reaction, _fresh_so
 THROUGH the Assistant, so a replacement there still intercepts. Config, behavior, user, graph, store, clock,
 knowledge, ai and learning are read through the Assistant on every use, never copied.
 """
+from collections import OrderedDict
 from datetime import datetime, timezone
 import json
 import re
@@ -28,6 +29,10 @@ MEMBERSHIP_FAILURE_LIMIT = 3   # Consecutive failed member checks before a finis
 MEMBERSHIP_RETRY_SECONDS = 120
 MEMBERSHIP_REFUSALS = (*TrustedMembers.REFUSALS, 'sender_missing', 'member_check_failed')
 _MEMBERSHIP_RETRY = re.compile(r'Recipient membership check failed \([a-z_]+\); retry scheduled, failure ([0-9]+) of ')
+# A retried reply's memory-only grounding facts and owner note (never stored); held for its next send, bounded.
+HELD_FACT_KEYS = ('_decision','_tool_free','_evidence','_native','_native_cached_result','_observed','_images','_provider_diagnostic')
+MAX_HELD_FACTS = 64
+FACTS_LOST = 'Reply facts lost during the member-check retry; regenerating before any send'
 
 
 def source_content_matches(row,message):
@@ -58,6 +63,7 @@ class Delivery:
 
     def __init__(self, assistant):
         self.assistant = assistant
+        self.held_facts = OrderedDict()   # key -> HELD_FACT_KEYS values; main thread only.
 
     def _stale_source(self,row,reason,snapshots,*,retry=False):
         if any(item['id']!=row['source_id'] for item in snapshots or ()):
@@ -240,11 +246,30 @@ class Delivery:
         match=_MEMBERSHIP_RETRY.match(saved.get('last_error') or '') if saved.get('state')=='prepared' else None
         failures=1+(int(match.group(1)) if match else 0)
         if saved.get('state')!='prepared' or failures>=MEMBERSHIP_FAILURE_LIMIT:
+            self.held_facts.pop(row['key'],None)
             self.store.update(row['key'],'rejected',next_attempt=0,last_error=f'Recipient membership no longer permitted ({reason})')
         else:
+            self.held_facts.pop(row['key'],None)
+            self.held_facts[row['key']]={key:row[key] for key in HELD_FACT_KEYS if key in row}
+            while len(self.held_facts)>MAX_HELD_FACTS:self.held_facts.popitem(last=False)   # An evicted row counts as lost.
             self.store.update(row['key'],'prepared',next_attempt=self.clock()+MEMBERSHIP_RETRY_SECONDS,
                 last_error=f'Recipient membership check failed ({reason}); retry scheduled, failure {failures} of {MEMBERSHIP_FAILURE_LIMIT}')
         return False
+
+    def _restore_facts(self,row):
+        """Merge a member-check retry's held facts into the row read back from the store; False when they are lost.
+
+        A retry whose facts are gone (a restart during the wait, or eviction) is regenerated, never sent unjudged.
+        """
+        held=self.held_facts.pop(row['key'],None)
+        saved=self.store.get(row['key']) or {}
+        if saved.get('state')!='prepared' or not _MEMBERSHIP_RETRY.match(saved.get('last_error') or ''):
+            return True   # Not a member-check retry: a fresh answer carries its own facts.
+        if held is None:
+            self.store.update(row['key'],'queued',reply=None,privacy_digest=None,next_attempt=self.clock(),last_error=FACTS_LOST)
+            return False
+        row.update(held)
+        return True
 
     def owner_answered(self,row,destination):
         """True (row ignored) when the owner's own account wrote in this conversation after the row, from any client.
@@ -347,6 +372,7 @@ class Delivery:
         return tuple(value for _,value in sorted(context,key=lambda entry:entry[0])[-MAX_CONTEXT_MESSAGES:])
 
     def send(self,row,destination):
+        if not self._restore_facts(row):return
         if not self.auto_send:
             self.store.update(row['key'],'draft',last_error='Draft retained; no Teams message sent')
             return
