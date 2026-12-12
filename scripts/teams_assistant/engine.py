@@ -15,7 +15,7 @@ from .privacy import WITHHELD, blocks_request, contains_sensitive_material, Priv
 from .provider import NativeWithheld, SensitiveOutput, ReplyPrivacyUnavailable
 from .behavior import reply_behavior
 from .provider import ProviderError, ProviderUnavailable, LocalAI
-from .answer_result import note_of
+from .answer_result import note_of, with_failure_code, without_failure_code
 from .lanes import Lanes, Pending
 from .behavior_settings import behavior_revision
 from .formatting import canonical_reply, display_name, text_body, timestamp, utc
@@ -45,13 +45,14 @@ def generation_failure(error,previous):
     ProviderError N times in a row is held as Not sent with its fixed reason, never re-run forever.
     """
     tail=lambda count:'; retry scheduled' + (f', same failure {count} of {REPEATED_FAILURE_LIMIT}' if count > 1 else '')
+    previous=without_failure_code(previous)   # The code may vary run to run; "same failure" is the fixed reason.
     if not isinstance(error,ProviderError) or isinstance(error,ProviderUnavailable):
-        return 'queued',provider_diagnostic(error,GENERATION_LEAD,'; retry scheduled')
+        return 'queued',with_failure_code(provider_diagnostic(error,GENERATION_LEAD,'; retry scheduled'),error)
     count=1+next((count for count in range(1,REPEATED_FAILURE_LIMIT) if previous==provider_diagnostic(error,GENERATION_LEAD,tail(count))),0)
     if count>=REPEATED_FAILURE_LIMIT:
-        return 'rejected',provider_diagnostic(error,'Not retried after the same failure repeated',
-                                              f'; held after {REPEATED_FAILURE_LIMIT} identical attempts')
-    return 'queued',provider_diagnostic(error,GENERATION_LEAD,tail(count))
+        return 'rejected',with_failure_code(provider_diagnostic(error,'Not retried after the same failure repeated',
+                                              f'; held after {REPEATED_FAILURE_LIMIT} identical attempts'),error)
+    return 'queued',with_failure_code(provider_diagnostic(error,GENERATION_LEAD,tail(count)),error)
 
 
 def progress_eligible(question,verdict,auto=True):
