@@ -691,7 +691,7 @@ for line in sys.stdin:
         expected = {"project_related": False, "query": "", "banter": False, "private_ask": "none"}
         ai, _ = self.ai(expected)
         self.assertEqual(ai.classify("What should I have for lunch?"), expected)
-        for query in (None, 123, "x" * 1001, "\0"):
+        for query in (None, 123, "\0", "x" * 1001 + "\0"):  # An over-long valid query is cut instead.
             ai, _ = self.ai(dict(expected, query=query))
             with self.subTest(query=repr(query)), self.assertRaises(ProviderError):
                 ai.classify("Lunch?")

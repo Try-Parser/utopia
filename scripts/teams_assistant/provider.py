@@ -1075,15 +1075,15 @@ class LocalAI:
         if 'acknowledgement' in result and (not isinstance(result['acknowledgement'],str)
                 or len(result['acknowledgement'])>240 or '\0' in result['acknowledgement']):
             result={key:value for key,value in result.items() if key!='acknowledgement'}
-        query = result.get("query")
-        if not isinstance(query, str) or len(query) > 1000 or "\0" in query:
+        if not isinstance(query := result.get("query"), str) or "\0" in query:
             raise ProviderError("Invalid retrieval query.")
+        if len(query) > 1000:  # Only a search string: cut it (word boundary in the last 100 code points), never fail the reply.
+            boundary = max(query.rfind(mark, 900, 1000) for mark in " \n\t"); query = result["query"] = query[:boundary if boundary > 0 else 1000]
         # General/banter/private-ask outcomes do not require retrieval. An empty
         # query must not leave the message queued ahead of later work questions.
         if result["project_related"] and not result.get("banter", False) and result.get("private_ask", "none") == "none":
             _text(query, 1000, "retrieval query")
         return result
-
 
     def native_cached_completion(self,knowledge,request_id,question,*,images=()):
         """Restore retained work without requiring a live CLI or project folder."""
