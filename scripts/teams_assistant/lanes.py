@@ -153,12 +153,12 @@ class Lanes:
                 if saved is not None and saved['state'] == 'generating':
                     store.update(key, 'queued', next_attempt=0)
                 continue
-            lane, tool_free = self._lane_for(pending)
-            if lane in self.jobs:
-                continue
-            del self.waiting[key]
-            destination = json.loads(pending.row['destination'])
-            self._row_step(pending.row, lambda: self._start(pending, lane, tool_free, destination))
+            def dispatch(key=key, pending=pending):   # A refusal from _lane_for gets the row's failure handling.
+                lane, tool_free = self._lane_for(pending)
+                if lane not in self.jobs:
+                    del self.waiting[key]
+                    self._start(pending, lane, tool_free, json.loads(pending.row['destination']))
+            self._row_step(pending.row, dispatch)
 
     def _lane_ai(self):
         ai = self.assistant.ai
