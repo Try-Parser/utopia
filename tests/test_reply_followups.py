@@ -262,8 +262,8 @@ class FollowupTests(unittest.TestCase):
                     self.assertNotEqual(self.current()['state'],'sent');self.assertEqual(self.graph.sent,[])
 
     def test_membership_change_between_generation_and_send_withholds(self):
-        self.prepared();self.graph.external=True;self.worker.process()
-        self.assertEqual(self.current()['state'],'rejected');self.assertEqual(self.graph.sent,[])
+        self.prepared();self.graph.external=True   # Never sent; retried, then rejected after the member-check cap.
+        for expected in ('prepared','prepared','rejected'):self.worker.process();self.now[0]+=121;self.assertEqual((self.current()['state'],self.graph.sent),(expected,[]))
 
     def test_revoked_membership_before_context_prevents_model_and_delivery(self):
         self.admit();self.graph.external=True;self.worker.process()
