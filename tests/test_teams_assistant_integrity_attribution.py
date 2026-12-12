@@ -140,10 +140,10 @@ class LocalAttributionTests(unittest.TestCase):
             with self.subTest(entry=entry):
                 _, metadata, end = self.run_claude(['Read', 'StructuredOutput'], lambda: (self.project / 'canary.txt').unlink(),
                                                    'unread-' + str(index), extra=(entry,))
+                guarded.git(self.project, 'checkout', '--', '.')  # Restore first so one failing case cannot affect the next.
                 self.assertTrue(metadata.get('held', False))
                 self.assertIn('content_deleted', end['integrity']['alarms'])
                 self.assertFalse(end['tool_audit']['all_read_only'])
-                guarded.git(self.project, 'checkout', '--', '.')
 
     def test_incomplete_audit_keeps_every_finding_held(self):
         draft = self.project / 'owner-draft.txt'
