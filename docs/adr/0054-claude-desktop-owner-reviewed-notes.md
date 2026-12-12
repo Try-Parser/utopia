@@ -59,5 +59,9 @@ a local stdio MCP server packaged as a `.mcpb` extension.
   notes, Don't use tombstones, retired learned lessons). This can happen at most
   50 times before the owner acts.
 - R8: a redirected LocalAppData breaks the `${HOME}` command path.
+- R9: Use on a waiting note whose sentence was already made global by Use for
+  everyone leaves two identical active lessons; the owner retires one.
+- R10: lookalike letters from other scripts (Cyrillic or Greek letters inside
+  Latin words) are not folded; the keyword filter misses them.
 - Worker learning on a full store evicts waiting notes first.
 - Step 0, a capture of a real Claude Desktop session, is still pending.
