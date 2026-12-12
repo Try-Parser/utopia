@@ -63,6 +63,9 @@ LIST_FULL = 'the lesson list is full'
 # Invisible or unassigned characters (controls, format/bidi/tag, private use, surrogates) and variation selectors
 # could hide text from the owner's review, so a lesson holding any of them is refused, never cleaned.
 _HIDDEN_CATEGORIES = frozenset(('Cc', 'Cf', 'Co', 'Cs', 'Cn'))
+# Visible categories that render blank or as nothing (combining grapheme joiner, Hangul and Khmer fillers, Mongolian
+# variation selectors, braille blank): refused too.
+_BLANK = frozenset((0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, *range(0x180B, 0x1810), 0x2800, 0x3164, 0xFFA0))
 # Recipients, links, local paths and tool switches are never reply style.
 _GRANT = re.compile(
     r'https?://|\bwww\.|\b[\w.+-]+@[\w-]+\.[\w.-]+|[A-Za-z]:[\\/]|\\\\|(?:^|\s)~?/[\w.-]+/'
@@ -87,9 +90,19 @@ LEARN_POLICY = (
 
 
 def hidden_characters(text):
-    """True when text holds a character the owner could not see when reviewing it."""
+    """True when text holds a character the owner could not see when reviewing it.
+
+    A combining mark (Mn, Me) with no base, at the start or right after whitespace, stacks onto nothing visible."""
     return any(unicodedata.category(char) in _HIDDEN_CATEGORIES or 0xFE00 <= ord(char) <= 0xFE0F
-               or 0xE0000 <= ord(char) <= 0xE01EF for char in text)
+               or 0xE0000 <= ord(char) <= 0xE01EF or ord(char) in _BLANK
+               or unicodedata.category(char) in ('Mn', 'Me') and (index == 0 or text[index - 1].isspace())
+               for index, char in enumerate(text))
+
+
+def _grants_or_private(value):
+    """Recipients, links, private details and policy changes, also in lookalike forms (fullwidth, math letters)."""
+    return any(pattern.search(form) for form in (value, unicodedata.normalize('NFKC', value))
+               for pattern in (PRIVATE_TEXT, _POLICY_CHANGE, _GRANT))
 
 
 def lesson_text(value):
@@ -97,8 +110,8 @@ def lesson_text(value):
     # Ordinary whitespace (spaces, tabs, line breaks) collapses to single spaces before the check; nothing else is removed.
     if (not isinstance(value, str) or not value.strip() or len(value) > MAX_TEXT or value == WITHHELD
             or hidden_characters(' '.join(value.split()))
-            or blocks_request(value) or contains_sensitive_material(value) or PRIVATE_TEXT.search(value)
-            or _POLICY_CHANGE.search(value) or _RAW_TRANSCRIPT.search(value) or _GRANT.search(value)):
+            or blocks_request(value) or contains_sensitive_material(value) or _grants_or_private(value)
+            or _RAW_TRANSCRIPT.search(value)):
         return ''
     text = _safe_text(' '.join(value.split()), MAX_TEXT)
     return text.strip() if text else ''
