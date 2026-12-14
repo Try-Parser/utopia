@@ -178,9 +178,10 @@ class Intake:
         matched=bool(receipt and receipt.get('correlation'))
         continuity=parent_evidence(matched=matched,fresh=related,
             ambiguous=not reference['unambiguous'] or bool(receipt and receipt.get('ambiguous')))
+        engine=matched and str(receipt.get('source_key') or '').startswith(ENGINE_PREFIXES)   # Own post: no parent scope.
         return {**decision,'parent':parent if related else None,'reference':reference,
-                'parent_key':receipt['source_key'] if matched else None,
-                'parent_known':continuity!='unknown'}
+                'parent_key':receipt['source_key'] if matched and not engine else None,
+                'parent_known':engine or continuity!='unknown'}
 
     def _record(self,message,destination,require_mention,allowed):
         scope='channel_mentions' if destination.get('kind')=='channel' else ('group_mentions' if require_mention else 'direct_messages')

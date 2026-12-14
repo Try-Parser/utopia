@@ -66,7 +66,7 @@ def _record(key, raw, chat, now):
     return {'id': SOURCE_PREFIX + request, 'sender': chat['alias'], 'sender_name': chat['name'],
             'question': WITHHELD if blocks_request(text) else text, 'created': utc(_utc(now)),
             'destination': {'kind': 'chat', 'chat_id': chat['chat_id']}, 'source_revision': 'voice',
-            'parent_key': None, 'parent_known': False}
+            'parent_key': None, 'parent_known': True}   # No reply parent by design (as execution_recovery's).
 
 
 def _utc(now):
