@@ -25,6 +25,7 @@ READY_TIMEOUT = 20
 QUESTION_TIMEOUT = 40     # After the name: a question (or 'nothing') must arrive within this time.
 BACKOFF = (2, 5, 15, 30, 60)
 STABLE_SECONDS = 120      # A child that ran this long resets the backoff.
+PERMANENT = ('no_speech', 'no_recognizer')   # A restart cannot help: wait until want() changes.
 
 WAKE_SCRIPT = r'''
 $ErrorActionPreference = 'Stop'
@@ -115,6 +116,7 @@ class WakeListener:
         self.wanted_name = None    # None = stopped.
         self.closed = False
         self.failures = 0
+        self.changes = 0           # Counts want()/close() changes, so a quick off-and-on is still seen.
         self.thread = threading.Thread(target=self._loop, name='teams-desktop-wake', daemon=True)
         self.thread.start()
 
@@ -123,11 +125,13 @@ class WakeListener:
         with self.lock:
             if name != self.wanted_name:
                 self.wanted_name = name
+                self.changes += 1
                 self.lock.notify_all()
 
     def close(self):
         with self.lock:
             self.closed, self.wanted_name = True, None
+            self.changes += 1
             self.lock.notify_all()
 
     def _current(self, name):
@@ -141,7 +145,7 @@ class WakeListener:
                     self.lock.wait()
                 if self.closed:
                     return
-                name = self.wanted_name
+                name, seen = self.wanted_name, self.changes
             started = self.clock()
             code = self._run_child(name)
             if not self._current(name):
@@ -151,8 +155,9 @@ class WakeListener:
             if code:
                 self.events.put(('error', code))
             delay = self.backoff[min(self.failures, len(self.backoff)) - 1] if self.failures else self.backoff[0]
-            with self.lock:   # Wait out the backoff unless told to stop or change.
-                self.lock.wait_for(lambda: self.closed or self.wanted_name != name, timeout=delay)
+            with self.lock:   # Wait out the backoff (forever after a permanent failure) unless told to stop or change.
+                self.lock.wait_for(lambda: self.closed or self.changes != seen,
+                                   timeout=None if code in PERMANENT else delay)
 
     def _run_child(self, name):
         """One child lifetime. Returns an error code to report, or None."""

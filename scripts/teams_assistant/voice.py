@@ -357,3 +357,5 @@ class VoiceSession:
             put(('error', error.message))
         except (OSError, ValueError, sqlite3.Error):
             put(('error', MESSAGES['store']))
+        except Exception:   # noqa: BLE001  Any other failure still ends the step, so the name listener resumes.
+            put(('error', MESSAGES['speech_failed']))
