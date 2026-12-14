@@ -46,6 +46,7 @@ class WakeScript(unittest.TestCase):
         self.assertNotIn('__', script)
         self.assertIn('GrammarBuilder', script)
         self.assertIn("$filler.Name = 'filler'", script)
+        self.assertIn('$engine.LoadGrammar($filler)', script)   # Without the filler, chatter is forced onto the name.
         self.assertIn("if ($confidence -lt 0.5) { continue }", script)
         self.assertIn('SetInputToDefaultAudioDevice()', script)
         for remote in ('Windows.Media', 'http', 'Azure', 'SetInputToWaveFile', 'Out-File', 'Set-Content'):
