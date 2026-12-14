@@ -29,6 +29,7 @@ LISTEN_CAP_SECONDS = 30      # Longest hold; the child stops by itself one secon
 READY_TIMEOUT_SECONDS = 20   # PowerShell start plus loading the recognizer.
 STOP_GRACE_SECONDS = 3       # L7: after release the child must print its result within this time.
 MAX_REQUEST_CHARS = 1000
+MIN_CONFIDENCE = 0.1         # Dictation turns room noise into short phrases (measured 0.01-0.06); speech scored 0.3.
 MAX_WAITING_REQUESTS = 3     # Questions the worker has not picked up yet; more are refused.
 SPEAK_CHAR_CAP = 1500
 REPLY_WAIT_SECONDS = 900     # Native work can take up to 10 minutes.
@@ -64,10 +65,11 @@ $null = $release.Wait([TimeSpan]::FromSeconds(__CAP__))
 $engine.RecognizeAsyncStop()
 $null = Wait-Event -SourceIdentifier done -Timeout 2
 $parts = @(Get-Event -SourceIdentifier heard -ErrorAction SilentlyContinue |
+  Where-Object { $_.SourceEventArgs.Result.Confidence -ge __CONFIDENCE__ } |
   ForEach-Object { $_.SourceEventArgs.Result.Text })
 $engine.Dispose()
 Say @{text=($parts -join ' ').Trim()}
-'''.replace('__CAP__', str(LISTEN_CAP_SECONDS + 1))
+'''.replace('__CAP__', str(LISTEN_CAP_SECONDS + 1)).replace('__CONFIDENCE__', str(MIN_CONFIDENCE))
 
 SPEAK_SCRIPT = _PREAMBLE + r'''
 $text = $stdin.ReadToEnd()

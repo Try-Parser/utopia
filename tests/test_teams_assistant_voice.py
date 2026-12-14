@@ -72,6 +72,7 @@ class SpeechChild(unittest.TestCase):
         self.assertLess(script.index('RecognizeAsyncStop()'), script.index('Say @{text='))
         self.assertIn('SetInputToDefaultAudioDevice()', script)
         self.assertIn('FromSeconds(31)', script)
+        self.assertIn('Confidence -ge 0.1 }', script)   # Room noise is not a question.
         for remote in ('Windows.Media', 'http', 'Azure', 'SetInputToWaveFile', 'Out-File', 'Set-Content'):
             self.assertNotIn(remote, script + voice.SPEAK_SCRIPT)
 
