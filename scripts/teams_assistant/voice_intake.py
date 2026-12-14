@@ -6,7 +6,8 @@ Contract with the desktop (voice.py, the Hold-to-talk button):
 - The worker main thread ingests it (ingest_requests) with store.ingest_event into the remembered owner chat as a
   turn of the owner's alias (record id `voice:<uuid>`), then deletes the key. The answer is posted to Teams as
   "You asked (voice): <question>" followed by the answer.
-- The desktop READS voice_reply(db, uuid) and speaks `text` once `state` is 'sent'.
+- The desktop READS read_voice_reply(db, uuid) (its voice.READ_VOICE_REPLY seam): the answer text to speak, '' when
+  the request ended without one, None while it is still waiting. voice_reply gives the same with its state.
 
 A voice turn is an owner turn only while fresh Graph facts say the chat is still his private chat (turn_inputs). It never
 confirms an outward send: any local process running as the owner can write the metadata (named residual), so only his
@@ -136,3 +137,14 @@ def voice_reply(db, request_id):
     if state in ('rejected', 'ignored', 'draft'):
         return {'state': 'not_sent', 'text': None}
     return {'state': 'answering', 'text': None}
+
+
+def read_voice_reply(db, request_id):
+    """The desktop seam voice.READ_VOICE_REPLY: answer text, '' when the request ended without one, None while waiting.
+
+    A request the worker dropped (no owner chat, too old, malformed) has neither its metadata key nor a row: ended.
+    """
+    result = voice_reply(db, request_id)
+    if result['state'] in ('waiting', 'answering'):
+        return None
+    return result['text'] if result['state'] == 'sent' else ''

@@ -94,6 +94,7 @@ class VoiceTests(JarvisCase):
         row = self.row('voice:' + REQUEST)
         self.assertEqual((row['sender'], row['question'], row['conversation']), (OWNER, "what's new", 'chat:chat'))
         self.assertEqual(voice_intake.voice_reply(self.store.db, REQUEST)['state'], 'answering')
+        self.assertIsNone(voice_intake.read_voice_reply(self.store.db, REQUEST))
         quoted = len(self.graph.quoted)
         self.now += 5
         self.worker.cycle()
@@ -102,6 +103,7 @@ class VoiceTests(JarvisCase):
         self.assertEqual(len(self.graph.quoted), quoted)                         # A new message, never a quote.
         self.assertEqual(self.row('voice:' + REQUEST)['reply'], posted[1])     # The exact posted text is stored.
         self.assertEqual(voice_intake.voice_reply(self.store.db, REQUEST), {'state': 'sent', 'text': 'Noted.'})
+        self.assertEqual(voice_intake.read_voice_reply(self.store.db, REQUEST), 'Noted.')   # The desktop seam.
 
     def test_requests_without_an_owner_chat_stale_or_malformed_are_dropped(self):
         self.request(request='1b6f1d2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b', when=self.now - 900)   # Ten minutes old.
@@ -114,6 +116,7 @@ class VoiceTests(JarvisCase):
         self.request()
         self.assertEqual(voice_intake.ingest_requests(self.worker), 0)
         self.assertEqual(voice_intake.voice_reply(self.store.db, REQUEST)['state'], 'unknown')
+        self.assertEqual(voice_intake.read_voice_reply(self.store.db, REQUEST), '')   # Dropped: ended, nothing to speak.
 
     def test_a_voice_turn_in_a_chat_no_longer_private_is_refused(self):
         self.request()
@@ -124,6 +127,7 @@ class VoiceTests(JarvisCase):
         row = self.row('voice:' + REQUEST)
         self.assertEqual((row['state'], row['last_error']), ('rejected', voice_intake.NOT_PRIVATE))
         self.assertEqual(voice_intake.voice_reply(self.store.db, REQUEST), {'state': 'not_sent', 'text': None})
+        self.assertEqual(voice_intake.read_voice_reply(self.store.db, REQUEST), '')
 
 
 if __name__ == '__main__':
