@@ -15,7 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import example_organization  # noqa: F401  Installs the neutral example organization profile.
-from teams_assistant import voice
+from teams_assistant import voice, voice_intake
 from teams_assistant.desktop_voice import (CHECKING, NO_CHAT, NOT_WINDOWS, PHASES, READY, STARTING, STOPPED,
                                            VoiceTalk, voice_readiness)
 from teams_assistant.state import Store
@@ -168,19 +168,27 @@ class RequestHandOff(unittest.TestCase):
             voice.queue_request(missing, 'hello')
         self.assertFalse(missing.exists())
 
-    def test_answer_reader_contract(self):
-        self.assertIsNone(voice.read_reply(self.path, 'abc'))
+    def test_answer_reader_is_the_worker_reader(self):
+        self.assertIs(voice.READ_VOICE_REPLY, voice_intake.read_voice_reply)
+        waiting = voice.queue_request(self.path, 'what is new')
+        self.assertIsNone(voice.read_reply(self.path, waiting))   # Not picked up yet.
+        answered = '0b8f8e1e-3c1a-4d2b-9f3e-2a1b0c9d8e7f'
         with closing(sqlite3.connect(self.path)) as db, db:
-            for key, state, reply in (('voice:abc', 'sent', 'You asked (voice): what’s new\n\nTwo people wrote.'),
-                                      ('voice:def', 'rejected', None), ('voice:ghi', 'generating', None)):
-                db.execute('INSERT INTO messages(key,conversation,source_id,destination,sender,question,created,'
-                           'state,reply,updated) VALUES (?,?,?,?,?,?,?,?,?,?)',
-                           (key, 'c', key, '{}', 's', 'q', '2026-12-14', state, reply, 0))
-        self.assertEqual(voice.read_reply(self.path, 'abc'), 'Two people wrote.')
-        self.assertEqual(voice.read_reply(self.path, 'def'), '')
-        self.assertIsNone(voice.read_reply(self.path, 'ghi'))
-        self.assertEqual(voice.read_reply(self.path, 'abc', reader=lambda db, request: 'core:' + request), 'core:abc')
+            db.execute('INSERT INTO messages(key,conversation,source_id,destination,sender,question,created,'
+                       'state,reply,updated) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                       ('hashed', 'c', 'voice:' + answered, '{}', 's', 'what is new', '2026-12-14', 'sent',
+                        'You asked (voice): what is new\n\nTwo people wrote.', 0))
+        self.assertEqual(voice.read_reply(self.path, answered), 'Two people wrote.')
+        self.assertEqual(voice.read_reply(self.path, answered, reader=lambda db, request: 'x:' + request),
+                         'x:' + answered)
 
+    def test_the_worker_accepts_what_the_desktop_writes(self):
+        request_id = voice.queue_request(self.path, ' what\u200b’s new ', now=time.time())
+        with closing(sqlite3.connect(self.path)) as db:
+            raw = db.execute('SELECT value FROM metadata WHERE key=?', ('voice-request:' + request_id,)).fetchone()[0]
+        chat = {'chat_id': '19:owner', 'alias': 'alias-id', 'name': 'Owner'}
+        record = voice_intake._record('voice-request:' + request_id, raw, chat, time.time())
+        self.assertEqual((record['id'], record['question']), ('voice:' + request_id, 'what’s new'))
 
 def drain(session, until, timeout=3):
     seen, deadline = [], time.monotonic() + timeout

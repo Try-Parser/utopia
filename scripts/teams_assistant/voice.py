@@ -24,6 +24,7 @@ import unicodedata
 import uuid
 
 from .owned_process import ProcessOwnershipError, owned_process
+from .voice_intake import read_voice_reply
 
 LISTEN_CAP_SECONDS = 30      # Longest hold; the child stops by itself one second later.
 READY_TIMEOUT_SECONDS = 20   # PowerShell start plus loading the recognizer.
@@ -35,7 +36,6 @@ SPEAK_CHAR_CAP = 1500
 REPLY_WAIT_SECONDS = 900     # Native work can take up to 10 minutes.
 REPLY_POLL_SECONDS = 1.5
 REQUEST_PREFIX = 'voice-request:'
-SPOKEN_PREFIX = 'You asked (voice):'
 
 _PREAMBLE = r'''
 $ErrorActionPreference = 'Stop'
@@ -262,25 +262,8 @@ def queue_request(path, text, now=None):
     return request_id
 
 
-def stored_voice_reply(db, request_id):
-    """STUB until the core builder's reader lands (see READ_VOICE_REPLY).
-
-    Contract: the answer text for one request, '' when the request ended without an answer to speak
-    (rejected or ignored), None while it is still waiting. Reads only the `voice:<uuid>` row.
-    """
-    row = db.execute('SELECT state,substr(reply,1,12000) FROM messages WHERE key=?',
-                     ('voice:' + request_id,)).fetchone()
-    if row is None or row[0] not in ('sent', 'rejected', 'ignored', 'blocked'):
-        return None
-    if row[0] != 'sent':
-        return ''
-    reply = row[1] or ''
-    if reply.startswith(SPOKEN_PREFIX) and '\n\n' in reply:
-        reply = reply.split('\n\n', 1)[1]
-    return reply
-
-
-READ_VOICE_REPLY = stored_voice_reply   # Swap for the core builder's function when its branch lands.
+# The worker's reader (voice_intake.py): answer text, '' when the request ended without one, None while waiting.
+READ_VOICE_REPLY = read_voice_reply
 
 
 def read_reply(path, request_id, reader=None):
