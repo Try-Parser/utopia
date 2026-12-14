@@ -35,6 +35,8 @@ DEFAULTS = {
     'conversation_learning': True,
     # Jarvis (owner 2026-12-14): proactive briefings in the owner's private chat (morning, while away, someone waiting).
     'owner_briefings': True,
+    # Jarvis voice: the name the owner says to talk to the assistant (never display_name, which is the owner's).
+    'assistant_name': 'Jarvis', 'listen_for_name': True,
     'discover_channels': False,
     'web_research': True, 'jira_comments': True,
     'code_edits': False, 'project_checks': False,
@@ -63,6 +65,7 @@ DEFAULTS = {
 }
 NATIVE_EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 # Settings of the retired two-mode design (one path since 2026-11-04): read and ignored, never written again.
+ASSISTANT_NAME = re.compile(r'[A-Za-z]+( [A-Za-z]+)*')   # Plain letters: spoken and matched by the wake grammar.
 RETIRED = frozenset(('native_execution', 'native_access'))
 _CHOICES = {'tone': ('natural', 'professional', 'direct'),
             'length': ('short', 'balanced', 'detailed'),
@@ -71,7 +74,7 @@ _CHOICES = {'tone': ('natural', 'professional', 'direct'),
             'native_trigger_scope': ('anyone', 'owner_only')}
 _BOOLEANS = ('direct_messages', 'group_mentions', 'channel_mentions',
              'general_chat', 'acknowledgement', 'daily_activity',
-             'image_analysis', 'attached_files', 'reactions', 'selective_replies', 'conversation_learning', 'owner_briefings', 'discover_channels',
+             'image_analysis', 'attached_files', 'reactions', 'selective_replies', 'conversation_learning', 'owner_briefings', 'listen_for_name', 'discover_channels',
              'web_research', 'jira_comments', 'code_edits', 'project_checks',
              'confluence_edits', 'jira_comment_writes', 'jira_issue_writes', 'pr_reviews')
 
@@ -112,6 +115,10 @@ def reply_behavior(config):
     for key, limit in (('display_name', 120), ('role', 160), ('instructions', 4000),
                        ('acknowledgement_text', 240)):
         result[key] = _text(result[key], limit, empty=key in ('display_name', 'instructions'))
+    name = ' '.join(_text(result['assistant_name'], 30, empty=False).split())
+    if not ASSISTANT_NAME.fullmatch(name):
+        raise ValueError('The assistant name must be 1 to 30 letters and spaces.')
+    result['assistant_name'] = name
     workspace = _text(result['native_workspace'], 2048)
     if workspace:
         win, posix = PureWindowsPath(workspace), PurePosixPath(workspace)

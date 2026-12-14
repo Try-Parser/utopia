@@ -310,32 +310,53 @@ class Recorder:
         return self.text
 
 
+class Var:
+    def __init__(self, value):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+
+
+def make_companion(view, owner_chat=True, listen=True):
+    """A VoiceTalk with recorder widgets, a fake session and a fake name listener (its wants are recorded)."""
+    companion = VoiceTalk()
+    session = SimpleNamespace(listening=False, presses=0, releases=0, heard=[], events=queue.Queue())
+
+    def press(heard=None):
+        session.presses += 1
+        session.heard.append(heard)
+        session.listening = heard is None
+        return True
+
+    def release():
+        session.releases += 1
+        session.listening = False
+    session.press, session.release = press, release
+    companion.voice_session, companion.view, companion.voice_owner_chat = session, view, owner_chat
+    companion.voice_phase, companion.voice_note = 'idle', ''
+    companion.voice_button, companion.voice_status = Recorder('Hold to talk'), Recorder()
+    companion.voice_switch, companion.voice_wake_status, companion.voice_bar = Recorder(), Recorder(), object()
+    companion.voice_listen, companion.voice_listen_pending, companion.voice_wake_state = Var(listen), None, 'starting'
+    companion.wants = []
+    companion.voice_wake = SimpleNamespace(want=companion.wants.append, events=queue.Queue())
+    companion.presence = SimpleNamespace(activity=lambda: None)
+    companion.notes = []
+    companion._notify = lambda text, key: companion.notes.append(text)
+    companion.clock = time.monotonic
+    companion.voice_hold, companion.voice_key_job, companion.jobs = None, None, []
+    companion.root = SimpleNamespace(after=lambda delay, job: companion.jobs.append(job) or 'job',
+                                     after_cancel=lambda job: companion.jobs.clear())
+    companion._voice_render()
+    return companion, session
+
+
 class Control(unittest.TestCase):
     def make(self, view, owner_chat=True):
-        companion = VoiceTalk()
-        session = SimpleNamespace(listening=False, presses=0, releases=0, events=queue.Queue())
-
-        def press():
-            session.presses += 1
-            session.listening = True
-            return True
-
-        def release():
-            session.releases += 1
-            session.listening = False
-        session.press, session.release = press, release
-        companion.voice_session, companion.view, companion.voice_owner_chat = session, view, owner_chat
-        companion.voice_phase, companion.voice_note = 'idle', ''
-        companion.voice_button, companion.voice_status = Recorder('Hold to talk'), Recorder()
-        companion.presence = SimpleNamespace(activity=lambda: None)
-        companion.notes = []
-        companion._notify = lambda text, key: companion.notes.append(text)
-        companion.clock = time.monotonic
-        companion.voice_hold, companion.voice_key_job, companion.jobs = None, None, []
-        companion.root = SimpleNamespace(after=lambda delay, job: companion.jobs.append(job) or 'job',
-                                         after_cancel=lambda job: companion.jobs.clear())
-        companion._voice_render()
-        return companion, session
+        return make_companion(view, owner_chat)
 
     def test_space_hold_survives_key_repeat_and_ends_on_release_or_focus_loss(self):
         with mock.patch('teams_assistant.desktop_voice.os.name', 'nt'):

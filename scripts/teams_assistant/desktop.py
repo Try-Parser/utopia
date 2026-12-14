@@ -202,14 +202,12 @@ class Companion(CompanionScene, ReplyBehaviorTab, ConnectionActivation, VoiceTal
         self.activation_window = None
         self.activation_close_job = None
         self.activation_signature = None
-        self.animation_job = self.presence_job = self.fade_job = self.poke_job = None
-        self.hover_job = None
+        self.animation_job = self.presence_job = self.fade_job = self.poke_job = self.hover_job = None
         self.alpha_renderer = self.alpha_job = None
         self.alpha_assets = {}
         self.menu_posted = False
         self.animation_started = clock()
-        self.notice_started = None
-        self.reduced_motion = False
+        self.notice_started, self.reduced_motion = None, False
         self.suppress_poke_until = 0
         self.poke_delay = double_click_interval() + 40
         self.scale = max(1, min(root.winfo_fpixels('1i') / 96, 2))
@@ -284,6 +282,7 @@ class Companion(CompanionScene, ReplyBehaviorTab, ConnectionActivation, VoiceTal
         self.character.bind('<Motion>', self._hover_changed)
         self.character.bind('<Leave>', self._hover_leave)
         self.menu = tk.Menu(root, tearoff=False)
+        self.menu.add_command(label='Talk', command=self._show_talk)
         self.menu.add_command(label='History    Ctrl+H', command=lambda: self.show_panel('History'))
         self.menu.add_command(label='Settings    Ctrl+,', command=lambda: self.show_panel('Settings'))
         self.menu.add_command(label='Hide    Esc', command=self.hide)
@@ -319,6 +318,7 @@ class Companion(CompanionScene, ReplyBehaviorTab, ConnectionActivation, VoiceTal
         self._presence_tick()
         root.after(100, self._drain)
         root.after(3000, self._refresh)
+        self._start_voice()   # Saying the assistant's name works before the panel is ever opened.
         root.after_idle(self._initialize_alpha)
 
     def _initialize_alpha(self):
@@ -657,7 +657,7 @@ class Companion(CompanionScene, ReplyBehaviorTab, ConnectionActivation, VoiceTal
         tk, ttk = self.tk, self.ttk
         self.panel = tk.Toplevel(self.root)
         self.panel.withdraw()
-        self.panel.title('Teams companion · History and settings')
+        self.panel.title('Teams companion · Talk, history and settings')
         if os.name == 'nt':
             try:
                 self.panel.iconbitmap(str(ICON))

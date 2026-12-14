@@ -35,6 +35,7 @@ MAX_WAITING_REQUESTS = 3     # Questions the worker has not picked up yet; more 
 SPEAK_CHAR_CAP = 1500
 REPLY_WAIT_SECONDS = 900     # Native work can take up to 10 minutes.
 REPLY_POLL_SECONDS = 1.5
+SPEAK_DELAY_SECONDS = 0.8    # Longer than the desktop tick plus the name listener's stop check.
 REQUEST_PREFIX = 'voice-request:'
 
 _PREAMBLE = r'''
@@ -82,7 +83,8 @@ $voice.Dispose()
 
 MESSAGES = {
     'no_speech': 'Windows speech is not available on this PC, so voice can’t be used.',
-    'no_recognizer': 'Windows speech recognition for English (US) isn’t installed on this PC.',
+    'no_recognizer': 'Windows speech recognition for English (US) isn’t installed on this PC, so voice can’t be '
+                     'used. Add it in Windows Settings > Time & language > Language & region, then try again.',
     'no_microphone': 'I couldn’t use a microphone. Check that one is connected and that apps may use it '
                      '(Windows Settings > Privacy > Microphone).',
     'no_speaker': 'I couldn’t play the answer aloud. Check your speakers. The answer is in your Teams chat.',
@@ -282,10 +284,11 @@ class VoiceSession:
     """
     def __init__(self, path_for, *, listen=listen, speak=speak, queue_request=queue_request,
                  read_reply=read_reply, clock=time.monotonic, wait_seconds=REPLY_WAIT_SECONDS,
-                 poll_seconds=REPLY_POLL_SECONDS):
+                 poll_seconds=REPLY_POLL_SECONDS, speak_delay=SPEAK_DELAY_SECONDS):
         self.path_for = path_for
         self._listen, self._speak, self._queue, self._read = listen, speak, queue_request, read_reply
         self.clock, self.wait_seconds, self.poll_seconds = clock, wait_seconds, poll_seconds
+        self.speak_delay = speak_delay
         self.events = queue.Queue()
         self.release_event = threading.Event()
         self.stop_event = threading.Event()
@@ -295,15 +298,18 @@ class VoiceSession:
     def listening(self):
         return self.thread is not None and self.thread.is_alive() and not self.release_event.is_set()
 
-    def press(self):
-        """Start listening. A press while an answer is awaited or spoken stops that step without waiting for it;
-        the stopped step keeps its own event queue, so nothing it still reports reaches the panel."""
+    def press(self, heard=None):
+        """Start listening (or, with `heard`, ask a question the wake listener already heard). A press while an
+        answer is awaited or spoken stops that step without waiting for it; the stopped step keeps its own event
+        queue, so nothing it still reports reaches the panel."""
         if self.listening:
             return False
         self.close()
         self.events = queue.Queue()
         self.release_event, self.stop_event = threading.Event(), threading.Event()
-        self.thread = threading.Thread(target=self._run, args=(self.release_event, self.stop_event, self.events),
+        if heard is not None:
+            self.release_event.set()
+        self.thread = threading.Thread(target=self._run, args=(self.release_event, self.stop_event, self.events, heard),
                                        name='teams-desktop-voice', daemon=True)
         self.thread.start()
         return True
@@ -315,13 +321,14 @@ class VoiceSession:
         self.stop_event.set()
         self.release_event.set()
 
-    def _run(self, release, stop, events):
+    def _run(self, release, stop, events, heard=None):
         put = events.put
         try:
-            try:
-                heard = self._listen(release, on_ready=lambda recognizer: put(('listening',)))
-            finally:
-                release.set()   # Listening is over (let go, cap or failure) whatever happened.
+            if heard is None:
+                try:
+                    heard = self._listen(release, on_ready=lambda recognizer: put(('listening',)))
+                finally:
+                    release.set()   # Listening is over (let go, cap or failure) whatever happened.
             if stop.is_set():
                 return
             if not heard:
@@ -342,6 +349,8 @@ class VoiceSession:
                 return
             put(('answer', answer))
             put(('speaking',))
+            if stop.wait(self.speak_delay):   # Lets the name listener stop first, so it never hears the answer.
+                return
             self._speak(answer, stop)
             put(('done',))
         except VoiceError as error:

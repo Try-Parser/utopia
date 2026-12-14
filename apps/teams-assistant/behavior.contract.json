@@ -25,6 +25,8 @@
     "selective_replies": true,
     "conversation_learning": true,
     "owner_briefings": true,
+    "assistant_name": "Jarvis",
+    "listen_for_name": true,
     "discover_channels": false,
     "web_research": true,
     "jira_comments": true,
