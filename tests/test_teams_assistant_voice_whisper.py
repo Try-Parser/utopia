@@ -2,6 +2,7 @@
 from array import array
 from contextlib import contextmanager
 import hashlib
+import http.client
 import io
 import os
 from pathlib import Path
@@ -127,6 +128,52 @@ class Download(Pins):
         handler = vw._HttpsOnly()
         with self.assertRaises(vw.SpeechError):
             handler.redirect_request(SimpleNamespace(), None, 302, 'Found', {}, 'http://cdn.example.test/model')
+
+    def test_a_download_cut_short_is_a_download_error(self):
+        reads = []
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, size):
+                reads.append(size)
+                raise http.client.IncompleteRead(b'partial', 100)   # An HTTPException, not an OSError.
+        opener = SimpleNamespace(open=lambda request, timeout: Response())
+        self.root.mkdir(parents=True)
+        with mock.patch.object(vw.urllib.request, 'build_opener', lambda *handlers: opener):
+            with self.assertRaises(vw.SpeechError) as raised:
+                vw.fetch_https('https://example.test/model', self.root / 'x', 10)
+        self.assertEqual((raised.exception.code, len(reads)), ('voice_download', 1))
+
+    def test_an_extra_file_beside_the_program_refuses_the_engine(self):
+        self.engine.ensure()
+        self.assertTrue(self.engine.ready())
+        (self.root / 'bin' / 'version.dll').write_bytes(b'planted')   # whisper-cli would load it unpinned.
+        self.assertFalse(self.engine.ready())
+        with self.assertRaises(vw.SpeechError) as raised:
+            self.engine.ensure()
+        self.assertEqual(raised.exception.code, 'voice_mismatch')
+        with self.assertRaises(vw.SpeechError):
+            self.engine.hear(tone(800))
+        self.assertEqual(self.spawned, [])
+
+    def test_a_failed_program_write_leaves_no_part_file(self):
+        real = os.replace
+
+        def replace(source, target):
+            if str(source).endswith('.dll.part'):
+                raise OSError('disk full')
+            real(source, target)
+        with mock.patch.object(vw.os, 'replace', side_effect=replace):
+            with self.assertRaises(vw.SpeechError):
+                self.engine.ensure()
+        self.assertEqual([path.name for path in (self.root / 'bin').glob('*.part')], [])
+        self.engine.ensure()   # The next try installs cleanly.
+        self.assertTrue(self.engine.ready())
 
     def test_the_real_pins_name_the_official_sources(self):
         self.assertTrue(vw.SOURCE.startswith('https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.4/'))

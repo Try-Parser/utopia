@@ -13,6 +13,7 @@ is raised to a fixed peak, written to a WAV in the speech folder for whisper-cli
 from array import array
 from dataclasses import dataclass
 import hashlib
+import http.client
 import io
 import os
 from pathlib import Path
@@ -100,7 +101,7 @@ def fetch_https(url, target, limit):
                 if received > limit:
                     raise SpeechError('voice_mismatch')
                 handle.write(block)
-    except OSError:
+    except (OSError, http.client.HTTPException):   # IncompleteRead and BadStatusLine are not OSError.
         raise SpeechError('voice_download') from None
 
 
@@ -192,9 +193,17 @@ class Engine:
             self.checked[path] = key
         return True
 
+    def _program_ok(self):
+        """Exactly the pinned program files: any other file in bin (a planted DLL whisper-cli would load) refuses."""
+        try:
+            names = set(os.listdir(self.program_dir))
+        except OSError:
+            return False
+        return (names == {pin.name for pin in PROGRAM}
+                and all(self._ok(self.program_dir / pin.name, pin) for pin in PROGRAM))
+
     def ready(self):
-        return (all(self._ok(self.program_dir / pin.name, pin) for pin in PROGRAM)
-                and self._ok(self.root / MODEL.name, MODEL))
+        return self._program_ok() and self._ok(self.root / MODEL.name, MODEL)
 
     def _folder(self, path):
         if path.is_symlink():
@@ -239,8 +248,11 @@ class Engine:
                     if hashlib.sha256(data).hexdigest() != pin.sha256:
                         raise SpeechError('voice_mismatch')
                     part = self.program_dir / (pin.name + '.part')
-                    part.write_bytes(data)
-                    os.replace(part, self.program_dir / pin.name)
+                    try:
+                        part.write_bytes(data)
+                        os.replace(part, self.program_dir / pin.name)
+                    finally:
+                        part.unlink(missing_ok=True)   # A left .part would keep bin from matching the pins.
         except (KeyError, zipfile.BadZipFile, OSError):
             raise SpeechError('voice_mismatch') from None
         finally:
