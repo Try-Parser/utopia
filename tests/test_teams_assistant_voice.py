@@ -224,6 +224,17 @@ class Session(unittest.TestCase):
         self.assertEqual(kinds, ['listening', 'heard', 'asked', 'answer', 'speaking', 'done'])
         self.assertEqual((calls['queued'], calls['spoken']), ([('store', 'what is new')], ['Two people wrote.']))
 
+    def test_the_cap_ends_listening_without_a_release(self):
+        session = voice.VoiceSession(lambda: 'store', listen=lambda release, on_ready: 'capped question',
+                                     queue_request=lambda path, text: 'r1', read_reply=lambda path, request: None,
+                                     poll_seconds=0.01)
+        session.press()
+        drain(session, ('asked',))
+        self.assertTrue(session.thread.is_alive())   # Still waiting for the answer...
+        self.assertFalse(session.listening)          # ...but no longer listening, so a new press works.
+        self.assertTrue(session.press())
+        session.close()
+
     def test_nothing_heard_asks_nothing(self):
         session, calls = self.make(heard='')
         session.press(); session.release()
@@ -312,21 +323,48 @@ class Control(unittest.TestCase):
         companion.notes = []
         companion._notify = lambda text, key: companion.notes.append(text)
         companion.clock = time.monotonic
+        companion.voice_hold, companion.voice_key_job, companion.jobs = None, None, []
+        companion.root = SimpleNamespace(after=lambda delay, job: companion.jobs.append(job) or 'job',
+                                         after_cancel=lambda job: companion.jobs.clear())
         companion._voice_render()
         return companion, session
+
+    def test_space_hold_survives_key_repeat_and_ends_on_release_or_focus_loss(self):
+        with mock.patch('teams_assistant.desktop_voice.os.name', 'nt'):
+            companion, session = self.make({'active': True, 'fresh': True, 'label': 'Listening'})
+            companion._voice_key_down()
+            for _ in range(3):   # Windows auto-repeat may send a release before each repeated press.
+                companion._voice_key_up()
+                companion._voice_key_down()
+            self.assertEqual((session.presses, session.releases, companion.jobs), (1, 0, []))
+            companion._voice_key_up()
+            companion.jobs.pop()()
+            self.assertEqual((session.releases, companion.voice_hold), (1, None))
+            companion._voice_key_down()
+            companion._voice_focus_out()
+            self.assertEqual(session.releases, 2)
+
+    def test_a_mouse_hold_ignores_focus_loss_and_ends_on_button_release(self):
+        with mock.patch('teams_assistant.desktop_voice.os.name', 'nt'):
+            companion, session = self.make({'active': True, 'fresh': True, 'label': 'Listening'})
+            companion._voice_press('mouse')
+            companion._voice_focus_out()
+            self.assertEqual(session.releases, 0)
+            self.assertEqual(companion._voice_release(), 'break')
+            self.assertEqual(session.releases, 1)
 
     def test_stopped_replies_disable_the_button_with_the_reason(self):
         with mock.patch('teams_assistant.desktop_voice.os.name', 'nt'):
             companion, session = self.make({'active': False, 'label': 'Stopped'})
             self.assertEqual((companion.voice_button.states, companion.voice_status.text), ({'disabled'}, STOPPED))
-            self.assertEqual(companion._voice_press(), 'break')
+            self.assertEqual(companion._voice_press('mouse'), 'break')
         self.assertEqual(session.presses, 0)
 
     def test_hold_and_let_go(self):
         with mock.patch('teams_assistant.desktop_voice.os.name', 'nt'):
             companion, session = self.make({'active': True, 'fresh': True, 'label': 'Listening'})
             self.assertEqual((companion.voice_button.states, companion.voice_status.text), (set(), READY))
-            companion._voice_press()
+            companion._voice_press('mouse')
             self.assertEqual((companion.voice_button.text, companion.voice_status.text),
                              ('Let go to ask', PHASES['starting']))
             self.assertIn('pressed', companion.voice_button.states)

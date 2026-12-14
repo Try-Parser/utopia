@@ -335,7 +335,10 @@ class VoiceSession:
     def _run(self, release, stop, events):
         put = events.put
         try:
-            heard = self._listen(release, on_ready=lambda recognizer: put(('listening',)))
+            try:
+                heard = self._listen(release, on_ready=lambda recognizer: put(('listening',)))
+            finally:
+                release.set()   # Listening is over (let go, cap or failure) whatever happened.
             if stop.is_set():
                 return
             if not heard:
