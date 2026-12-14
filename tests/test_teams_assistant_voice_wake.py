@@ -121,6 +121,28 @@ class Keeper(unittest.TestCase):
             finally:
                 listener.close()
 
+    def test_a_permanent_failure_is_not_retried_until_the_wish_changes(self):
+        record = []
+
+        def spawn(command, **options):
+            record.append(command)
+            return spawner(child_saying({'error': 'no_recognizer'}), [])(command, **options)
+        listener = voice_wake.WakeListener(spawn=spawn, backoff=(0.01,))
+        try:
+            listener.want('Jarvis')
+            self.assertEqual(events_until(listener, 'error')[-1], ('error', 'no_recognizer'))
+            time.sleep(0.3)   # The 0.01 s backoff would have restarted it many times by now.
+            self.assertEqual(len(record), 1)
+            listener.want(None)
+            listener.want('Jarvis')   # Off and on again (a Hold to talk, a switch flip): one new try.
+            events_until(listener, 'error')
+            time.sleep(0.1)
+            self.assertEqual(len(record), 2)
+        finally:
+            listener.close()
+        listener.thread.join(2)
+        self.assertFalse(listener.thread.is_alive())
+
 
 class Switch(unittest.TestCase):
     def setUp(self):
@@ -162,6 +184,29 @@ class Switch(unittest.TestCase):
         companion._voice_wake_event(('question', 'what is new'))
         self.assertEqual(session.heard, ['what is new'])
 
+    def test_an_unexpected_voice_failure_ends_the_pause(self):
+        companion, _ = make_companion(RUNNING)
+        session = voice.VoiceSession(lambda: 'store', listen=lambda release, on_ready: (_ for _ in ()).throw(
+            RuntimeError('unexpected')))
+        companion.voice_session = session
+        companion._voice_show('starting')
+        self.assertIsNone(companion.wants[-1])   # Paused while the microphone is held.
+        session.press()
+        event = session.events.get(timeout=3)
+        session.thread.join(3)
+        self.assertEqual(event, ('error', voice.MESSAGES['speech_failed']))
+        companion._voice_event(event)
+        self.assertEqual((companion.wants[-1], companion.voice_status.text),
+                         ('Friday', voice.MESSAGES['speech_failed']))
+
+    def test_a_microphone_failure_is_explained_once(self):
+        companion, _ = make_companion(RUNNING)
+        companion._voice_wake_event(('error', 'no_microphone'))
+        companion._voice_render()
+        self.assertEqual(companion.voice_wake_status.text, voice.MESSAGES['no_microphone'])
+        companion._voice_event(('error', voice.MESSAGES['no_microphone']))
+        self.assertEqual(companion.voice_wake_status.text, 'Off until the microphone works (see above).')
+
     def test_a_failed_switch_save_says_so(self):
         companion, _ = make_companion(RUNNING)
         companion.voice_listen_pending = False
@@ -172,7 +217,8 @@ class Switch(unittest.TestCase):
     def test_wake_label_reasons(self):
         self.assertEqual(wake_label('Jarvis', True, True, False, 'starting'), 'Starting to listen for “Jarvis”…')
         self.assertEqual(wake_label('Jarvis', True, False, False, 'waiting'), 'Off until voice can be used (see above).')
-        self.assertEqual(wake_label('Jarvis', True, True, True, 'waiting'), 'Paused while you talk or while I answer.')
+        self.assertEqual(wake_label('Jarvis', True, True, True, 'waiting'),
+                         'Paused while you talk or while the answer is read aloud.')
         self.assertEqual(wake_label('Jarvis', True, True, False, 'no_microphone'), voice.MESSAGES['no_microphone'])
 
 

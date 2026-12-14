@@ -25,7 +25,7 @@ PHASES = {
     'starting': 'Getting the microphone ready… keep holding.',
     'stopping': 'Got it. Working out what you said…',
     'listening': 'Listening… speak now, then let go (up to 30 seconds).',
-    'wake': 'Listening… speak now',
+    'wake': 'Listening… ask your question. I send it when you stop talking.',
     'asked': 'Asked. Waiting for the answer; it also goes to your Teams chat.',
     'speaking': 'Reading the answer aloud. Hold the button to ask something else.',
     'done': 'Answered. The full answer is in your Teams chat and in History.',
@@ -67,7 +67,7 @@ def wake_label(name, switched_on, enabled, paused, state):
     if not enabled:
         return 'Off until voice can be used (see above).'
     if paused:
-        return 'Paused while you talk or while I answer.'
+        return 'Paused while you talk or while the answer is read aloud.'
     if state == 'waiting':
         return 'Waiting for you to say “' + name + '”'
     if state in voice.MESSAGES:
@@ -203,6 +203,8 @@ class VoiceTalk:
         self.voice_button.state(['!disabled'] if enabled or self.voice_session.listening else ['disabled'])
         wake = SAVE_FAILED if self.voice_wake_state == 'save_failed' else wake_label(
             name, on, enabled, paused, self.voice_wake_state)
+        if wake == text == voice.MESSAGES['no_microphone']:   # Say the long hint once, in the line above.
+            wake = 'Off until the microphone works (see above).'
         switch = 'Answer when I say “' + name + '”'
         if self.voice_listen.get() != on:
             self.voice_listen.set(on)
