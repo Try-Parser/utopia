@@ -23,6 +23,7 @@ from .desktop_learning import learning_error
 from .desktop_org_import import add_profile_import
 from .desktop_controller import ControllerQueue, DesktopController, channel_access_message, companion_style
 from .desktop_scene import CompanionScene
+from .desktop_voice import VoiceTalk
 from .desktop_settings import ReplyBehaviorTab, BehaviorDraft, chat_login_active, quit_status
 from .onboarding import ConnectionActivation
 from .characters import character_code, character_picker, load_pose, POSES
@@ -172,7 +173,7 @@ def clean_character_photo(image):
     return image
 
 
-class Companion(CompanionScene, ReplyBehaviorTab, ConnectionActivation):
+class Companion(CompanionScene, ReplyBehaviorTab, ConnectionActivation, VoiceTalk):
     def __init__(self, root, controller, presence=None, clock=time.monotonic, resume_replies=False):
         # Tk stays on this thread; the background queue never touches widgets.
         import tkinter as tk
@@ -201,15 +202,12 @@ class Companion(CompanionScene, ReplyBehaviorTab, ConnectionActivation):
         self.activation_window = None
         self.activation_close_job = None
         self.activation_signature = None
-        self.animation_job = self.presence_job = self.fade_job = self.poke_job = None
-        self.hover_job = None
-        self.alpha_renderer = None
-        self.alpha_job = None
+        self.animation_job = self.presence_job = self.fade_job = self.poke_job = self.hover_job = None
+        self.alpha_renderer = self.alpha_job = None
         self.alpha_assets = {}
         self.menu_posted = False
         self.animation_started = clock()
-        self.notice_started = None
-        self.reduced_motion = False
+        self.notice_started, self.reduced_motion = None, False
         self.suppress_poke_until = 0
         self.poke_delay = double_click_interval() + 40
         self.scale = max(1, min(root.winfo_fpixels('1i') / 96, 2))
@@ -264,8 +262,7 @@ class Companion(CompanionScene, ReplyBehaviorTab, ConnectionActivation):
         self.character.bind('<Double-Button-1>', self._double_click)
         # Normal desktop presence is character-only. A small contextual badge
         # appears on hover/focus; status belongs in the temporary notification.
-        self.history_button = None
-        self.dock = None
+        self.history_button = self.dock = None
         self.status = tk.Label(root, text='Loading')  # Internal status, never mapped.
         size = int(28*self.scale)
         self.more_button = tk.Canvas(root, name='more_options', width=size, height=size,
@@ -285,6 +282,7 @@ class Companion(CompanionScene, ReplyBehaviorTab, ConnectionActivation):
         self.character.bind('<Motion>', self._hover_changed)
         self.character.bind('<Leave>', self._hover_leave)
         self.menu = tk.Menu(root, tearoff=False)
+        self.menu.add_command(label='Talk', command=self._show_talk)
         self.menu.add_command(label='History    Ctrl+H', command=lambda: self.show_panel('History'))
         self.menu.add_command(label='Settings    Ctrl+,', command=lambda: self.show_panel('Settings'))
         self.menu.add_command(label='Hide    Esc', command=self.hide)
@@ -320,6 +318,7 @@ class Companion(CompanionScene, ReplyBehaviorTab, ConnectionActivation):
         self._presence_tick()
         root.after(100, self._drain)
         root.after(3000, self._refresh)
+        self._start_voice()   # Saying the assistant's name works before the panel is ever opened.
         root.after_idle(self._initialize_alpha)
 
     def _initialize_alpha(self):
@@ -658,7 +657,7 @@ class Companion(CompanionScene, ReplyBehaviorTab, ConnectionActivation):
         tk, ttk = self.tk, self.ttk
         self.panel = tk.Toplevel(self.root)
         self.panel.withdraw()
-        self.panel.title('Teams companion · History and settings')
+        self.panel.title('Teams companion · Talk, history and settings')
         if os.name == 'nt':
             try:
                 self.panel.iconbitmap(str(ICON))
@@ -668,6 +667,7 @@ class Companion(CompanionScene, ReplyBehaviorTab, ConnectionActivation):
         self.panel.bind('<Escape>', lambda event: self.panel.withdraw())
         self.tabs = ttk.Notebook(self.panel)
         self.tabs.pack(fill='both', expand=True, padx=12, pady=12)
+        self._make_voice_bar()   # Above the tabs: 'Hold to talk' and its status line.
         self.history_tab, self.settings_tab = ttk.Frame(self.tabs), ttk.Frame(self.tabs, padding=16)
         self.tabs.add(self.history_tab, text='History')
         self.tabs.add(self.settings_tab, text='Settings')

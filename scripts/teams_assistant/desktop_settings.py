@@ -10,7 +10,7 @@ from .desktop_files import build_file_section, render_file_section
 
 # The reply settings this tab shows (build_local_ai_section adds native_trigger_scope). Everything else in
 # reply_behavior (budgets, allowlists, owner ids, model order) is not on the form and keeps its saved value.
-FORM_TEXT_KEYS = ('display_name', 'role', 'tone', 'length', 'clarification', 'acknowledgement_mode',
+FORM_TEXT_KEYS = ('display_name', 'role', 'assistant_name', 'tone', 'length', 'clarification', 'acknowledgement_mode',
                   'acknowledgement_text', 'acknowledgement_delay', 'memory_turns', 'native_timeout_seconds',
                   'native_workspace')
 FORM_SWITCHES = ('direct_messages', 'group_mentions', 'channel_mentions', 'general_chat', 'acknowledgement',
@@ -113,6 +113,10 @@ class ReplyBehaviorTab:
             ttk.Label(voice, text=label).pack(anchor='w', pady=(6, 4))
             ttk.Entry(voice, textvariable=self.behavior_vars[key]).pack(fill='x')
         ttk.Label(voice, text='Leave your name blank to use your signed-in Microsoft display name. Set your role and tone here, then describe your personality in the reply-style instructions below. Replies stay truthful about automation when asked.', wraplength=500).pack(fill='x', pady=(6, 8))
+        ttk.Label(voice, text='Assistant name').pack(anchor='w', pady=(6, 4))
+        ttk.Entry(voice, textvariable=self.behavior_vars['assistant_name']).pack(fill='x')
+        ttk.Label(voice, text='Say this name to talk to the assistant. Use 1 to 30 letters and spaces.',
+                  wraplength=500).pack(fill='x', pady=(6, 8))
         for key, label in (('tone', 'Tone'), ('length', 'Answer length'), ('clarification', 'When information is missing')):
             ttk.Label(voice, text=label).pack(anchor='w', pady=(8, 4))
             ttk.Combobox(voice, textvariable=self.behavior_vars[key], values=tuple(self.behavior_choices[key]), state='readonly').pack(fill='x')
