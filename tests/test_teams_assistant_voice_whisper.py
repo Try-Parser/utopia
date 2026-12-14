@@ -105,7 +105,7 @@ class Download(Pins):
         self.assertFalse(self.engine.ready())
 
     def test_a_program_file_that_does_not_match_inside_a_matching_zip_is_refused(self):
-        tampered = dict(PROGRAM_BYTES, **{'ggml.dll': b'tampered'})
+        tampered = dict(PROGRAM_BYTES, **{'ggml.dll': b'X' * len(PROGRAM_BYTES['ggml.dll'])})   # Same size.
         archive = bundle(tampered)
         self.served['https://example.test/zip'] = archive
         with mock.patch.object(vw, 'ZIP', pin('whisper-bin-x64.zip', archive, 'https://example.test/zip')):
