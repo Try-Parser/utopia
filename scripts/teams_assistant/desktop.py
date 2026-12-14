@@ -23,7 +23,7 @@ from .desktop_learning import learning_error
 from .desktop_org_import import add_profile_import
 from .desktop_controller import ControllerQueue, DesktopController, channel_access_message, companion_style
 from .desktop_scene import CompanionScene
-from .desktop_settings import ReplyBehaviorTab, BehaviorDraft, chat_login_active
+from .desktop_settings import ReplyBehaviorTab, BehaviorDraft, chat_login_active, quit_status
 from .onboarding import ConnectionActivation
 from .characters import character_code, character_picker, load_pose, POSES
 
@@ -845,7 +845,7 @@ class Companion(CompanionScene, ReplyBehaviorTab, ConnectionActivation):
         if not self.quitting:
             self.quitting = True
             self._stop_visuals()
-            self.status.configure(text="Stopping… Replies are off until you open the app again; you'll get a summary of what came in.")
+            self.status.configure(text=quit_status(self.view))
             if not self.queue.submit('quit'):
                 self.quitting = False
                 self._start_animation()

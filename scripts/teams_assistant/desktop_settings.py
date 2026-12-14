@@ -19,6 +19,15 @@ FORM_SWITCHES = ('direct_messages', 'group_mentions', 'channel_mentions', 'gener
                  'confluence_edits', 'jira_comment_writes', 'jira_issue_writes', 'pr_reviews')
 
 
+def quit_status(view):
+    """The Quit line: it promises the offline summary only while owner briefings are on (default on)."""
+    settings = (view or {}).get('settings') if isinstance(view, dict) else None
+    behavior = settings.get('reply_behavior') if isinstance(settings, dict) else None
+    briefed = not isinstance(behavior, dict) or behavior.get('owner_briefings', True) is not False
+    return ('Stopping… Replies are off until you open the app again' +
+            ("; after 30 minutes or more off, you'll get a summary of what came in." if briefed else '.'))
+
+
 def chat_login_active(view):
     return bool(view.get('login_active') and not view.get('channel_login_active') and not view.get('files_login_active'))
 

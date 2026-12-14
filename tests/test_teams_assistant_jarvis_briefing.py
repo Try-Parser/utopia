@@ -7,7 +7,8 @@ import unittest
 from unittest.mock import patch
 
 from jarvis_harness import OWNER, SAM, JarvisCase, apierror, at
-from teams_assistant import briefing, desktop_supervisor, owner_inbox
+from teams_assistant import briefing, desktop_supervisor, engine_rows, owner_inbox
+from teams_assistant.desktop_settings import quit_status
 
 RUNNING = {'state': 'running', 'pending_recovery': 0, 'pending_events': 0}
 
@@ -142,6 +143,70 @@ class BriefingTests(JarvisCase):
         self.assertIsNone(briefing.record_offline_gap(root, self.store, at(written + 600)))
         value = json.loads(briefing.record_offline_gap(root, self.store, at(written + 7200)))
         self.assertEqual(value['how'], briefing.UNSAID)
+
+    def test_no_b_right_after_a_morning_briefing_read_the_same_window(self):
+        self.coworker_not_sent(minutes_ago=-30)            # 06:30: rejected, already inside the 07:05 morning read.
+        self.now = local_epoch(7, 5)
+        self.assertEqual(self.briefings.step(RUNNING, self.now), 'briefing:2026-12-14:A')
+        self.now += 1
+        self.assertIsNone(self.briefings.step(RUNNING, self.now))   # M1: the B floor is the last attempt of any kind.
+        self.assertEqual(len(self.to_owner()), 1)
+
+    def test_no_b_right_after_an_offline_summary(self):
+        root = Path(self.temp.name)
+        (root / 'status.json').write_text(json.dumps({'stopped_at': at(local_epoch(5, 0)), 'stopped_by': 'quit'}), encoding='utf-8')
+        self.coworker_not_sent(minutes_ago=-30)
+        self.now = local_epoch(8, 0)
+        briefing.record_offline_gap(root, self.store, at(self.now))
+        self.assertTrue(self.briefings.step(RUNNING, self.now).startswith('briefing:offline:'))
+        self.now += 1
+        self.assertIsNone(self.briefings.step(RUNNING, self.now))
+        self.assertEqual(len(self.to_owner()), 1)
+
+    def test_hidden_characters_in_a_briefing_hold_it(self):
+        self.ai.briefing = 'Sam is waiting.\U000E0049\u200b\u202e'
+        self.now = local_epoch(7, 5)
+        key = self.briefings.step(RUNNING, self.now)
+        self.assertEqual((self.slot(key)['state'], self.slot(key)['last_error']), ('rejected', briefing.HELD))
+        self.assertEqual(self.to_owner(), [])
+
+    def test_a_reconnect_inside_two_minutes_waits_for_catch_up_again(self):
+        self.assertIsNone(self.briefings.step(RUNNING, local_epoch(6, 59)))        # Caught up before seven.
+        self.assertIsNone(self.briefings.step({**RUNNING, 'pending_recovery': 3}, local_epoch(7, 0)))   # L1
+        self.assertEqual(self.briefings.step(RUNNING, local_epoch(7, 1)), 'briefing:2026-12-14:A')
+
+    def test_an_unknown_send_settled_inside_the_window_is_reported(self):
+        self.now = local_epoch(6, 0, day=12)                                         # Created two days earlier.
+        engine_rows.insert(self.store, 'owner-send:k', 'chat:samchat', {'kind': 'chat', 'chat_id': 'samchat'}, 'me',
+                           state='sending', reply='The build is fixed.')
+        self.now = local_epoch(6, 30)
+        self.store.update('owner-send:k', 'rejected', last_error=engine_rows.UNKNOWN_OUTCOME)   # L2: settled today.
+        self.now = local_epoch(7, 5)
+        self.briefings.step(RUNNING, self.now)
+        text, = self.to_owner()
+        self.assertIn('Outcome unknown for 1 message(s)', text)
+
+    def test_two_unreported_gaps_lead_with_the_newest_and_read_from_the_first(self):
+        root = Path(self.temp.name)
+        status = root / 'status.json'
+        status.write_text(json.dumps({'stopped_at': at(local_epoch(5, 0)), 'stopped_by': 'quit'}), encoding='utf-8')
+        briefing.record_offline_gap(root, self.store, at(local_epoch(6, 0)))      # Never briefed (quit before catch-up).
+        status.write_text(json.dumps({'stopped_at': at(local_epoch(9, 0)), 'stopped_by': 'pause'}), encoding='utf-8')
+        self.now = local_epoch(10, 0)
+        briefing.record_offline_gap(root, self.store, at(self.now))
+        self.briefings.step(RUNNING, self.now)
+        text, = self.to_owner()
+        self.assertTrue(text.startswith('I was offline from 2026-12-14 09:00 to 2026-12-14 10:00 (Pause).'))   # L3
+        question = [call[0] for call in self.ai.tool_free if 'inbox_messages' in call[2]][-1]
+        self.assertIn('since 2026-12-14 05:00', question)
+
+    def test_the_quit_line_promises_a_summary_only_when_briefings_are_on(self):
+        on = quit_status({'settings': {'reply_behavior': {'owner_briefings': True}}})
+        off = quit_status({'settings': {'reply_behavior': {'owner_briefings': False}}})
+        self.assertIn('summary', on)
+        self.assertNotIn('summary', off)
+        self.assertTrue(off.startswith('Stopping'))
+        self.assertIn('summary', quit_status(None))                                  # Default on, as the worker reads it.
 
 
 class StoppedStatusTests(unittest.TestCase):

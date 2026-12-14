@@ -2,10 +2,12 @@
 
 Triggers, on the worker main thread only when both answer lanes are idle and nothing is queued:
 - A (morning): the first eligible pass on a local date at or after 07:00, once catch-up finished.
-- B (someone needs him): a coworker row created since the last B attempt is Not sent (rejected or draft) and 10+
-  minutes old, and that attempt is 60+ minutes old.
+- B (someone needs him): a coworker row created since the last briefing attempt of any kind is Not sent (rejected or
+  draft) and 10+ minutes old, and the last B attempt is 60+ minutes old.
 - C (offline gap): the worker started 30+ minutes after the last one stopped (record_offline_gap), once caught up.
-Catch-up = a pass that saw the runtime's pending_recovery == 0 and pending_events == 0 after start or wake.
+  Its lead line names the newest gap; an earlier unreported gap only widens the read window ('since').
+Caught up = this pass saw the runtime running with pending_recovery == 0 and pending_events == 0; any other pass (a
+start, a wake, a relay reconnect) means not caught up, so A and C wait for the catch-up to finish.
 
 Each attempt is its own row (INSERT OR IGNORE by slot key, source_id = key, route inbox): a failure rejects it with its
 reason and that slot is never retried. The briefing goes only to the remembered owner chat after a fresh check that it
@@ -18,6 +20,7 @@ import sqlite3
 
 from .formatting import canonical_reply, timestamp, utc
 from .graph import ApiError
+from .lessons import hidden_characters
 from .privacy import contains_sensitive_material, refresh_known_secrets
 from . import engine_rows, owner_inbox, voice_intake
 
@@ -27,7 +30,6 @@ GAP_MINIMUM = 1800
 MORNING_HOUR = 7
 WAITING_SECONDS = 600
 B_SPACING = 3600
-WAKE_SECONDS = 120   # A pass this long after the previous one is a wake: catch-up is awaited again.
 STARTED = 'Briefing started; not finished and not retried'
 NOT_CONFIRMED = 'Owner chat not confirmed as private; no briefing sent'
 HELD = 'Briefing held after its privacy check; nothing sent'
@@ -82,8 +84,8 @@ def _record_offline_gap(root, store, started_at):
         earlier = json.loads(store.get_meta(GAP_KEY) or 'null')
     except ValueError:
         earlier = None
-    since = earlier['from'] if isinstance(earlier, dict) and isinstance(earlier.get('from'), str) else _iso(stopped)
-    value = json.dumps({'from': since, 'to': _iso(start), 'how': how}, sort_keys=True)
+    since = earlier['since'] if isinstance(earlier, dict) and isinstance(earlier.get('since'), str) else _iso(stopped)
+    value = json.dumps({'since': since, 'from': _iso(stopped), 'to': _iso(start), 'how': how}, sort_keys=True)
     with store.db:
         store.db.execute('INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
                          (GAP_KEY, value))
@@ -93,8 +95,8 @@ def _record_offline_gap(root, store, started_at):
 def _gap(store):
     try:
         value = json.loads(store.get_meta(GAP_KEY) or 'null')
-        if isinstance(value, dict) and set(value) == {'from', 'to', 'how'} and all(isinstance(v, str) for v in value.values()):
-            timestamp(value['from']), timestamp(value['to'])
+        if isinstance(value, dict) and set(value) == {'since', 'from', 'to', 'how'} and all(isinstance(v, str) for v in value.values()):
+            timestamp(value['since']), timestamp(value['from']), timestamp(value['to'])
             return value
     except (ValueError, TypeError):
         pass
@@ -105,7 +107,6 @@ class Briefings:
     def __init__(self, assistant):
         self.assistant = assistant
         self.caught_up = False
-        self.last_pass = None
 
     def _owners(self):
         a = self.assistant
@@ -118,12 +119,8 @@ class Briefings:
     def step(self, status, now):
         """One worker pass; returns the attempted slot key or None."""
         a = self.assistant
-        if self.last_pass is not None and now - self.last_pass > WAKE_SECONDS:
-            self.caught_up = False
-        self.last_pass = now
-        if isinstance(status, dict) and status.get('state') == 'running' and status.get('pending_recovery') == 0 \
-                and status.get('pending_events') == 0:
-            self.caught_up = True
+        self.caught_up = (isinstance(status, dict) and status.get('state') == 'running'   # L1: this pass's own status.
+                          and status.get('pending_recovery') == 0 and status.get('pending_events') == 0)
         if not a.behavior.get(SETTING, True) or a.user is None:
             return None
         if a.lanes.jobs or a.lanes.waiting or a.store.pending(1):
@@ -152,14 +149,14 @@ class Briefings:
                 engine_rows.insert(store, morning, 'chat:' + chat['chat_id'], {'kind': 'chat', 'chat_id': chat['chat_id']},
                                    self.assistant.user, state='rejected', last_error=MERGED)
             lead = 'I was offline from %s to %s (%s).' % (_local(gap['from']), _local(gap['to']), gap['how'])
-            return 'briefing:offline:' + gap['to'], gap['from'], lead, True
+            return 'briefing:offline:' + gap['to'], gap['since'], lead, True
         if self.caught_up and local.hour >= MORNING_HOUR and store.get(morning) is None:
             return morning, last_any, '', False
         last_b = self._last('briefing:%:B:%')
         if last_b is not None and now - timestamp(last_b).timestamp() < B_SPACING:
             return None
         owners = tuple(self._owners())
-        floor = last_b or _iso(now - 86400)
+        floor = last_any or _iso(now - 86400)   # M1: rows an A, B or C attempt already read never start a B.
         waiting = store.db.execute(
             '''SELECT 1 FROM messages WHERE created>? AND created<=? AND state IN ('rejected','draft') AND question<>''
                AND source_id NOT LIKE 'briefing:%' AND source_id NOT LIKE 'voice:%' AND source_id NOT LIKE 'owner-send:%'
@@ -204,6 +201,8 @@ class Briefings:
         refresh_known_secrets()
         if contains_sensitive_material(text):
             return SECRET
+        if hidden_characters(text.replace('\n', ' ')):
+            return HELD
         reviewer = getattr(a.ai, 'review_reply_privacy', None)
         if callable(reviewer):
             verdict = reviewer(question, text, (), owner_inbox=True)
@@ -214,9 +213,9 @@ class Briefings:
 
     def _unknown_sends(self, since):
         """L5: approved sends whose outcome stayed unknown are reported, never resent."""
-        count = self.assistant.store.db.execute(
-            "SELECT count(*) FROM messages WHERE source_id LIKE 'owner-send:%' AND created>=? AND last_error=?",
-            (since, engine_rows.UNKNOWN_OUTCOME)).fetchone()[0]
+        count = self.assistant.store.db.execute(   # L2: settled unknown inside the window, whenever it was created.
+            "SELECT count(*) FROM messages WHERE source_id LIKE 'owner-send:%' AND updated>=? AND last_error=?",
+            (timestamp(since).timestamp(), engine_rows.UNKNOWN_OUTCOME)).fetchone()[0]
         return (f'Outcome unknown for {count} message(s) you approved to send; they were not sent again.' if count else '')
 
 
