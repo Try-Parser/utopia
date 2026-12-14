@@ -430,6 +430,78 @@
           "size": 8
         }
       }
+    },
+    "WaveFormat": {
+      "size": 20,
+      "alignment": 4,
+      "fields": {
+        "format_tag": {
+          "offset": 0,
+          "size": 2
+        },
+        "channels": {
+          "offset": 2,
+          "size": 2
+        },
+        "samples_per_second": {
+          "offset": 4,
+          "size": 4
+        },
+        "bytes_per_second": {
+          "offset": 8,
+          "size": 4
+        },
+        "block_align": {
+          "offset": 12,
+          "size": 2
+        },
+        "bits_per_sample": {
+          "offset": 14,
+          "size": 2
+        },
+        "extra_size": {
+          "offset": 16,
+          "size": 2
+        }
+      }
+    },
+    "WaveHeader": {
+      "size": 48,
+      "alignment": 8,
+      "fields": {
+        "data": {
+          "offset": 0,
+          "size": 8
+        },
+        "buffer_length": {
+          "offset": 8,
+          "size": 4
+        },
+        "bytes_recorded": {
+          "offset": 12,
+          "size": 4
+        },
+        "user": {
+          "offset": 16,
+          "size": 8
+        },
+        "flags": {
+          "offset": 24,
+          "size": 4
+        },
+        "loops": {
+          "offset": 28,
+          "size": 4
+        },
+        "next": {
+          "offset": 32,
+          "size": 8
+        },
+        "reserved": {
+          "offset": 40,
+          "size": 8
+        }
+      }
     }
   },
   "source": "Existing actual Windows64 ABI, captured before shared-boundary refactor",

@@ -27,6 +27,7 @@ import wave
 import zipfile
 
 from .owned_process import ProcessOwnershipError, owned_process
+from .win32_types import WAVE_FORMAT_POINTER, WAVE_HEADER_POINTER, WaveFormat, WaveHeader
 
 RATE = 16000
 CHUNK_SECONDS = 0.1
@@ -289,19 +290,9 @@ class Recorder:
         import ctypes
         from ctypes import wintypes
 
-        class WaveFormat(ctypes.Structure):
-            _fields_ = [('wFormatTag', wintypes.WORD), ('nChannels', wintypes.WORD), ('nSamplesPerSec', wintypes.DWORD),
-                        ('nAvgBytesPerSec', wintypes.DWORD), ('nBlockAlign', wintypes.WORD),
-                        ('wBitsPerSample', wintypes.WORD), ('cbSize', wintypes.WORD)]
-
-        class WaveHeader(ctypes.Structure):
-            _fields_ = [('lpData', ctypes.c_void_p), ('dwBufferLength', wintypes.DWORD),
-                        ('dwBytesRecorded', wintypes.DWORD), ('dwUser', ctypes.c_size_t), ('dwFlags', wintypes.DWORD),
-                        ('dwLoops', wintypes.DWORD), ('lpNext', ctypes.c_void_p), ('reserved', ctypes.c_size_t)]
-
         winmm = ctypes.WinDLL('winmm')
-        header_call = (ctypes.c_void_p, ctypes.POINTER(WaveHeader), wintypes.UINT)
-        for name, types in (('waveInOpen', (ctypes.POINTER(ctypes.c_void_p), wintypes.UINT, ctypes.POINTER(WaveFormat),
+        header_call = (ctypes.c_void_p, WAVE_HEADER_POINTER, wintypes.UINT)
+        for name, types in (('waveInOpen', (ctypes.POINTER(ctypes.c_void_p), wintypes.UINT, WAVE_FORMAT_POINTER,
                                             ctypes.c_size_t, ctypes.c_size_t, wintypes.DWORD)),
                             ('waveInPrepareHeader', header_call), ('waveInUnprepareHeader', header_call),
                             ('waveInAddBuffer', header_call), ('waveInStart', (ctypes.c_void_p,)),
@@ -315,7 +306,7 @@ class Recorder:
         try:
             for _ in range(self.BUFFERS):
                 buffer = ctypes.create_string_buffer(size)
-                header = WaveHeader(ctypes.cast(buffer, ctypes.c_void_p), size, 0, 0, 0, 0, None, 0)
+                header = WaveHeader(ctypes.cast(buffer, ctypes.c_void_p).value, size, 0, 0, 0, 0, None, 0)
                 buffers.append(buffer)
                 headers.append(header)
                 winmm.waveInPrepareHeader(handle, ctypes.byref(header), ctypes.sizeof(header))
@@ -326,12 +317,12 @@ class Recorder:
             deadline, index = time.monotonic() + cap, 0
             while not stop.is_set() and time.monotonic() < deadline:
                 header = headers[index]
-                if not header.dwFlags & 1:   # WHDR_DONE
+                if not header.flags & 1:   # WHDR_DONE
                     time.sleep(0.02)
                     continue
-                chunk = ctypes.string_at(buffers[index], header.dwBytesRecorded)
+                chunk = ctypes.string_at(buffers[index], header.bytes_recorded)
                 chunks.append(chunk)
-                header.dwBytesRecorded = 0
+                header.bytes_recorded = 0
                 winmm.waveInAddBuffer(handle, ctypes.byref(header), ctypes.sizeof(header))
                 index = (index + 1) % self.BUFFERS
                 if end is not None and end.done(chunk):
@@ -339,8 +330,8 @@ class Recorder:
             winmm.waveInReset(handle)   # Returns the partly filled buffers, oldest first.
             for offset in range(self.BUFFERS):
                 header = headers[(index + offset) % self.BUFFERS]
-                if header.dwFlags & 1 and header.dwBytesRecorded:
-                    chunks.append(ctypes.string_at(buffers[(index + offset) % self.BUFFERS], header.dwBytesRecorded))
+                if header.flags & 1 and header.bytes_recorded:
+                    chunks.append(ctypes.string_at(buffers[(index + offset) % self.BUFFERS], header.bytes_recorded))
         finally:
             winmm.waveInReset(handle)
             for header in headers:

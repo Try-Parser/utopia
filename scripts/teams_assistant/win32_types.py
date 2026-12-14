@@ -93,15 +93,28 @@ class TrayIconData(c.Structure):
                 ('guid', c.c_byte * 16), ('balloon_icon', HANDLE)]
 
 
+class WaveFormat(c.Structure):   # WAVEFORMATEX for winmm waveIn (voice_whisper.py).
+    _fields_ = [('format_tag', c.c_uint16), ('channels', c.c_uint16), ('samples_per_second', DWORD),
+                ('bytes_per_second', DWORD), ('block_align', c.c_uint16), ('bits_per_sample', c.c_uint16),
+                ('extra_size', c.c_uint16)]
+
+
+class WaveHeader(c.Structure):   # WAVEHDR
+    _fields_ = [('data', HANDLE), ('buffer_length', DWORD), ('bytes_recorded', DWORD), ('user', c.c_size_t),
+                ('flags', DWORD), ('loops', DWORD), ('next', HANDLE), ('reserved', c.c_size_t)]
+
+
 DATA_BLOB_POINTER = c.POINTER(DataBlob)
 MONITOR_INFO_POINTER = c.POINTER(MonitorInfo)
 THREAD_ENTRY_POINTER = c.POINTER(ThreadEntry)
 TRAY_WINDOW_CLASS_POINTER = c.POINTER(TrayWindowClass)
 TRAY_ICON_DATA_POINTER = c.POINTER(TrayIconData)
+WAVE_FORMAT_POINTER = c.POINTER(WaveFormat)
+WAVE_HEADER_POINTER = c.POINTER(WaveHeader)
 JOB_TYPES = (JobExtended, ThreadEntry, THREAD_ENTRY_POINTER)
 LAYOUTS = MappingProxyType({kind.__name__: kind for kind in (
     Point, Size, Rect, DataBlob, MonitorInfo, Blend, BitmapHeader, StartupInput,
-    JobBasic, JobIO, JobExtended, ThreadEntry, TrayWindowClass, TrayIconData)})
+    JobBasic, JobIO, JobExtended, ThreadEntry, TrayWindowClass, TrayIconData, WaveFormat, WaveHeader)})
 
 
 def layout_manifest():

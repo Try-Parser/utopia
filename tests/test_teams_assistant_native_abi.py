@@ -108,7 +108,7 @@ class NativeABIContractTests(unittest.TestCase):
         expected = json.loads((ROOT / 'apps/teams-assistant/native-abi.contract.json').read_text())
         actual = abi.layout_manifest()
         self.assertEqual(1, expected['version'])
-        self.assertEqual(14, len(abi.LAYOUTS))
+        self.assertEqual(16, len(abi.LAYOUTS))
         self.assertEqual(set(expected['layouts']), set(actual['layouts']))
         self.assertEqual(expected['pointer_bytes'], actual['pointer_bytes'])
         for name in expected['layouts']:
