@@ -114,7 +114,8 @@ class ReplyBehaviorTab:
             ttk.Entry(voice, textvariable=self.behavior_vars[key]).pack(fill='x')
         ttk.Label(voice, text='Leave your name blank to use your signed-in Microsoft display name. Set your role and tone here, then describe your personality in the reply-style instructions below. Replies stay truthful about automation when asked.', wraplength=500).pack(fill='x', pady=(6, 8))
         ttk.Label(voice, text='Assistant name').pack(anchor='w', pady=(6, 4))
-        ttk.Entry(voice, textvariable=self.behavior_vars['assistant_name']).pack(fill='x')
+        self.assistant_name_entry = ttk.Entry(voice, textvariable=self.behavior_vars['assistant_name'])
+        self.assistant_name_entry.pack(fill='x')   # The voice bar's 'Change name' focuses it.
         ttk.Label(voice, text='Say this name to talk to the assistant. Use 1 to 30 letters and spaces.',
                   wraplength=500).pack(fill='x', pady=(6, 8))
         for key, label in (('tone', 'Tone'), ('length', 'Answer length'), ('clarification', 'When information is missing')):

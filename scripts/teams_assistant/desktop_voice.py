@@ -115,6 +115,10 @@ class VoiceTalk:
         self.voice_switch = ttk.Checkbutton(name, variable=self.voice_listen, command=self._voice_switch_changed,
                                             text='Answer when I say “' + name_settings(self.view)[0] + '”')
         self.voice_switch.pack(side='left')
+        self.ttk.Style(self.root).configure('VoiceLink.Toolbutton', foreground='#0b57d0', font=('Segoe UI', 9, 'underline'))
+        self.voice_rename = ttk.Button(name, text='Change name', style='VoiceLink.Toolbutton', takefocus=True,
+                                       command=self._voice_change_name)
+        self.voice_rename.pack(side='left', padx=(8, 0), ipady=int(12 * self.scale))   # 44 px target.
         self.voice_wake_status = ttk.Label(name, text='', wraplength=int(330 * self.scale), justify='left')
         self.voice_wake_status.pack(side='left', fill='x', expand=True, padx=(12, 0))
         for sequence, handler in (('<ButtonPress-1>', lambda event: self._voice_press('mouse')),
@@ -165,6 +169,23 @@ class VoiceTalk:
         if self.voice_session.listening:
             self.voice_session.release()
             self._voice_show('stopping')
+
+    def _voice_change_name(self):
+        """Open Reply behavior with the Assistant name field in view and focused, text selected."""
+        self.show_panel('Reply behavior')
+        self.root.after_idle(self._voice_focus_name)
+
+    def _voice_focus_name(self):
+        entry, canvas = self.assistant_name_entry, self.behavior_canvas
+        canvas.update_idletasks()
+        form = (canvas.winfo_children() or [None])[0]   # The scrolled form is the canvas's only child.
+        height = form.winfo_height() if form is not None else 0
+        if height > 0:
+            offset = entry.winfo_rooty() - form.winfo_rooty() - 40
+            canvas.yview_moveto(max(0.0, offset / height))
+        entry.focus_set()
+        entry.select_range(0, 'end')
+        entry.icursor('end')
 
     def _voice_switch_changed(self):
         on = bool(self.voice_listen.get())

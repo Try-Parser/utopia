@@ -1,4 +1,4 @@
-"""Whisper on this PC: pinned one-time download, normalisation, silence end and transcription bounds."""
+"""Whisper on this PC: pinned one-time download, normalisation, silence end, transcription bounds and Change name."""
 from array import array
 from contextlib import contextmanager
 import hashlib
@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import example_organization  # noqa: F401  Installs the neutral example organization profile.
 from teams_assistant import voice, voice_whisper as vw
+from teams_assistant.desktop_voice import VoiceTalk
 
 
 def pin(name, data, url=''):
@@ -224,6 +225,22 @@ class Listen(unittest.TestCase):
         with self.assertRaises(voice.VoiceError) as raised:
             voice.listen(threading.Event(), engine=Broken(), recorder=Recorder())
         self.assertEqual(raised.exception.message, voice.MESSAGES['voice_mismatch'])
+
+
+class ChangeName(unittest.TestCase):
+    def test_change_name_opens_reply_behavior_scrolls_and_focuses_the_name(self):
+        log = []
+        companion = VoiceTalk()
+        companion.show_panel = lambda tab: log.append(('panel', tab))
+        companion.root = SimpleNamespace(after_idle=lambda job: log.append('idle') or job())
+        form = SimpleNamespace(winfo_height=lambda: 1000, winfo_rooty=lambda: 100)
+        companion.behavior_canvas = SimpleNamespace(update_idletasks=lambda: None, winfo_children=lambda: [form],
+                                                    yview_moveto=lambda fraction: log.append(('scroll', fraction)))
+        companion.assistant_name_entry = SimpleNamespace(
+            winfo_rooty=lambda: 440, focus_set=lambda: log.append('focus'),
+            select_range=lambda start, end: log.append(('select', start, end)), icursor=lambda index: None)
+        companion._voice_change_name()
+        self.assertEqual(log, [('panel', 'Reply behavior'), 'idle', ('scroll', 0.3), 'focus', ('select', 0, 'end')])
 
 
 if __name__ == '__main__':
