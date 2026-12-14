@@ -6,6 +6,9 @@ from jarvis_harness import DRAFT, LEE, OWNER, SAM, JarvisCase, apierror, at
 from teams_assistant import owner_send, voice_intake
 from teams_assistant.delivery import ALREADY_ANSWERED
 from teams_assistant.execution_state import remember_scope
+from teams_assistant.formatting import teams_html
+
+PREVIEW = 'To {name} <{email}>:\n\n{text}\n\nReply yes in Teams to send; anything else cancels.'   # The owner-facing wording.
 
 
 class OwnerSendTests(JarvisCase):
@@ -193,6 +196,58 @@ class OwnerSendTests(JarvisCase):
         self.assertFalse(owner_send.record(self.worker, other))   # Two owner aliases: never a second open draft.
         self.assertEqual(owner_send.load(self.store)['preview_key'], row['key'])
         self.assertEqual(self.store.get(other['key'])['last_error'], owner_send.DRAFT_WAITING)
+
+    def edit_draft_text(self, text):
+        """Store writes to the draft text and its stored preview row, kept consistent; Teams still shows the original."""
+        draft = owner_send.load(self.store)
+        with self.store.db:
+            self.store.db.execute('UPDATE metadata SET value=? WHERE key=?',
+                                  (json.dumps({**draft, 'text': text}, sort_keys=True), owner_send.DRAFT_KEY))
+        self.store.update(draft['preview_key'], 'sent', reply=PREVIEW.format(**{**draft, 'text': text}))
+
+    def test_a_stored_preview_that_only_contains_the_draft_is_never_pending(self):
+        row, draft = self.command()
+        shown = PREVIEW.format(**draft)
+        self.store.update(row['key'], 'sent', reply=shown + '\nP.S. added later')
+        self.owner_says('yes')
+        self.assertEqual(self.to_sam(), [])
+        self.assertEqual(self.last_owner_reply(), owner_send.NOTHING_WAITING)
+
+    def test_a_draft_text_cut_to_a_prefix_of_the_preview_never_sends(self):
+        self.command()
+        self.edit_draft_text('The build is fixed now')
+        self.owner_says('yes')
+        self.assertEqual(self.to_sam(), [])
+        self.assertNotEqual(owner_send.load(self.store)['state'], 'sent')
+
+    def test_a_draft_text_extended_with_the_preview_instruction_never_sends(self):
+        self.command()
+        self.edit_draft_text(DRAFT + '\n\nReply yes in Teams')
+        self.owner_says('yes')
+        self.assertEqual(self.to_sam(), [])
+        self.assertNotEqual(owner_send.load(self.store)['state'], 'sent')
+
+    def test_a_multi_line_draft_with_markup_characters_survives_the_teams_html_read_back(self):
+        self.ai.draft = 'Line one: <ok> & fine.\n\nLine two  with  spaces.'
+        row, draft = self.command()
+        preview = self.graph.by_chat['chat'][-1]
+        self.assertEqual(preview['id'], self.store.get(row['key'])['response_id'])
+        preview['body'] = {'contentType': 'html', 'content': teams_html(preview['body']['content'])}
+        self.owner_says('yes')
+        self.assertIn('<ok> & fine', draft['text'])
+        self.assertEqual(self.to_sam(), [draft['text']])
+
+    def test_a_voice_turn_never_uses_up_nothing_waiting(self):
+        self.command()
+        self.owner_says('yes')
+        with self.store.db:
+            self.store.db.execute("INSERT INTO metadata VALUES (?,?)", ('voice-request:1c7e2f3a-4d5e-4f6a-8b9c-1d2e3f4a5b6c',
+                                  json.dumps({'text': 'yes', 'at': at(self.now)})))
+        voice_intake.ingest_requests(self.worker)
+        self.now += 5
+        self.worker.cycle()
+        self.assertEqual(self.owner_says('yes')['reply'], owner_send.NOTHING_WAITING)   # L4 after a voice turn.
+        self.assertEqual(self.to_sam(), [DRAFT])
 
 
 class YesRuleTests(unittest.TestCase):

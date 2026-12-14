@@ -5,7 +5,7 @@ picks one person from 1:1 chats in the store, a tool-free draft is written on la
 and their email goes to his private chat. Only his own "yes", typed in Teams from one of his accounts in that chat and
 newer than the preview message, sends exactly the previewed text, once, into the existing 1:1 chat. Both facts come from
 Graph, never the store: the yes time is the Teams message's own createdDateTime (_source_created), and the preview message
-Graph returns must be the signed-in account's and show "To <name> <<email>>: <text>" of the draft being sent.
+Graph returns must be the signed-in account's and show exactly preview_text() of the draft being sent.
 
 Must stay impossible: a send caused by a coworker, a voice row or any store write; a send without his Teams yes; text
 other than the sent preview showed; group chats, channels, new chats; a second send of one draft; a secret value.
@@ -30,6 +30,11 @@ NOTHING_WAITING = 'Nothing is waiting to send.'
 DRAFT_HELD = 'Draft held: it contained hidden characters or a credential value; nothing sent'
 DRAFT_WAITING = 'Draft held: another draft is waiting for an answer; nothing sent'
 STATES = ('open', 'cancelled', 'sent', 'expired')
+
+
+def preview_text(name, email, text):
+    """The one preview wording: draft(), the stored preview row and the Teams read-back all compare to it whole."""
+    return f"To {name} <{email}>:\n\n{text}\n\nReply yes in Teams to send; anything else cancels."
 
 
 def is_yes(question):
@@ -69,12 +74,12 @@ def _say(assistant, row, text, provider):
 
 
 def pending(store, draft, now):
-    """H3: open, under 15 minutes old, and its preview row is sent and holds the draft text verbatim."""
+    """H3: open, under 15 minutes old, and its preview row is sent and is exactly this draft's preview."""
     if draft is None or draft['state'] != 'open' or not 0 <= now - draft['created'] < DRAFT_SECONDS:
         return False
     preview = store.get(draft['preview_key'])
     return bool(preview and preview['state'] == 'sent' and preview['response_id']
-                and draft['text'] and draft['text'] in (preview['reply'] or ''))
+                and draft['text'] and preview['reply'] == preview_text(draft['name'], draft['email'], draft['text']))
 
 
 def before_classify(assistant, row, provider):
@@ -84,7 +89,8 @@ def before_classify(assistant, row, provider):
     if draft is None or row.get('_owner_private_chat') is not True:
         return None
     recent = 0 <= now - draft['created'] < 2 * DRAFT_SECONDS
-    if draft['state'] != 'open' and not draft['followed'] and row['conversation'] == draft['preview_conversation']:
+    if draft['state'] != 'open' and not draft['followed'] and row['conversation'] == draft['preview_conversation'] \
+            and not voice_intake.is_voice(row):
         _set_state(store, draft, draft['state'], followed=True)   # L4: only his first message after the draft settled.
         return _say(assistant, row, NOTHING_WAITING, provider) if recent and is_yes(row['question']) else None
     if not is_yes(row['question']):
@@ -112,13 +118,13 @@ def _shown(text):
 
 
 def _answers_preview(assistant, row, draft, preview_id):
-    """N5 and H3 from Graph only (read once): the preview message is the signed-in account's own, shows this draft's
-    name, email and text, and the yes message's own Teams time (_source_created, never the stored row) is newer."""
+    """N5 and H3 from Graph only (read once): the preview message is the signed-in account's own, shows exactly this
+    draft's preview (whole text, whitespace aside), and the yes message's own Teams time (_source_created, never the
+    stored row) is newer."""
     try:
         message = assistant.graph.get_chat_message(draft['preview_conversation'][len('chat:'):], preview_id)
-        expected = _shown(f"To {draft['name']} <{draft['email']}>: {draft['text']}")
         return (message.get('id') == preview_id and ((message.get('from') or {}).get('user') or {}).get('id') == assistant.user
-                and expected in _shown(text_body(message))
+                and _shown(text_body(message)) == _shown(preview_text(draft['name'], draft['email'], draft['text']))
                 and timestamp(row.get('_source_created')) > timestamp(message['createdDateTime']))
     except (ApiError, ValueError, TypeError, KeyError, AttributeError):
         return False
@@ -249,7 +255,7 @@ def draft(ai, row, target, provider, tool_free):
         raise owner_inbox.HeldReply(DRAFT_HELD)
     row.update(_owner_send_draft={**target, 'text': text}, _decision='general', _evidence=[], _native=False,
                _tool_free=True, _observed=())
-    return (f"To {target['name']} <{target['email']}>:\n\n{text}\n\nReply yes in Teams to send; anything else cancels.",
+    return (preview_text(target['name'], target['email'], text),
             getattr(result, 'provider', None) if getattr(result, 'provider', None) in ('codex', 'claude') else provider)
 
 
