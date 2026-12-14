@@ -127,6 +127,9 @@ class _Text(HTMLParser):
             self.parts.append(data)
 
 
+TEXT_LIMIT=6000   # text_body keeps at most this many characters.
+
+
 def text_body(message):
     body=message.get('body',{})
     content=body.get('content','') if isinstance(body,dict) else ''
@@ -134,5 +137,5 @@ def text_body(message):
         return ''
     if body.get('contentType')=='html':
         parser=_Text();parser.feed(content);content=''.join(parser.parts)
-        if parser.preserve_whitespace:return content[:6000]
-    return re.sub(r'[ \t]+',' ',content).strip()[:6000]
+        if parser.preserve_whitespace:return content[:TEXT_LIMIT]
+    return re.sub(r'[ \t]+',' ',content).strip()[:TEXT_LIMIT]

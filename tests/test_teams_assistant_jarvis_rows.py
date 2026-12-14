@@ -54,6 +54,14 @@ class EngineRowTests(JarvisCase):
         own = engine_rows.own_ids(self.store, 'chat:chat', self.graph.by_chat['chat'], 'me')
         self.assertEqual(own, {'landed'})
 
+    def test_a_long_unknown_outcome_message_that_landed_is_still_the_bots_own(self):
+        text = ' '.join('word%d,' % number for number in range(1200))             # Over the 6000 characters Graph text keeps.
+        key = self.briefing_sending(text)
+        self.store.update(key, 'rejected', last_error=engine_rows.UNKNOWN_OUTCOME)
+        self.graph.say('chat', 'landed', 'me', self.now + 2, text)
+        self.graph.say('chat', 'cut', 'me', self.now + 3, text[:3000])            # A shorter text is not a prefix match.
+        self.assertEqual(engine_rows.own_ids(self.store, 'chat:chat', self.graph.by_chat['chat'], 'me'), {'landed'})
+
     def test_graph_ids_with_engine_prefixes_are_never_ingested(self):
         self.graph.say('chat', 'voice:' + REQUEST, OWNER, self.now + 1, 'reply to Sam that hi')
         self.graph.say('chat', 'owner-send:x', OWNER, self.now + 1, 'yes')
@@ -128,6 +136,18 @@ class VoiceTests(JarvisCase):
         self.assertEqual((row['state'], row['last_error']), ('rejected', voice_intake.NOT_PRIVATE))
         self.assertEqual(voice_intake.voice_reply(self.store.db, REQUEST), {'state': 'not_sent', 'text': None})
         self.assertEqual(voice_intake.read_voice_reply(self.store.db, REQUEST), '')
+
+    def test_a_voice_answer_with_hidden_characters_is_held(self):
+        self.ai.investigate = lambda q, knowledge, history=(), **inputs: (
+            {'decision': 'general', 'reply': 'Noted.\u200b\u202e', 'source_ids': []}, [])
+        self.request()
+        voice_intake.ingest_requests(self.worker)
+        posted = len(self.graph.posted)
+        self.now += 5
+        self.worker.cycle()
+        row = self.row('voice:' + REQUEST)
+        self.assertEqual((row['state'], row['last_error']), ('rejected', voice_intake.HELD))
+        self.assertEqual(len(self.graph.posted), posted)
 
 
 if __name__ == '__main__':

@@ -8,12 +8,13 @@ Delivery of these rows: the exact posted text is stored as `reply` before the PO
 restart (`sending` -> `uncertain`) an engine-made row with no exact match stays `uncertain` until sending_at + 600 s,
 then becomes `rejected` with UNKNOWN_OUTCOME, its reply kept. Never resent, so a conversation is never blocked for good.
 A self message whose text equals the stored reply of an engine-made row of the same conversation is the bot's own, in
-any state: own_ids keeps it out of context reads and out of the owner's manual-reply check.
+any state: own_ids keeps it out of context reads and out of the owner's manual-reply check. Graph text is cut at
+TEXT_LIMIT characters, so a message of that length matches a reply that starts with it.
 """
 from datetime import datetime, timezone
 import json
 
-from .formatting import text_body, utc
+from .formatting import TEXT_LIMIT, text_body, utc
 from .lessons import normalized
 
 PREFIXES = ('briefing:', 'voice:', 'owner-send:')
@@ -92,4 +93,10 @@ def own_ids(store, conversation, messages, user):
            AND (source_id LIKE 'briefing:%' OR source_id LIKE 'voice:%' OR source_id LIKE 'owner-send:%')
            ORDER BY updated DESC LIMIT ?''', (conversation, MAX_OWN_ROWS))}
     replies.discard('')
-    return {item['id'] for item in candidates if normalized(text_body(item) or '') in replies}
+    owned = set()
+    for item in candidates:
+        body = text_body(item) or ''
+        shown = normalized(body)
+        if shown and (shown in replies or len(body) >= TEXT_LIMIT and any(reply.startswith(shown) for reply in replies)):
+            owned.add(item['id'])
+    return owned

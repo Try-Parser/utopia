@@ -51,6 +51,13 @@ def voice_text(row):
     return posted_text(row)
 
 
+def voice_held(row,text):
+    """A voice answer goes to the owner unseen by any draft review: hidden characters hold it (like a briefing)."""
+    from .voice_intake import is_voice
+    from .lessons import hidden_characters
+    return is_voice(row) and hidden_characters(text.replace('\n',' '))
+
+
 def natural_acknowledgement(question,suggestion,recent,config):
     """The classifier's own short progress note, used once per conversation; only shape and secrets are checked."""
     def key(text):return re.sub(r'\W+',' ',text.casefold()).strip()
@@ -428,6 +435,9 @@ class Delivery:
             self.store.update(row['key'],'rejected',reply=None,reply_route='blocked',privacy_digest=None,next_attempt=0,
                               last_error=owner_inbox.SENT_SECRET)
             return
+        if voice_held(row,text):
+            from .voice_intake import HELD
+            self.store.update(row['key'],'rejected',reply=None,next_attempt=0,last_error=HELD);return
         self.store.update(row['key'],'sending',sending_at=self.clock(),**({'reply':text} if text!=row['reply'] else {}))
         try:
             if destination['kind']=='chat' and engine_rows.engine_made(row):

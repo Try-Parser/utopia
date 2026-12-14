@@ -31,6 +31,7 @@ MAX_PER_PASS = 5
 MAX_AGE_SECONDS = 600   # A request the worker did not reach within ten minutes is dropped, never answered late.
 _UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
 NOT_PRIVATE = 'Voice request: conversation is no longer the owner private chat'
+HELD = 'Voice answer held: it contained hidden characters; nothing sent'
 
 
 def is_voice(row):
