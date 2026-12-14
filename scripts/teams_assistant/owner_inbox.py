@@ -230,6 +230,35 @@ def note_owner_chat(store, flag, destination, row):
     return flag
 
 
+def find_owner_chat(assistant):
+    """With no remembered owner chat, find it from fresh Graph: 'found', 'none', 'several' or 'unavailable'.
+
+    The owner chat is the one 1:1 chat whose fresh members are exactly the signed-in account and one of his other
+    accounts (owner_private_chat, the engine's own rule). It is written through note_owner_chat only when exactly one
+    chat matches; none, several or any failed Graph read writes nothing.
+    """
+    from .graph import ApiError
+    user, owners = assistant.user, assistant.behavior.get('native_owner_user_ids', ())
+    if not _owners(user, owners):
+        return 'none'
+    found = []
+    try:
+        for chat in assistant.graph.chats():
+            if not isinstance(chat, dict) or chat.get('chatType') != 'oneOnOne' or not isinstance(chat.get('id'), str):
+                continue
+            allowed = assistant._trusted_members(chat['id'], refresh=True)
+            others = set(allowed) - {user}
+            if len(others) == 1 and owner_private_chat(chat, allowed, next(iter(others)), user, owners):
+                found.append((chat['id'], next(iter(others))))
+    except ApiError:
+        return 'unavailable'
+    if len(found) != 1:
+        return 'several' if found else 'none'
+    (chat_id, alias), = found
+    note_owner_chat(assistant.store, True, {'kind': 'chat', 'chat_id': chat_id}, {'sender': alias, 'sender_name': ''})
+    return 'found'
+
+
 def owner_chat(store):
     """The remembered owner chat {chat_id, alias, name}, or None; never a fallback chat."""
     try:

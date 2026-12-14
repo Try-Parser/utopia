@@ -36,6 +36,11 @@ HELD = 'Briefing held after its privacy check; nothing sent'
 SECRET = 'Briefing held: it contained a credential value; nothing sent'
 UNAVAILABLE = 'Briefing could not be written; not retried'
 MERGED = 'Merged into the offline summary'
+FIND_SECONDS = 300   # A missing owner chat is searched for at the first pass, then at most every five minutes.
+FIND_LOG = {'found': 'Owner private chat found from Teams; voice and briefings can use it.',
+            'none': 'Owner private chat not found: no 1:1 chat holds only this account and one of its other accounts.',
+            'several': 'Owner private chat not chosen: more than one 1:1 chat matches; nothing remembered.',
+            'unavailable': 'Owner private chat search failed: Teams did not answer; it is searched again later.'}
 BRIEF_QUESTION = ('Brief the owner on the messages other people sent him since {since}: who wrote, what they need, and '
                   'which are answered and which are still waiting.')
 HOW = {'quit': 'Quit', 'pause': 'Pause'}
@@ -107,6 +112,21 @@ class Briefings:
     def __init__(self, assistant):
         self.assistant = assistant
         self.caught_up = False
+        self.find_at = self.find_outcome = None
+
+    def find_owner_chat(self, now):
+        """Worker start and later passes with no remembered owner chat: fresh Graph search, at most every FIND_SECONDS."""
+        a = self.assistant
+        if a.user is None or owner_inbox.owner_chat(a.store) is not None:
+            return None
+        if self.find_at is not None and now - self.find_at < FIND_SECONDS:
+            return None
+        self.find_at = now
+        outcome = owner_inbox.find_owner_chat(a)
+        if outcome != self.find_outcome:
+            print('Teams assistant: ' + FIND_LOG[outcome], flush=True)   # One line per outcome change, no ids.
+        self.find_outcome = outcome
+        return outcome
 
     def _owners(self):
         a = self.assistant
@@ -220,9 +240,10 @@ class Briefings:
 
 
 def worker_pass(briefings, status):
-    """Every worker pass, main thread: queue voice requests, then at most one briefing. Never stops replies."""
+    """Every worker pass, main thread: find a missing owner chat, queue voice requests, then at most one briefing."""
     assistant = briefings.assistant
-    for name, step, message in (('voice', lambda: voice_intake.ingest_requests(assistant), 'Voice requests unavailable'),
+    for name, step, message in (('owner_chat', lambda: briefings.find_owner_chat(assistant.clock()), 'Owner chat search unavailable'),
+                                ('voice', lambda: voice_intake.ingest_requests(assistant), 'Voice requests unavailable'),
                                 ('briefing', lambda: briefings.step(status, assistant.clock()), 'Owner briefing unavailable')):
         try:
             step()
