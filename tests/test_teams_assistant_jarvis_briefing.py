@@ -83,8 +83,8 @@ class BriefingTests(JarvisCase):
         self.coworker_not_sent(minutes_ago=15)
         key = self.briefings.step(busy, self.now)
         self.assertEqual(key, 'briefing:2026-12-14:B:06')
-        self.coworker_not_sent(minutes_ago=11, source='w2')
         self.now += 1800
+        self.coworker_not_sent(minutes_ago=11, source='w2')   # Written after that attempt: the hour still holds.
         self.assertIsNone(self.briefings.step(busy, self.now))
         self.now += 1900
         self.coworker_not_sent(minutes_ago=12, source='w3')

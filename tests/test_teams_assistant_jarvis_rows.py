@@ -64,6 +64,18 @@ class EngineRowTests(JarvisCase):
         self.assertEqual(teams_message_link({'kind': 'chat', 'chat_id': 'chat'}, 'voice:' + REQUEST), '')
 
 
+class InsertTests(JarvisCase):
+    def test_a_slot_row_is_created_once_and_never_overwritten(self):
+        chat = {'kind': 'chat', 'chat_id': 'chat'}
+        self.assertTrue(engine_rows.insert(self.store, 'briefing:d:A', 'chat:chat', chat, 'me', state='rejected', last_error='first'))
+        self.assertFalse(engine_rows.insert(self.store, 'briefing:d:A', 'chat:chat', chat, 'me', state='sending', reply='again'))
+        saved = self.store.get('briefing:d:A')   # M3: the first attempt stands.
+        self.assertEqual((saved['state'], saved['last_error'], saved['reply'], saved['source_id']),
+                         ('rejected', 'first', None, 'briefing:d:A'))
+        with self.assertRaises(ValueError):
+            engine_rows.insert(self.store, 'other:x', 'chat:chat', chat, 'me', state='sending')
+
+
 class VoiceTests(JarvisCase):
     def setUp(self):
         super().setUp()

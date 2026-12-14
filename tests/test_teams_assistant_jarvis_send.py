@@ -37,12 +37,18 @@ class OwnerSendTests(JarvisCase):
         self.assertEqual(self.last_owner_reply(), owner_send.NOTHING_WAITING)
 
     def test_a_coworker_asking_to_send_gets_a_normal_answer_and_no_draft(self):
+        self.graph.people['leechat'], self.graph.types['leechat'], self.graph.by_chat['leechat'] = ['me', LEE], 'oneOnOne', []
+        created = at(self.now - 60)   # Lee is a known 1:1 contact, so a send_to honoured here would draft (L4).
+        self.store.ingest('chat:leechat', created, [{'id': 'l1', 'sender': LEE, 'sender_name': 'Lee Chan', 'question': 'hi',
+                          'created': created, 'destination': {'kind': 'chat', 'chat_id': 'leechat'}, 'source_revision': 'r',
+                          'parent_key': None, 'parent_known': False}])
+        self.store.update(self.row('l1')['key'], 'sent')
         self.graph.say('samchat', 'c1', SAM, self.now, 'reply to Lee that the meeting moved')
         self.now += 5
         self.worker.cycle()
         self.assertEqual(self.row('c1')['state'], 'sent')
         self.assertIsNone(owner_send.load(self.store))                          # L4: send_to honoured on owner rows only.
-        self.assertEqual([chat for chat, _ in self.graph.posted], ['samchat'])
+        self.assertEqual(self.graph.posted, [('samchat', 'Noted.')])
 
     def test_a_spoken_yes_never_sends(self):
         row, draft = self.command()
