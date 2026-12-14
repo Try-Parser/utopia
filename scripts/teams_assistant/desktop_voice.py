@@ -24,6 +24,7 @@ NO_CHAT = ('Voice is off until you send the assistant one message in Teams from 
 PHASES = {
     'starting': 'Getting the microphone ready… keep holding.',
     'stopping': 'Got it. Working out what you said…',
+    'preparing': 'Getting voice ready (one-time download)…',
     'listening': 'Listening… speak now, then let go (up to 30 seconds).',
     'wake': 'Listening… ask your question. I send it when you stop talking.',
     'asked': 'Asked. Waiting for the answer; it also goes to your Teams chat.',
@@ -33,8 +34,9 @@ PHASES = {
     'no_answer': 'The assistant didn’t answer this by voice. History shows why.',
     'still_waiting': 'No answer yet. It will arrive in your Teams chat.',
 }
-BUSY_PHASES = ('starting', 'listening', 'stopping', 'wake', 'heard', 'asked', 'speaking')
-PAUSE_PHASES = ('starting', 'listening', 'stopping', 'speaking')   # The name child must not hear these.
+BUSY_PHASES = ('starting', 'listening', 'stopping', 'preparing', 'wake', 'heard', 'asked', 'speaking')
+# The name child must not hear these ("Yes?", the question, "On it." and the answer are on the speakers or mic).
+PAUSE_PHASES = ('starting', 'listening', 'stopping', 'preparing', 'wake', 'heard', 'speaking')
 SAVE_FAILED = 'Couldn’t save this switch. Try again.'
 
 
@@ -249,16 +251,10 @@ class VoiceTalk:
             self.voice_wake_state = 'waiting' if kind == 'waiting' else 'starting'
         elif kind == 'error':
             self.voice_wake_state = event[1]
-        elif kind == 'wake':
-            _chime()
-            self.presence.activity()
+        elif kind == 'wake' and not self.voice_session.listening and self.voice_session.press(wake=True):
+            self.presence.activity()   # The session says "Yes?" (the chime only if that fails), then records.
             self._voice_show('wake')
             self._notify(PHASES['wake'], ('voice-wake', self.clock()))
-        elif kind == 'question':
-            if not self.voice_session.listening and self.voice_session.press(heard=event[1]):
-                self.presence.activity()
-        elif kind == 'nothing' and self.voice_phase == 'wake':
-            self._voice_show('nothing', 'I didn’t catch a question. Say the name again, then ask.')
 
     def _voice_event(self, event):
         kind = event[0]
@@ -274,6 +270,8 @@ class VoiceTalk:
         elif kind == 'error':
             self._voice_button_idle()
             self._voice_show('error', event[1])
+        elif event == ('nothing', 'wake'):
+            self._voice_show('nothing', 'I didn’t catch a question. Say the name again, then ask.')
         else:
             if kind in ('nothing', 'no_answer', 'still_waiting', 'done'):
                 self._voice_button_idle()
@@ -285,11 +283,3 @@ class VoiceTalk:
             self.voice_button.state(['!pressed'])
             self.voice_button.configure(text='Hold to talk')
 
-
-def _chime():
-    """A short system sound after the name, so the owner knows to ask; nothing when sounds are unavailable."""
-    try:
-        import winsound
-        winsound.MessageBeep(winsound.MB_ICONASTERISK)
-    except (ImportError, RuntimeError, AttributeError):
-        pass

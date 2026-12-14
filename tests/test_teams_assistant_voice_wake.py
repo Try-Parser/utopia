@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import example_organization  # noqa: F401  Installs the neutral example organization profile.
 from teams_assistant import behavior, desktop_voice, voice, voice_wake
 from teams_assistant.desktop_voice import PHASES, name_settings, wake_label
-from test_teams_assistant_voice import FakeChild, make_companion, spawner
+from test_teams_assistant_voice import FakeChild, drain, make_companion, spawner
 
 RUNNING = {'active': True, 'fresh': True, 'label': 'Listening',
            'settings': {'reply_behavior': {'assistant_name': 'Friday', 'listen_for_name': True}}}
@@ -47,7 +47,8 @@ class WakeScript(unittest.TestCase):
         self.assertIn('GrammarBuilder', script)
         self.assertIn("$filler.Name = 'filler'", script)
         self.assertIn('$engine.LoadGrammar($filler)', script)   # Without the filler, chatter is forced onto the name.
-        self.assertIn("if ($confidence -lt 0.5) { continue }", script)
+        self.assertIn("if ($confidence -ge 0.5) { Say @{wake=$confidence} }", script)
+        self.assertNotIn('question', script)   # SAPI only spots the name; Whisper hears the question.
         self.assertIn('SetInputToDefaultAudioDevice()', script)
         for remote in ('Windows.Media', 'http', 'Azure', 'SetInputToWaveFile', 'Out-File', 'Set-Content'):
             self.assertNotIn(remote, script)
@@ -85,13 +86,12 @@ class AssistantNameSetting(unittest.TestCase):
 
 
 class Keeper(unittest.TestCase):
-    def test_ready_name_and_question_reach_the_panel(self):
-        child = child_saying({'ready': True}, {'wake': 0.9}, {'question': 'what is new\u200b'})
+    def test_ready_and_the_name_reach_the_panel(self):
+        child = child_saying({'wake': 0.9}, {'ready': True}, {'question': 'ignored'}, {'wake': 0.9})
         listener = voice_wake.WakeListener(spawn=spawner(child, []), backoff=(0.01,))
         try:
             listener.want('Friday')
-            self.assertEqual(events_until(listener, 'question'),
-                             [('waiting', 'Friday'), ('wake',), ('question', 'what is new')])
+            self.assertEqual(events_until(listener, 'wake'), [('waiting', 'Friday'), ('wake',)])   # Not before ready.
             listener.want(None)
             self.assertEqual(events_until(listener, 'off'), [('off',)])
         finally:
@@ -111,15 +111,16 @@ class Keeper(unittest.TestCase):
         finally:
             listener.close()
 
-    def test_no_question_after_the_name_ends_the_child(self):
+    def test_the_child_keeps_running_after_the_name_until_the_desktop_stops_it(self):
         child = child_saying({'ready': True}, {'wake': 0.9})
-        with mock.patch.object(voice_wake, 'QUESTION_TIMEOUT', 0.1):
-            listener = voice_wake.WakeListener(spawn=spawner(child, []), backoff=(5,))
-            try:
-                listener.want('Jarvis')
-                self.assertEqual(events_until(listener, 'error')[-1], ('error', 'speech_failed'))
-            finally:
-                listener.close()
+        listener = voice_wake.WakeListener(spawn=spawner(child, []), backoff=(5,))
+        try:
+            listener.want('Jarvis')
+            events_until(listener, 'wake')
+            time.sleep(0.3)
+            self.assertTrue(listener.events.empty())   # No timeout error: voice.py owns the question now.
+        finally:
+            listener.close()
 
     def test_a_permanent_failure_is_not_retried_until_the_wish_changes(self):
         record = []
@@ -157,10 +158,10 @@ class Switch(unittest.TestCase):
         companion._voice_render()
         self.assertEqual(companion.voice_wake_status.text, 'Waiting for you to say “Friday”')
         self.assertEqual(companion.voice_switch.text, 'Answer when I say “Friday”')
-        for phase in ('starting', 'listening', 'stopping', 'speaking'):
-            companion._voice_show(phase)
+        for phase in ('starting', 'listening', 'stopping', 'preparing', 'wake', 'heard', 'speaking'):
+            companion._voice_show(phase)   # "Yes?", the question, "On it." and the answer: the child must not hear them.
             self.assertIsNone(companion.wants[-1], phase)
-        companion._voice_show('wake')   # Recording the question after the name: keep the child.
+        companion._voice_show('asked')   # Waiting for the answer: the name works again.
         self.assertEqual(companion.wants[-1], 'Friday')
         companion.view = {**RUNNING, 'label': 'Stopped', 'active': False}
         companion._voice_render()
@@ -175,18 +176,21 @@ class Switch(unittest.TestCase):
         companion._voice_render()
         self.assertIsNone(companion.wants[-1])
 
-    def test_name_then_question_is_asked_without_a_new_recording(self):
+    def test_the_name_starts_a_spoken_wake_turn(self):
         companion, session = make_companion(RUNNING)
-        with mock.patch.object(desktop_voice, '_chime') as chime:
-            companion._voice_wake_event(('wake',))
-        chime.assert_called_once()
+        companion._voice_wake_event(('wake',))
+        self.assertEqual(session.heard, [True])   # press(wake=True): the session says "Yes?" and records.
         self.assertEqual((companion.voice_phase, companion.voice_status.text), ('wake', PHASES['wake']))
-        companion._voice_wake_event(('question', 'what is new'))
-        self.assertEqual(session.heard, ['what is new'])
+        self.assertIsNone(companion.wants[-1])
+        companion._voice_event(('nothing', 'wake'))
+        self.assertEqual(companion.voice_status.text, 'I didn’t catch a question. Say the name again, then ask.')
+        session.listening = True   # Holding the button: the name is ignored.
+        companion._voice_wake_event(('wake',))
+        self.assertEqual(session.heard, [True])
 
     def test_an_unexpected_voice_failure_ends_the_pause(self):
         companion, _ = make_companion(RUNNING)
-        session = voice.VoiceSession(lambda: 'store', listen=lambda release, on_ready: (_ for _ in ()).throw(
+        session = voice.VoiceSession(lambda: 'store', listen=lambda release, on_ready, **options: (_ for _ in ()).throw(
             RuntimeError('unexpected')))
         companion.voice_session = session
         companion._voice_show('starting')
@@ -223,19 +227,48 @@ class Switch(unittest.TestCase):
 
 
 class SpokenQuestion(unittest.TestCase):
-    def test_a_heard_question_skips_recording_and_speaking_waits_for_the_name_listener(self):
-        spoken, started = [], []
-        session = voice.VoiceSession(lambda: 'store', listen=lambda release, on_ready: self.fail('recorded'),
-                                     queue_request=lambda path, text: 'r1', read_reply=lambda path, request: 'Done.',
-                                     speak=lambda text, stop: spoken.append(time.monotonic()), poll_seconds=0.01,
-                                     speak_delay=0.2)
-        started.append(time.monotonic())
-        self.assertTrue(session.press(heard='what is new'))
+    def make(self, heard, speak=None):
+        spoken, calls = [], {'listened': 0, 'queued': [], 'chimes': 0}
+
+        def question(stop, on_prepare):
+            calls['listened'] += 1
+            calls['heard_at'] = time.monotonic()
+            return heard
+
+        def chime():
+            calls['chimes'] += 1
+        session = voice.VoiceSession(lambda: 'store', listen=lambda release, on_ready, **options: self.fail('held'),
+                                     listen_question=question, chime=chime,
+                                     queue_request=lambda path, text: calls['queued'].append(text) or 'r1',
+                                     read_reply=lambda path, request: 'Done.', poll_seconds=0.01, speak_delay=0.2,
+                                     speak=speak or (lambda text, stop: spoken.append((text, time.monotonic()))))
+        return session, spoken, calls
+
+    def test_the_name_gets_yes_then_the_question_then_on_it_then_the_answer(self):
+        session, spoken, calls = self.make('what is new')
+        started = time.monotonic()
+        self.assertTrue(session.press(wake=True))
         self.assertFalse(session.listening)
-        deadline = time.monotonic() + 3
-        while not spoken and time.monotonic() < deadline:
-            time.sleep(0.01)
-        self.assertGreaterEqual(spoken[0] - started[0], 0.2)
+        kinds = [event[0] for event in drain(session, ('done',))]
+        self.assertEqual(kinds, ['stopping', 'heard', 'asked', 'answer', 'speaking', 'done'])
+        self.assertEqual([text for text, _ in spoken], [voice.SAY_READY, voice.SAY_QUEUED, 'Done.'])
+        self.assertGreaterEqual(spoken[0][1] - started, 0.2)       # The name listener stops before "Yes?".
+        self.assertLessEqual(spoken[0][1], calls['heard_at'])     # "Yes?" before the question is recorded.
+        self.assertEqual((calls['queued'], calls['chimes']), (['what is new'], 0))
+
+    def test_nothing_usable_is_answered_with_sorry_and_nothing_is_asked(self):
+        session, spoken, calls = self.make('')
+        session.press(wake=True)
+        self.assertEqual(drain(session, ('nothing',))[-1], ('nothing', 'wake'))
+        self.assertEqual(([text for text, _ in spoken], calls['queued']), ([voice.SAY_READY, voice.SAY_SORRY], []))
+
+    def test_the_chime_stands_in_only_when_speaking_fails(self):
+        def broken(text, stop):
+            raise voice.VoiceError('no_speaker')
+        session, _, calls = self.make('what is new', speak=broken)
+        session.press(wake=True)
+        drain(session, ('error', 'done'))
+        self.assertEqual((calls['chimes'], calls['listened'], calls['queued']), (2, 1, ['what is new']))
 
 
 if __name__ == '__main__':

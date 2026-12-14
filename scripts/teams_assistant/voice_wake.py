@@ -1,11 +1,11 @@
-"""Listen for the assistant's name (reply_behavior.assistant_name, default "Jarvis"), offline, and hand the question that follows to voice.py.
+"""Listen for the assistant's name (reply_behavior.assistant_name, default "Jarvis"), offline; voice.py takes over after it.
 
 A Windows PowerShell 5.1 child runs .NET System.Speech with three grammars at once: the name alone, the name
-followed by free dictation (name and question in one breath), and plain dictation as a filler that soaks up
-speech without the name so chatter is not forced onto it. Only a name whose own words reach WAKE_CONFIDENCE
-counts. After the name alone, the next dictation phrase within CAPTURE_SECONDS is the question (no grammar switch,
-so no audio is lost between the name and the question).
-Nothing is recorded to disk or sent anywhere; the child prints only the accepted question text.
+followed by free dictation, and plain dictation as a filler that soaks up speech without the name so chatter is
+not forced onto it. Only a name whose own words reach WAKE_CONFIDENCE counts. SAPI only spots the name: the
+desktop then stops this child, says "Yes?" and records the question for Whisper (voice.py). Words said in the same
+breath as the name are not kept (named residual: say the name, wait for "Yes?", then ask).
+Nothing is recorded to disk or sent anywhere; the child prints only that the name was heard.
 The listener thread restarts a child that dies, with backoff, and stops it whenever the desktop says so (switch
 off, replies stopped, Hold to talk held, an answer being spoken, the app quitting).
 """
@@ -16,13 +16,11 @@ import time
 
 from .behavior import ASSISTANT_NAME
 from .owned_process import ProcessOwnershipError, owned_process
-from .voice import MAX_REQUEST_CHARS, MIN_CONFIDENCE, _json_line, _pipe_lines, clean_text, powershell_command
+from .voice import _json_line, _pipe_lines, powershell_command
 
 DEFAULT_NAME = 'Jarvis'
 WAKE_CONFIDENCE = 0.5     # Name words scored 0.88-0.89; chatter and 3 min of room noise never matched the name.
-CAPTURE_SECONDS = 8       # Silence allowed after the name alone before giving up.
 READY_TIMEOUT = 20
-QUESTION_TIMEOUT = 40     # After the name: a question (or 'nothing') must arrive within this time.
 BACKOFF = (2, 5, 15, 30, 60)
 STABLE_SECONDS = 120      # A child that ran this long resets the backoff.
 PERMANENT = ('no_speech', 'no_recognizer')   # A restart cannot help: wait until want() changes.
@@ -56,39 +54,20 @@ function Name-Confidence($result) {
   for ($i = 0; $i -lt $nameWords; $i++) { $low = [Math]::Min($low, $result.Words[$i].Confidence) }
   $low
 }
-function Rest-Of($result, $first) {
-  $words = @(); for ($i = $first; $i -lt $result.Words.Count; $i++) { $words += $result.Words[$i].Text }
-  ($words -join ' ').Trim()
-}
 try { Load-Wake; __INPUT__ } catch { Say @{error='no_microphone'}; exit 4 }
 $null = Register-ObjectEvent -InputObject $engine -EventName SpeechRecognized -SourceIdentifier heard
 $null = Register-ObjectEvent -InputObject $engine -EventName RecognizeCompleted -SourceIdentifier done
 $engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
 Say @{ready=$true; recognizer=$engine.RecognizerInfo.Id}
-$awaiting = $null   # After the name alone: the time it was heard; the next dictation phrase is the question.
 while ($true) {
-  if ($awaiting -ne $null -and ((Get-Date) - $awaiting).TotalSeconds -gt __CAPTURE__) { $awaiting = $null; Say @{nothing=$true} }
   $item = Wait-Event -Timeout 1
   if ($item -eq $null) { continue }
   Remove-Event -EventIdentifier $item.EventIdentifier
   if ($item.SourceIdentifier -eq 'done') { Say @{ended=$true}; exit 5 }
   $result = $item.SourceEventArgs.Result
-  if ($result.Grammar.Name -eq 'filler') {
-    if ($awaiting -ne $null -and $result.Confidence -ge __ASK__ -and $result.Text.Trim()) {
-      $awaiting = $null; Say @{question=$result.Text.Trim()}
-    }
-    continue
-  }
+  if ($result.Grammar.Name -eq 'filler') { continue }
   $confidence = Name-Confidence $result
-  if ($confidence -lt __WAKE__) { continue }
-  $rest = Rest-Of $result $nameWords
-  if ($result.Grammar.Name -eq 'ask' -and $rest) {
-    $awaiting = $null
-    if ($result.Confidence -ge __ASK__) { Say @{question=$rest; wake=$confidence} } else { Say @{nothing=$true} }
-    continue
-  }
-  $awaiting = Get-Date
-  Say @{wake=$confidence}
+  if ($confidence -ge __WAKE__) { Say @{wake=$confidence} }
 }
 '''
 
@@ -99,15 +78,14 @@ def valid_name(value):
     return value if len(value) <= 30 and ASSISTANT_NAME.fullmatch(value) else DEFAULT_NAME
 
 
-def wake_script(name, *, wake=WAKE_CONFIDENCE, ask=MIN_CONFIDENCE, device='$engine.SetInputToDefaultAudioDevice()'):
+def wake_script(name, *, wake=WAKE_CONFIDENCE, device='$engine.SetInputToDefaultAudioDevice()'):
     name = valid_name(name)   # Letters and spaces only: safe inside a PowerShell single-quoted literal.
-    return (WAKE_SCRIPT.replace('__NAME__', name).replace('__WAKE__', str(wake)).replace('__ASK__', str(ask))
-            .replace('__CAPTURE__', str(CAPTURE_SECONDS)).replace('__INPUT__', device))
+    return WAKE_SCRIPT.replace('__NAME__', name).replace('__WAKE__', str(wake)).replace('__INPUT__', device)
 
 
 class WakeListener:
     """Keeps one wake child running while wanted. Events for the Tk thread on `events`:
-    ('waiting', name), ('wake',), ('question', text), ('nothing',), ('error', code), ('off',)."""
+    ('waiting', name), ('wake',), ('error', code), ('off',). The desktop stops the child after ('wake',)."""
 
     def __init__(self, *, spawn=owned_process, clock=time.monotonic, backoff=BACKOFF, script=wake_script):
         self.spawn, self.clock, self.backoff, self.script = spawn, clock, backoff, script
@@ -166,8 +144,7 @@ class WakeListener:
             with self.spawn(powershell_command(self.script(name)), stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
                 threading.Thread(target=_pipe_lines, args=(process.stdout, lines), daemon=True).start()
-                deadline = self.clock() + READY_TIMEOUT
-                waiting_for = 'ready'
+                deadline = self.clock() + READY_TIMEOUT   # None once ready.
                 while self._current(name):
                     try:
                         line = lines.get(timeout=0.2)
@@ -176,23 +153,15 @@ class WakeListener:
                             return 'speech_failed'
                         continue
                     if line is None:
-                        return None if waiting_for != 'ready' else 'speech_failed'
+                        return None if deadline is None else 'speech_failed'
                     value = _json_line(line) or {}
                     if value.get('error'):
                         return value['error']
                     if value.get('ready'):
-                        waiting_for, deadline = 'name', None
+                        deadline = None
                         self.events.put(('waiting', name))
-                    elif value.get('question'):
-                        text = clean_text(value['question'], MAX_REQUEST_CHARS)
-                        self.events.put(('question', text) if text else ('nothing',))
-                        waiting_for, deadline = 'name', None
-                    elif value.get('nothing'):
-                        self.events.put(('nothing',))
-                        waiting_for, deadline = 'name', None
-                    elif value.get('wake') is not None:
+                    elif value.get('wake') is not None and deadline is None:
                         self.events.put(('wake',))
-                        waiting_for, deadline = 'question', self.clock() + QUESTION_TIMEOUT
                 return None
         except ProcessOwnershipError:
             return 'no_speech'

@@ -60,56 +60,20 @@ def spawner(child, record):
 
 class SpeechChild(unittest.TestCase):
     def test_command_is_fixed_powershell_with_the_script_encoded(self):
-        command = voice.powershell_command(voice.LISTEN_SCRIPT)
+        command = voice.powershell_command(voice.SPEAK_SCRIPT)
         self.assertTrue(command[0].replace('\\', '/').endswith('System32/WindowsPowerShell/v1.0/powershell.exe'))
         self.assertEqual(command[1:7], ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
                                         '-EncodedCommand'])
-        self.assertEqual(base64.b64decode(command[7]).decode('utf-16-le'), voice.LISTEN_SCRIPT)
+        self.assertEqual(base64.b64decode(command[7]).decode('utf-16-le'), voice.SPEAK_SCRIPT)
 
-    def test_listen_script_stops_before_it_prints_and_uses_only_local_speech(self):
-        script = voice.LISTEN_SCRIPT
-        self.assertLess(script.index('ReadLineAsync'), script.index('RecognizeAsync('))
-        self.assertLess(script.index('RecognizeAsyncStop()'), script.index('Say @{text='))
-        self.assertIn('SetInputToDefaultAudioDevice()', script)
-        self.assertIn('FromSeconds(31)', script)
-        self.assertIn('Confidence -ge 0.1 }', script)   # Room noise is not a question.
+    def test_speak_script_uses_only_local_speech(self):
         for remote in ('Windows.Media', 'http', 'Azure', 'SetInputToWaveFile', 'Out-File', 'Set-Content'):
-            self.assertNotIn(remote, script + voice.SPEAK_SCRIPT)
+            self.assertNotIn(remote, voice.SPEAK_SCRIPT)
+        self.assertFalse(hasattr(voice, 'LISTEN_SCRIPT'))   # SAPI dictation is gone; Whisper transcribes.
 
     def test_clean_text_drops_hidden_and_control_characters(self):
         self.assertEqual(voice.clean_text('  what​’s‮ new\x07\n today  ', 100), 'what’s new today')
         self.assertEqual(voice.clean_text('a' * 50, 10), 'a' * 10)
-
-    def test_release_writes_the_stop_line_and_returns_the_heard_text(self):
-        child, record, ready = FakeChild({'ready': True, 'recognizer': 'MS-1033-80-DESK'}, {'text': " what's new "}), [], []
-        release = threading.Event()
-        threading.Timer(0.05, release.set).start()
-        heard = voice.listen(release, on_ready=ready.append, spawn=spawner(child, record), grace=1)
-        self.assertEqual((heard, ready, child.written), ("what's new", ['MS-1033-80-DESK'], b'\n'))
-        self.assertEqual(record[0][1]['stdin'], voice.subprocess.PIPE)
-
-    def test_cap_ends_listening_without_a_release(self):
-        child = FakeChild({'ready': True}, {'text': 'long question'})
-        started = time.monotonic()
-        heard = voice.listen(threading.Event(), spawn=spawner(child, []), cap=0.05, grace=1)
-        self.assertEqual(heard, 'long question')
-        self.assertLess(time.monotonic() - started, 1)
-
-    def test_a_child_that_does_not_print_after_release_is_abandoned_within_the_grace(self):
-        child = FakeChild({'ready': True}, {'text': 'late'}, answers_release=False)
-        release, started = threading.Event(), time.monotonic()
-        release.set()
-        with self.assertRaises(voice.VoiceError) as raised:
-            voice.listen(release, spawn=spawner(child, []), grace=0.2)
-        self.assertEqual(raised.exception.code, 'speech_failed')
-        self.assertLess(time.monotonic() - started, 1)
-
-    def test_missing_microphone_is_reported_in_plain_words(self):
-        child = FakeChild({'error': 'no_microphone'})
-        with self.assertRaises(voice.VoiceError) as raised:
-            voice.listen(threading.Event(), spawn=spawner(child, []), ready_timeout=1)
-        self.assertIn('microphone', raised.exception.message)
-        self.assertEqual(child.written, b'')
 
     def test_speak_sends_the_text_on_stdin_and_stop_cuts_it_short(self):
         child, stop = FakeChild(), threading.Event()
@@ -208,8 +172,8 @@ class Session(unittest.TestCase):
         calls = {'queued': [], 'spoken': []}
         replies = iter(answers)
 
-        def listen(release, on_ready):
-            on_ready('MS-1033-80-DESK')
+        def listen(release, on_ready, **options):
+            on_ready('whisper')
             release.wait(2)
             return heard
 
@@ -233,7 +197,7 @@ class Session(unittest.TestCase):
         self.assertEqual((calls['queued'], calls['spoken']), ([('store', 'what is new')], ['Two people wrote.']))
 
     def test_the_cap_ends_listening_without_a_release(self):
-        session = voice.VoiceSession(lambda: 'store', listen=lambda release, on_ready: 'capped question',
+        session = voice.VoiceSession(lambda: 'store', listen=lambda release, on_ready, **options: 'capped question',
                                      queue_request=lambda path, text: 'r1', read_reply=lambda path, request: None,
                                      poll_seconds=0.01)
         session.press()
@@ -261,7 +225,7 @@ class Session(unittest.TestCase):
         self.assertEqual(drain(session, ('still_waiting',))[-1], ('still_waiting',))
 
     def test_errors_reach_the_panel_in_plain_words(self):
-        session = voice.VoiceSession(lambda: 'store', listen=lambda release, on_ready: (_ for _ in ()).throw(
+        session = voice.VoiceSession(lambda: 'store', listen=lambda release, on_ready, **options: (_ for _ in ()).throw(
             voice.VoiceError('no_microphone')))
         session.press()
         self.assertEqual(drain(session, ('error',))[-1], ('error', voice.MESSAGES['no_microphone']))
@@ -326,10 +290,10 @@ def make_companion(view, owner_chat=True, listen=True):
     companion = VoiceTalk()
     session = SimpleNamespace(listening=False, presses=0, releases=0, heard=[], events=queue.Queue())
 
-    def press(heard=None):
+    def press(wake=False):
         session.presses += 1
-        session.heard.append(heard)
-        session.listening = heard is None
+        session.heard.append(wake)
+        session.listening = not wake
         return True
 
     def release():
