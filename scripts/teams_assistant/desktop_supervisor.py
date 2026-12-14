@@ -74,8 +74,34 @@ def stop_worker(controller):
             worker.kill()
             worker.wait(timeout=5)
         _clear_in_progress(controller)
+        _stopped_status(controller, worker.pid)
     controller.worker = None
     controller._close_logs()
+
+
+def _stopped_status(controller, pid):
+    """Jarvis section 0 (a): a terminated worker cannot write its own stop; say stopped, and how, for it.
+
+    Only when status.json still names that worker's pid (L2: a CLI worker may own the file). Best effort.
+    """
+    from datetime import datetime, timezone
+    from .profiles import state_directory
+    try:
+        path = state_directory(controller.path, controller._config()) / 'status.json'
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 131072:
+            return False
+        value = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(value, dict) or type(value.get('pid')) is not int or value['pid'] != pid:
+            return False
+        now = datetime.fromtimestamp(controller.clock(), timezone.utc).isoformat()
+        value.update(running=False, state='stopped', phase='stopped', at=now, stopped_at=now,
+                     stopped_by='pause' if owner_paused(controller) else 'quit')
+        temporary = path.with_suffix('.stopping')
+        temporary.write_text(json.dumps(value), encoding='utf-8')
+        os.replace(temporary, path)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def _clear_in_progress(controller):

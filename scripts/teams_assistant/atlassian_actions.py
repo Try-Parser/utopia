@@ -116,7 +116,7 @@ def teams_message_link(destination, message_id):
             destination = json.loads(destination)
         except ValueError:
             return ''
-    if not isinstance(destination, dict) or not isinstance(message_id, str) or not re.fullmatch(r'[0-9A-Za-z._:@-]{1,200}', message_id):
+    if not isinstance(destination, dict) or not isinstance(message_id, str) or not re.fullmatch(r'[0-9A-Za-z._:@-]{1,200}', message_id) or message_id.startswith(('briefing:', 'voice:', 'owner-send:')):
         return ''
     quote = lambda value: urllib.parse.quote(value, safe='')
     if destination.get('kind') == 'chat' and isinstance(destination.get('chat_id'), str):

@@ -29,7 +29,7 @@ from . import answer_age
 from .resource_limits import DIAGNOSTIC_ENTRIES
 from .intake import Intake, mentioned, source_revision
 from .delivery import Delivery, natural_acknowledgement, source_content_matches   # noqa: F401 (imported from engine)
-from . import owner_inbox
+from . import owner_inbox, engine_rows, voice_intake, owner_send as owner_sends
 
 NATIVE_RETAINED_RERUN='Re-running fresh (the retained local-agent result failed its reply check; no action had been taken)'
 NATIVE_RETAINED_REJECTED='Held for owner review (the retained local-agent result failed its reply check; it is not re-run or sent)'
@@ -105,8 +105,7 @@ class Assistant:
     def _trusted_members(self,chat_id,refresh=False):return self.intake.trusted_members(chat_id,refresh=refresh)
     def _trusted_channel_members(self,team_id,channel_id):return self.intake.trusted_channel_members(team_id,channel_id)
     def _current_members(self,destination):return self.intake.current_members(destination)
-    def _addressing(self,message,destination,require_mention,allowed):
-        return self.intake.addressing(message,destination,require_mention,allowed)
+    def _addressing(self,message,destination,require_mention,allowed):return self.intake.addressing(message,destination,require_mention,allowed)
     def _recent(self,destination,since=None):return self.intake.recent(destination,since=since)
     def _message(self,destination,message_id):return self.intake.message(destination,message_id)
 
@@ -114,8 +113,7 @@ class Assistant:
     def reconcile(self,row,destination):return self.delivery.reconcile(row,destination)
     def _fresh_source(self,row,destination,**observed):return self.delivery.fresh_source(row,destination,**observed)
     def _can_send(self,row,destination):return self.delivery.can_send(row,destination)
-    def _send_progress(self,row,destination,ready,suggestion=None):
-        return self.delivery.send_progress(row,destination,ready,suggestion)
+    def _send_progress(self,row,destination,ready,suggestion=None):return self.delivery.send_progress(row,destination,ready,suggestion)
     def _send(self,row,destination):return self.delivery.send(row,destination)
     def _send_reaction(self,row,destination):return self.delivery.send_reaction(row,destination)
 
@@ -220,7 +218,7 @@ class Assistant:
             return (),()
         row['_explicit_mention']=mentioned(original,self.user)
         row['_explicit_reply']=addressing['route']=='bot_reply'
-        row['_owner_private_chat']=owner_inbox.turn_flag(chat,allowed,original,self.user,self.behavior.get('native_owner_user_ids',()))
+        row['_owner_private_chat']=owner_inbox.note_owner_chat(self.store,owner_inbox.turn_flag(chat,allowed,original,self.user,self.behavior.get('native_owner_user_ids',())),destination,row)   # M6
         snapshots=[{'id':original['id'],'revision':source_revision(original)}]
         parent=addressing['parent']
         parent_id=(addressing['reference']['id'] or
@@ -244,7 +242,8 @@ class Assistant:
                 recent=(self.graph.message_context(destination) if callable(getattr(self.graph,'message_context',None))
                         else self._recent(destination,since=utc(timestamp(row['created'])-timedelta(days=1))))
             except ApiError:recent=[]
-            summaries=owner_inbox.summary_ids(self.store,row['conversation'],[item.get('id') for item in ([parent] if parent else [])+recent if isinstance(item,dict)])   # H1
+            summaries=(owner_inbox.summary_ids(self.store,row['conversation'],[item.get('id') for item in ([parent] if parent else [])+recent if isinstance(item,dict)])   # H1
+                       |engine_rows.own_ids(self.store,row['conversation'],([parent] if parent else [])+recent,self.user))   # N2: engine-made sends
             for item in ([parent] if parent else [])+recent:
                 if not isinstance(item,dict):continue
                 identity=item.get('id') if isinstance(item,dict) else None
@@ -298,10 +297,9 @@ class Assistant:
             self.store.update(row['key'],'ignored',question=WITHHELD,last_error=owner_inbox.SECRET_QUESTION)
             return None,row.get('provider')
         history=self.store.history(row['conversation'],row['sender'],turns=self.behavior['memory_turns'],exclude_key=row['key'])
-        images,context=self._turn_inputs(row,json.loads(row['destination']))
+        images,context=voice_intake.turn_inputs(self,row,json.loads(row['destination']))   # A voice turn: fresh facts only.
         files=row.pop('_attached_file_text',[])   # Transient: one answer; never stored, logged or cached.
-        row['_images']=bool(images)
-        row['_privacy_context']=context
+        row['_images']=bool(images);row['_privacy_context']=context
         if self.store.get(row['key'])['state'] in ('ignored','rejected'):return None,row.get('provider')
         directory=getattr(self.knowledge,'action_state',None)
         if directory is not None:
@@ -339,11 +337,13 @@ class Assistant:
                 project_context=self.store.native_project_context(row['conversation'],row['sender'],row['question'],exclude_key=row['key'])
                 if project_context:inputs['project_context']=project_context
         lessons=self.learning.for_reply(row) if self.learning is not None else []   # Answer generation only, never classify.
+        if (confirmed:=owner_sends.before_classify(self,row,provider)) is not None:return confirmed   # The owner's Teams yes.
         # The model's own first read: engagement, private asks and whether the message needs work.
         verdict=self.ai.classify(row['question'],history,**inputs)
         if self._produced_by(provider)!=provider:
             provider=self._produced_by(provider)
             self.store.update(row['key'],'generating',provider=provider)
+        if (command:=owner_sends.after_classify(self,row,verdict,provider)) is not None:return command   # send_to: owner rows only
         if verdict.get('private_ask','none')!='none':   # M2: before general chat and engagement; never a native run.
             return owner_inbox.private_pending(self,row,verdict,provider,history,inputs)
         self.store.update(row['key'],'generating',reply_route='project' if verdict.get('project_related') is True else 'general')
@@ -372,13 +372,14 @@ class Assistant:
         return selected if selected in ('codex','claude') else provider
 
     def _answer(self,row,history,verdict,provider,*,images=(),context=(),learned_context=(),project_context=(),reply_lessons=(),
-                attached_file_text=(),ai=None,tool_free=False,inbox_messages=None):
+                attached_file_text=(),ai=None,tool_free=False,inbox_messages=None,owner_send=None):
         """The brain's reply on an answer lane: no SQLite or Graph operations here. Only secrets stop what it wrote.
 
         ai is the lane's own provider copy. tool_free is the quick answer while a task runs: the same answer prompt with
         no tools and no native run; it has no tool evidence, so grounding judges every project claim in it.
         """
         ai=self.ai if ai is None else ai
+        if owner_send is not None:return owner_sends.draft(ai,row,owner_send,provider,tool_free)   # The previewed draft (H3).
         if inbox_messages is not None and not tool_free:raise owner_inbox.HeldReply(owner_inbox.QUICK_UNAVAILABLE)   # M2
         result=()   # A retained completion without a review keeps its provider.
         try:
@@ -453,7 +454,7 @@ class Assistant:
             return
         values={'reply':body,'provider':provider,'last_error':row.get('_provider_diagnostic')}
         if row.get('_reply_route'):values['reply_route']=row['_reply_route']
-        self.store.update(row['key'],'prepared',**values)
+        self.store.update(row['key'],'prepared',**values);owner_sends.record(self,row)
         row.update(reply=body,state='prepared',reply_route=values.get('reply_route',saved['reply_route']))   # H3
         self._send(row,destination)
         self._remember_native_learning(row['key'])

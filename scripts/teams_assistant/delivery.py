@@ -19,7 +19,7 @@ from .media import IMAGE_QUESTION, has_visual_content
 from .chat_policy import chat_policy
 from .state import STALE_REPLY_CONTEXT, StateError
 from .intake import mentioned, source_revision, through_assistant
-from . import grounding, answer_age, owner_inbox
+from . import grounding, answer_age, owner_inbox, engine_rows
 from .resource_limits import SENT_ID_CANDIDATES
 from .membership import TrustedMembers
 
@@ -43,6 +43,12 @@ def source_content_matches(row,message):
     content=text_body(message) or (IMAGE_QUESTION if has_visual_content(message) else '')
     if row['question']==WITHHELD:return blocks_request(content)
     return content==row['question']
+
+
+def voice_text(row):
+    """The posted text: a voice turn names its spoken question; any other row posts its reply unchanged."""
+    from .voice_intake import posted_text
+    return posted_text(row)
 
 
 def natural_acknowledgement(question,suggestion,recent,config):
@@ -172,6 +178,8 @@ class Delivery:
                 matches.append(message)
         if len(matches)==1:
             self.store.update(row['key'],'sent',response_id=matches[0].get('id'),last_error=None)
+        elif engine_rows.unknown_after_window(row,self.clock()):   # N1: settled after its window, never resent.
+            self.store.update(row['key'],'rejected',next_attempt=0,last_error=engine_rows.UNKNOWN_OUTCOME)
         else:
             self.store.update(row['key'],'uncertain',next_attempt=self.clock()+120,last_error='Delivery outcome still unknown; automatic resend withheld')
 
@@ -220,7 +228,7 @@ class Delivery:
             self.store.update(row['key'],'rejected',reply=None,next_attempt=0,last_error=owner_inbox.NOT_PRIVATE)
             return False
         if self.owner_answered(row,destination):return False
-        if not self.assistant._fresh_source(row,destination):return False
+        if not engine_rows.engine_made(row) and not self.assistant._fresh_source(row,destination):return False   # voice: no Graph source
         directory=getattr(self.knowledge,'action_state',None)
         if directory is not None:
             from .execution_state import inspect_context
@@ -289,6 +297,7 @@ class Delivery:
         for offset in range(0,len(candidates),SENT_ID_CANDIDATES):
             automated.update(self.store.sent_ids(row['conversation'],destination=destination,
                 candidate_ids=candidates[offset:offset+SENT_ID_CANDIDATES]))
+        automated|=engine_rows.own_ids(self.store,row['conversation'],recent,self.user)   # N2: the bot's own unknown-outcome sends
         for message in recent:
             sender=(message.get('from') or {}).get('user') or {}
             try:
@@ -314,7 +323,8 @@ class Delivery:
         return False
 
     def send_progress(self,row,destination,ready,suggestion=None):
-        if not self.auto_send or not self.behavior['acknowledgement'] or ready() or self.store.progress_get(row['key']):return
+        if (not self.auto_send or not self.behavior['acknowledgement'] or ready() or self.store.progress_get(row['key'])
+                or engine_rows.engine_made(row)):return   # A voice turn has no Teams message to quote.
         text=(self.behavior['acknowledgement_text'] if self.behavior['acknowledgement_mode']=='fixed' else
               natural_acknowledgement(row['question'],suggestion,self.store.recent_progress(row['conversation']),self.config))
         if not text:return
@@ -356,7 +366,8 @@ class Delivery:
         except ApiError:
             return ()
         context=[]
-        summaries=owner_inbox.summary_ids(self.store,row['conversation'],[item.get('id') for item in messages if isinstance(item,dict)])
+        summaries=(owner_inbox.summary_ids(self.store,row['conversation'],[item.get('id') for item in messages if isinstance(item,dict)])
+                   |engine_rows.own_ids(self.store,row['conversation'],messages,self.user))
         for item in messages:
             if not isinstance(item,dict) or item.get('id')==row['source_id'] or item.get('id') in summaries:
                 continue
@@ -412,13 +423,16 @@ class Delivery:
         if reviewed and not self.assistant._can_send(row,destination):return
         # Fresh final gate also covers rotation during contextual review or membership/source checks.
         refresh_known_secrets()
-        if contains_sensitive_material(row['reply']):   # Nothing is sent; History shows why (ADR 0055).
+        text=voice_text(row)   # A voice turn's exact posted text is stored before the POST (section 4).
+        if contains_sensitive_material(text):   # Nothing is sent; History shows why (ADR 0055).
             self.store.update(row['key'],'rejected',reply=None,reply_route='blocked',privacy_digest=None,next_attempt=0,
                               last_error=owner_inbox.SENT_SECRET)
             return
-        self.store.update(row['key'],'sending',sending_at=self.clock())
+        self.store.update(row['key'],'sending',sending_at=self.clock(),**({'reply':text} if text!=row['reply'] else {}))
         try:
-            if destination['kind']=='chat':
+            if destination['kind']=='chat' and engine_rows.engine_made(row):
+                result=self.graph.send_chat(destination['chat_id'],text)
+            elif destination['kind']=='chat':
                 result=self.graph.send_chat_reply(destination['chat_id'],row['source_id'],row['reply'])
             else:
                 result=self.graph.send_channel(destination['team_id'],destination['channel_id'],destination['parent_id'],row['reply'])

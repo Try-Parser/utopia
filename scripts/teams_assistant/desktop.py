@@ -845,7 +845,7 @@ class Companion(CompanionScene, ReplyBehaviorTab, ConnectionActivation, VoiceTal
         if not self.quitting:
             self.quitting = True
             self._stop_visuals()
-            self.status.configure(text='Stopping…')
+            self.status.configure(text="Stopping… Replies are off until you open the app again; you'll get a summary of what came in.")
             if not self.queue.submit('quit'):
                 self.quitting = False
                 self._start_animation()

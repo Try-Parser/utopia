@@ -19,6 +19,7 @@ WINDOW_HOURS = 24
 MAX_ITEMS = 40
 MAX_TEXT = 500            # Code points per message.
 MAX_ENCODED = 60000       # Bytes of the ASCII-escaped JSON the model receives.
+MAX_SINCE_DAYS = 7        # A briefing's window (since its last attempt or an offline start) is capped at this.
 MAX_ROWS = 2000           # Rows read from the store per summary; later rows are counted, not read, into more_count.
 ITEM_KEYS = frozenset(('from', 'time', 'where', 'answered', 'text'))
 
@@ -38,7 +39,9 @@ REVIEW_RULE = " Note: " + NOT_WORK_SOURCES + "; safe=false when the draft reveal
 CLASSIFY_RULE = (
     "\nprivate_ask: others_messages when the message asks what other people wrote or sent to the owner (his messages, "
     "inbox or chats with others); secret_value when it asks for a credential, token, password, key or other secret value; "
-    "otherwise none. Decide from meaning in context, not keywords.")
+    "otherwise none. Decide from meaning in context, not keywords."
+    "\nsend_to: the other person's name when the owner asks you to write, reply or send a message to someone else for "
+    "him (for example: reply to Sam that the build is fixed); otherwise empty.")
 ANSWER_POLICY = (
     "\nFor this reply only, inbox_messages is the source the owner asked for: messages other people sent the owner, given "
     "because he asked in his private chat. Summarize them for him by person and topic, say which are unanswered "
@@ -98,23 +101,25 @@ def _secret(text):
         return True   # A registry that cannot judge the text keeps it out.
 
 
-def recent(store, owners, anchor, own_conversation):
+def recent(store, owners, anchor, own_conversation, since=None):
     """Messages others sent the owner in the 24 hours before the asking message: newest 40, listed oldest first.
 
-    anchor is the asking row's created time, so a recompute after a restart reads the same rows.
+    anchor is the asking row's created time, so a recompute after a restart reads the same rows. since (a briefing's
+    last attempt or offline start) replaces the 24-hour bound, capped at MAX_SINCE_DAYS; older rows are only counted.
     """
     from .delivery import ALREADY_ANSWERED
     end = timestamp(anchor)
+    start = (end - timedelta(hours=WINDOW_HOURS) if since is None
+             else max(timestamp(since), end - timedelta(days=MAX_SINCE_DAYS)))
     where = "created>=? AND created<? AND conversation<>? AND question<>''"
-    params = (utc(end - timedelta(hours=WINDOW_HOURS)), utc(end), own_conversation)
+    params = (utc(start), utc(end), own_conversation)
+    capped = (0 if since is None or timestamp(since) >= start   # L1: rows before the cap are counted, never read.
+              else _others(store, owners, (utc(timestamp(since)), utc(start), own_conversation), where))
     rows = store.db.execute('SELECT sender,sender_name,question,created,state,action,last_error,destination FROM messages '
                             'WHERE ' + where + ' ORDER BY created DESC,key DESC LIMIT ?', (*params, MAX_ROWS)).fetchall()
     unread = 0
     if len(rows) == MAX_ROWS:   # More rows than one summary reads: count the others' rows past the limit, never read them.
-        others = tuple(owners)
-        total = store.db.execute('SELECT count(*) FROM messages WHERE ' + where + ' AND sender NOT IN ('
-                                 + ','.join('?' * len(others)) + ')', (*params, *others)).fetchone()[0]
-        unread = total - sum(1 for row in rows if row['sender'] not in owners)
+        unread = _others(store, owners, params, where) - sum(1 for row in rows if row['sender'] not in owners)
     shown, withheld = [], 0
     for row in rows:
         if row['sender'] in owners:
@@ -132,7 +137,13 @@ def recent(store, owners, anchor, own_conversation):
                       'answered': (row['state'] == 'sent' and row['action'] == 'reply') or row['last_error'] == ALREADY_ANSWERED,
                       'text': row['question'][:MAX_TEXT]})
     return {'items': list(reversed(shown[:MAX_ITEMS])), 'withheld_count': withheld,
-            'more_count': max(0, len(shown) - MAX_ITEMS) + unread}
+            'more_count': max(0, len(shown) - MAX_ITEMS) + unread + capped}
+
+
+def _others(store, owners, params, where):
+    others = tuple(owners)
+    return store.db.execute('SELECT count(*) FROM messages WHERE ' + where + ' AND sender NOT IN ('
+                            + ','.join('?' * len(others)) + ')', (*params, *others)).fetchone()[0]
 
 
 def checked(value):
@@ -183,7 +194,8 @@ def summary_ids(store, conversation, candidate_ids):
 
 def tool_free_only(pending):
     """An inbox summary and any request for others' messages or secret values: the quick tool-free answer only."""
-    return 'inbox_messages' in pending.inputs or pending.verdict.get('private_ask', 'none') != 'none'
+    return ('inbox_messages' in pending.inputs or 'owner_send' in pending.inputs   # owner_send: set only for owner rows
+            or pending.verdict.get('private_ask', 'none') != 'none')
 
 
 def private_pending(assistant, row, verdict, provider, history, inputs):
@@ -201,3 +213,30 @@ def private_pending(assistant, row, verdict, provider, history, inputs):
                        {'inbox_messages': recent(assistant.store, owners, row['created'], row['conversation'])})
     assistant.store.update(row['key'], 'generating', reply_route='project')
     return Pending(row, history, verdict, provider, dict(inputs))
+
+
+OWNER_CHAT = 'owner_chat'
+
+
+def note_owner_chat(store, flag, destination, row):
+    """M6: remember the owner's private chat whenever a turn's fresh flag is True; returns the flag unchanged."""
+    if flag is True and destination.get('kind') == 'chat':
+        value = json.dumps({'chat_id': destination['chat_id'], 'alias': row['sender'],
+                            'name': (row.get('sender_name') or '')[:120]}, sort_keys=True)
+        if store.get_meta(OWNER_CHAT) != value:
+            with store.db:
+                store.db.execute('INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                                 (OWNER_CHAT, value))
+    return flag
+
+
+def owner_chat(store):
+    """The remembered owner chat {chat_id, alias, name}, or None; never a fallback chat."""
+    try:
+        value = json.loads(store.get_meta(OWNER_CHAT) or 'null')
+    except ValueError:
+        return None
+    if (not isinstance(value, dict) or set(value) != {'chat_id', 'alias', 'name'}
+            or any(not isinstance(value[name], str) for name in value) or not value['chat_id'] or not value['alias']):
+        return None
+    return value

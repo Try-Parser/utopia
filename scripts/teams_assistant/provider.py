@@ -909,8 +909,8 @@ class LocalAI:
                       "engagement":{"type":"string","enum":["reply","react","ignore"]},
                       "reaction":{"type":"string","enum":["",*REACTIONS]},
                       "needs_execution":{"type":"boolean"},"needs_browser":{"type":"boolean"},
-                      "needed_accounts":account_selection_schema()},
-                      "required": ["project_related", "query", "banter", "private_ask", "acknowledgement", "engagement", "reaction", "needs_execution", "needs_browser", "needed_accounts"],
+                      "needed_accounts":account_selection_schema(),"send_to":{"type":"string"}},
+                      "required": ["project_related", "query", "banter", "private_ask", "acknowledgement", "engagement", "reaction", "needs_execution", "needs_browser", "needed_accounts", "send_to"],
                       "additionalProperties": False}
         else:
             schema = {"type": "object", "properties": {
@@ -1059,13 +1059,12 @@ class LocalAI:
         result = self._infer("classify", question, history, images=images, context=context,learned_context=learned_context,
                              project_context=project_context,attached_file_text=attached_file_text)
         if (not {"project_related", "query", "private_ask"}.issubset(result) or not set(result).issubset(
-                {"project_related", "query", "banter", "private_ask", "acknowledgement", "engagement", "reaction", "needs_execution", "needs_browser", "needed_accounts"})
+                {"project_related", "query", "banter", "private_ask", "acknowledgement", "engagement", "reaction", "needs_execution", "needs_browser", "needed_accounts", "send_to"})
                 or type(result.get("project_related")) is not bool or type(result.get("banter", False)) is not bool
                 or result.get("private_ask", "none") not in ("none", "others_messages", "secret_value") or type(result.get("needs_execution", False)) is not bool
                 or type(result.get('needs_browser',False)) is not bool):
             raise ProviderError("Provider returned an invalid classification.")
-        accounts=result.get('needed_accounts',[])
-        if not isinstance(accounts,list) or not org_profile.valid_account_selection(accounts):
+        if not isinstance(accounts:=result.get('needed_accounts',[]),list) or not org_profile.valid_account_selection(accounts):
             raise ProviderError('Provider returned invalid account work intent.')
         if (result.get('engagement','reply') not in ('reply','react','ignore')
                 or result.get('reaction','') not in ('',*REACTIONS)
@@ -1075,6 +1074,7 @@ class LocalAI:
         if 'acknowledgement' in result and (not isinstance(result['acknowledgement'],str)
                 or len(result['acknowledgement'])>240 or '\0' in result['acknowledgement']):
             result={key:value for key,value in result.items() if key!='acknowledgement'}
+        if "send_to" in result and (not isinstance(result["send_to"], str) or len(result["send_to"]) > 200 or "\0" in result["send_to"]):result["send_to"] = ""   # Jarvis section 2: a name, else none.
         if not isinstance(query := result.get("query"), str) or "\0" in query:
             raise ProviderError("Invalid retrieval query.")
         if len(query) > 1000:  # Only a search string: cut it (word boundary in the last 100 code points), never fail the reply.
