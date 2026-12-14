@@ -64,8 +64,8 @@ DEFAULTS = {
     'native_effort': {'work': 'high', 'conversation': 'medium'},
 }
 NATIVE_EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
-# Settings of the retired two-mode design (one path since 2026-11-04): read and ignored, never written again.
 ASSISTANT_NAME = re.compile(r'[A-Za-z]+( [A-Za-z]+)*')   # Plain letters: spoken and matched by the wake grammar.
+# Settings of the retired two-mode design (one path since 2026-11-04): read and ignored, never written again.
 RETIRED = frozenset(('native_execution', 'native_access'))
 _CHOICES = {'tone': ('natural', 'professional', 'direct'),
             'length': ('short', 'balanced', 'detailed'),
