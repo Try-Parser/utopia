@@ -14,7 +14,7 @@ FORM_TEXT_KEYS = ('display_name', 'role', 'tone', 'length', 'clarification', 'ac
                   'acknowledgement_text', 'acknowledgement_delay', 'memory_turns', 'native_timeout_seconds',
                   'native_workspace')
 FORM_SWITCHES = ('direct_messages', 'group_mentions', 'channel_mentions', 'general_chat', 'acknowledgement',
-                 'daily_activity', 'image_analysis', 'attached_files', 'reactions', 'selective_replies', 'conversation_learning',
+                 'daily_activity', 'image_analysis', 'attached_files', 'reactions', 'selective_replies', 'conversation_learning', 'owner_briefings',
                  'discover_channels', 'web_research', 'jira_comments', 'code_edits', 'project_checks',
                  'confluence_edits', 'jira_comment_writes', 'jira_issue_writes', 'pr_reviews')
 
@@ -129,7 +129,8 @@ class ReplyBehaviorTab:
                            ('daily_activity', 'Daily work updates and standups'),
                            ('image_analysis', 'Read and analyze images shared in approved conversations'),
                            ('reactions', 'Use emoji reactions when an acknowledgement fits'),
-                           ('selective_replies', 'Choose when to reply, react or stay quiet')):
+                           ('selective_replies', 'Choose when to reply, react or stay quiet'),
+                           ('owner_briefings', 'Brief me in my private chat: mornings, after the app was off, and when someone waits')):
             ttk.Checkbutton(scope, text=label, variable=self.behavior_vars[key]).pack(anchor='w', pady=3)
             if key == 'image_analysis':
                 build_file_section(self, scope)   # Attached files sit right after images.

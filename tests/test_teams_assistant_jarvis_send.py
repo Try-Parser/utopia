@@ -1,0 +1,129 @@
+"""Jarvis section 2: "reply to <name> that ..." sends only on the owner's own Teams yes (offline)."""
+import json
+import unittest
+
+from jarvis_harness import DRAFT, LEE, OWNER, SAM, JarvisCase, apierror, at
+from teams_assistant import owner_send, voice_intake
+from teams_assistant.delivery import ALREADY_ANSWERED
+
+
+class OwnerSendTests(JarvisCase):
+    def command(self, text='reply to Sam that the build is fixed'):
+        if self.row('s1') is None:
+            self.sam_waiting()
+        row = self.owner_says(text)
+        return row, owner_send.load(self.store)
+
+    def to_sam(self):
+        return [text for chat, text in self.graph.posted if chat == 'samchat']
+
+    def test_teams_yes_sends_the_previewed_text_once_and_settles_sams_waiting_row(self):
+        waiting = self.sam_waiting()
+        row, draft = self.command()
+        self.assertEqual((row['state'], draft['state'], draft['text'], draft['email']), ('sent', 'open', DRAFT, SAM[:8] + '@example.com'))
+        preview = self.last_owner_reply()
+        self.assertIn('To Sam Rivera <' + SAM[:8] + '@example.com>', preview)   # M5: the resolved person's email.
+        self.assertIn(DRAFT, preview)
+        self.assertEqual(self.to_sam(), [])                                    # Nothing leaves before his yes.
+        self.owner_says('Yes!')
+        self.assertEqual(self.to_sam(), [DRAFT])
+        send = self.row('owner-send:' + row['key'])
+        self.assertEqual((send['state'], send['reply'], send['question']), ('sent', DRAFT, ''))
+        self.assertEqual(self.last_owner_reply(), 'Sent to Sam Rivera.')
+        saved = self.store.get(waiting)
+        self.assertEqual((saved['state'], saved['last_error']), ('ignored', ALREADY_ANSWERED))   # M1/N4
+        self.owner_says('yes')
+        self.assertEqual(self.to_sam(), [DRAFT])                               # Never a second send of one draft.
+        self.assertEqual(self.last_owner_reply(), owner_send.NOTHING_WAITING)
+
+    def test_a_coworker_asking_to_send_gets_a_normal_answer_and_no_draft(self):
+        self.graph.say('samchat', 'c1', SAM, self.now, 'reply to Lee that the meeting moved')
+        self.now += 5
+        self.worker.cycle()
+        self.assertEqual(self.row('c1')['state'], 'sent')
+        self.assertIsNone(owner_send.load(self.store))                          # L4: send_to honoured on owner rows only.
+        self.assertEqual([chat for chat, _ in self.graph.posted], ['samchat'])
+
+    def test_a_spoken_yes_never_sends(self):
+        row, draft = self.command()
+        with self.store.db:
+            self.store.db.execute("INSERT INTO metadata VALUES (?,?)", ('voice-request:0b6f1d2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b',
+                                  json.dumps({'text': 'yes', 'at': at(self.now)})))
+        voice_intake.ingest_requests(self.worker)
+        self.now += 5
+        self.worker.cycle()
+        self.assertEqual(self.to_sam(), [])
+        self.assertTrue(self.last_owner_reply().endswith(voice_intake.IN_TEAMS_ONLY))
+        self.assertEqual(owner_send.load(self.store)['state'], 'open')          # H2: the draft is unchanged.
+        self.owner_says('send it')
+        self.assertEqual(self.to_sam(), [DRAFT])
+
+    def test_a_yes_older_than_the_preview_message_does_not_send(self):
+        row, _ = self.command()
+        self.owner_says('yes', when=self.now - 4)   # Written before the preview reached Teams (N5), delivered later.
+        self.assertEqual(self.to_sam(), [])
+        self.assertEqual(owner_send.load(self.store)['state'], 'cancelled')
+
+    def test_a_preview_that_changed_after_the_draft_is_never_pending(self):
+        row, draft = self.command()
+        self.store.update(row['key'], 'sent', reply='To Sam Rivera: something else')   # A repaired preview (H3).
+        self.owner_says('yes')
+        self.assertEqual(self.to_sam(), [])
+        self.assertEqual(self.last_owner_reply(), owner_send.NOTHING_WAITING)
+
+    def test_a_second_command_never_replaces_a_waiting_draft(self):
+        self.command()
+        self.ai.draft = 'Something else entirely.'
+        self.owner_says('reply to Sam that something else')
+        self.assertEqual(self.last_owner_reply(), 'A draft to Sam Rivera is waiting; answer it first.')   # N6
+        self.owner_says('yes')
+        self.assertEqual(self.to_sam(), [DRAFT])
+
+    def test_any_other_owner_message_cancels_the_draft(self):
+        self.command()
+        self.owner_says('never mind')
+        self.assertEqual(owner_send.load(self.store)['state'], 'cancelled')
+        self.owner_says('yes')
+        self.assertEqual(self.to_sam(), [])
+        self.assertEqual(self.last_owner_reply(), owner_send.NOTHING_WAITING)
+
+    def test_a_draft_with_hidden_characters_is_held_and_never_pending(self):
+        self.ai.draft = 'The build is fixed​; deploy.'
+        row, draft = self.command()
+        self.assertEqual((row['state'], row['last_error']), ('rejected', owner_send.DRAFT_HELD))
+        self.assertIsNone(draft)
+
+    def test_a_member_added_after_the_preview_stops_the_send(self):
+        self.command()
+        self.graph.people['samchat'] = ['me', SAM, LEE]
+        self.owner_says('yes')
+        self.assertEqual(self.to_sam(), [])
+        self.assertTrue(self.last_owner_reply().startswith('Not sent to Sam Rivera'))
+
+    def test_a_refused_post_is_reported_and_sams_rows_stay_answered(self):
+        waiting = self.sam_waiting()
+        row, _ = self.command()
+        self.graph.fail_post = ('samchat', apierror(status=403))
+        self.owner_says('yes')
+        self.graph.fail_post = None
+        self.assertEqual(self.store.get('owner-send:' + row['key'])['state'], 'rejected')
+        self.assertEqual(self.last_owner_reply(), 'Not sent to Sam Rivera: Teams refused the send (403).')
+        self.assertEqual(self.store.get(waiting)['state'], 'ignored')
+
+    def test_an_ambiguous_or_unknown_name_makes_no_draft(self):
+        self.sam_waiting()
+        self.owner_says('reply to Nobody that hi')
+        self.assertIsNone(owner_send.load(self.store))
+        self.assertEqual(self.last_owner_reply(), 'I found nobody by that name in your 1:1 chats of the last 30 days.')
+
+
+class YesRuleTests(unittest.TestCase):
+    def test_exact_yes_forms_only(self):
+        for text in ('yes', 'Yes.', ' YES! ', 'send', 'Send it!', 'send it.'):
+            self.assertTrue(owner_send.is_yes(text), text)
+        for text in ('yes please', 'yeah', 'send it to Lee', 'ok', '', None):
+            self.assertFalse(owner_send.is_yes(text), text)
+
+
+if __name__ == '__main__':
+    unittest.main()

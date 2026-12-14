@@ -18,6 +18,7 @@ from .reply_followup import direct_reference, routing_decision, message_id
 from .evidence_continuity import parent_evidence
 from .resource_limits import MEMBER_CACHE_ENTRIES, MEMBER_CACHE_SECONDS
 from .membership import TrustedMembers
+from .engine_rows import PREFIXES as ENGINE_PREFIXES   # Graph ids never carry them (Jarvis N3).
 
 
 def through_assistant(name):
@@ -204,7 +205,7 @@ class Intake:
                 return None
         except (ValueError,TypeError):
             return None
-        if not content or not isinstance(message.get('id'),str) or len(message['id'])>500:
+        if not content or not isinstance(message.get('id'),str) or len(message['id'])>500 or message['id'].startswith(ENGINE_PREFIXES):
             return None
         return {'id':message['id'],'sender':user,'sender_name':display_name(sender.get('displayName')),
                 'question':content,'created':utc(created),'destination':destination,

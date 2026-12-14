@@ -23,7 +23,7 @@ from teams_assistant.recovery import Backoff, StatusPublisher, PHASES, fresh_hea
 from teams_assistant.behavior import reply_behavior
 from teams_assistant.behavior_settings import behavior_revision
 from teams_assistant.behavior_updates import config_edit_lock, atomic_write_config, read_config_snapshot, BehaviorReloader
-from teams_assistant import org_profile, worker_watchdog
+from teams_assistant import briefing, org_profile, worker_watchdog
 
 
 def hidden_process_options():
@@ -228,6 +228,7 @@ def run_worker(config, root, oauth, knowledge, ai, store, *, once=False, config_
         pass  # Unreadable marks never stop replies; the message keeps its normal retry rules.
     watchdog=worker_watchdog.LoopWatchdog(worker_watchdog.stall_limit(config))
     lane_watchdogs={}   # One per answer lane, started once the assistant exists.
+    briefing.record_offline_gap(root,store,started_at)   # Section 0: read the last stop before status.json is replaced.
     with StatusPublisher(root,base) as publisher:
         def behavior_status():
             return reloader.status() if reloader else {'applied_behavior_revision':behavior_revision(config),'behavior_reload_error':None}
@@ -239,6 +240,7 @@ def run_worker(config, root, oauth, knowledge, ai, store, *, once=False, config_
             assistant=Assistant(config,build_graph(config,root,oauth),knowledge,ai,store)
             from teams_assistant.lesson_learner import LessonLearner
             assistant.learning=LessonLearner(assistant)   # Live worker only: replay and benchmark runs never learn.
+            briefings=briefing.Briefings(assistant)   # Live worker only: owner briefings and voice requests.
             def channel_status():
                 access=assistant.graph.channel_access_status()
                 coverage=assistant.channel_status() if callable(getattr(assistant,'channel_status',None)) else {}
@@ -287,6 +289,7 @@ def run_worker(config, root, oauth, knowledge, ai, store, *, once=False, config_
                                                        'delivery':store.counts(),'recovery':backoff.status()},phase='answering')
                                 assistant.process(config.get('max_replies_per_cycle',5),wait=once)   # Live: a task run never blocks intake.
                                 store.prune()
+                            briefing.worker_pass(briefings,delivery)
                             publisher.publish({'state':'listening' if delivery.get('state')=='running' and not degraded else 'degraded',
                                                'delivery':store.counts(),'connection':delivery,'recovery':backoff.status(),
                                                'degraded':sorted(set(degraded+list(assistant.errors.values()))),**channel_status()},

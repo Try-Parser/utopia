@@ -24,6 +24,7 @@
     "reactions": true,
     "selective_replies": true,
     "conversation_learning": true,
+    "owner_briefings": true,
     "discover_channels": false,
     "web_research": true,
     "jira_comments": true,
