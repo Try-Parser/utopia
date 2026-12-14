@@ -189,7 +189,7 @@ class Assistant:
                 or original.get('messageType','message')!='message'):
             self.store.update(row['key'],'ignored',last_error='Original message changed or is unavailable')
             return (),()
-        original_text=text_body(original) or (IMAGE_QUESTION if has_visual_content(original) else '')
+        original_text=text_body(original) or (IMAGE_QUESTION if has_visual_content(original) else '');row['_source_created']=original.get('createdDateTime')   # Teams' own time (owner_send N5)
         if original_text!=row['question']:
             self.store.update(row['key'],'ignored',last_error='Original message changed; retained inference withheld')
             return (),()
@@ -454,7 +454,8 @@ class Assistant:
             return
         values={'reply':body,'provider':provider,'last_error':row.get('_provider_diagnostic')}
         if row.get('_reply_route'):values['reply_route']=row['_reply_route']
-        self.store.update(row['key'],'prepared',**values);owner_sends.record(self,row)
+        if not owner_sends.record(self,row):return   # Another open draft: this preview is held, never sent.
+        self.store.update(row['key'],'prepared',**values)
         row.update(reply=body,state='prepared',reply_route=values.get('reply_route',saved['reply_route']))   # H3
         self._send(row,destination)
         self._remember_native_learning(row['key'])

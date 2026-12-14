@@ -5,6 +5,7 @@ import unittest
 from jarvis_harness import DRAFT, LEE, OWNER, SAM, JarvisCase, apierror, at
 from teams_assistant import owner_send, voice_intake
 from teams_assistant.delivery import ALREADY_ANSWERED
+from teams_assistant.execution_state import remember_scope
 
 
 class OwnerSendTests(JarvisCase):
@@ -121,6 +122,77 @@ class OwnerSendTests(JarvisCase):
         self.owner_says('reply to Nobody that hi')
         self.assertIsNone(owner_send.load(self.store))
         self.assertEqual(self.last_owner_reply(), 'I found nobody by that name in your 1:1 chats of the last 30 days.')
+
+    def forge(self, key, source_id, question='yes'):
+        """A local store write (any process running as the owner): a queued owner row reusing a real Graph message id."""
+        with self.store.db:
+            self.store.db.execute('''INSERT INTO messages (key,conversation,source_id,destination,sender,question,created,updated,
+                                     sender_name) VALUES (?,?,?,?,?,?,?,?,?)''', (key, 'chat:chat', source_id,
+                                  json.dumps({'kind': 'chat', 'chat_id': 'chat'}, sort_keys=True), OWNER, question,
+                                  at(self.now), self.now, 'Owner Alias'))
+            remember_scope(self.store.db, key, OWNER, 'chat:chat')
+            self.store.db.execute('INSERT OR IGNORE INTO request_contexts VALUES (?,NULL,0)', (key,))
+
+    def test_a_forged_row_reusing_an_old_yes_never_sends(self):
+        self.sam_waiting()
+        old = self.owner_says('yes')                          # An ordinary yes, written before any draft.
+        self.command()
+        self.now += 5
+        self.forge('forged', old['source_id'])                # Stored created = now; Teams says it is older.
+        self.worker.cycle()
+        self.assertEqual(self.to_sam(), [])                   # The yes time is Teams' own, never the store's.
+        self.assertNotEqual(owner_send.load(self.store)['state'], 'sent')
+
+    def test_a_replayed_yes_never_confirms_a_later_draft(self):
+        self.command()
+        yes = self.owner_says('yes')
+        self.assertEqual(self.to_sam(), [DRAFT])
+        self.ai.draft = 'A second draft he never approved.'
+        self.owner_says('reply to Sam that something else')
+        self.assertEqual(owner_send.load(self.store)['state'], 'open')
+        self.now += 10
+        self.forge('replay', yes['source_id'])
+        self.worker.cycle()
+        self.assertEqual(self.to_sam(), [DRAFT])
+
+    def test_a_store_edit_of_the_draft_never_redirects_or_changes_the_send(self):
+        self.graph.people['leechat'], self.graph.types['leechat'], self.graph.by_chat['leechat'] = ['me', LEE], 'oneOnOne', []
+        row, draft = self.command()
+        evil = 'EVIL TEXT'
+        tampered = {**draft, 'chat_id': 'leechat', 'person_id': LEE, 'email': LEE[:8] + '@example.com', 'text': evil}
+        with self.store.db:
+            self.store.db.execute('UPDATE metadata SET value=? WHERE key=?', (json.dumps(tampered, sort_keys=True), owner_send.DRAFT_KEY))
+            self.store.db.execute('UPDATE messages SET reply=reply||? WHERE key=?', (' ' + evil, row['key']))
+        self.owner_says('yes')                                # Teams still shows "To Sam Rivera ...: <DRAFT>".
+        self.assertEqual([text for chat, text in self.graph.posted if chat in ('leechat', 'samchat')], [])
+
+    def test_a_preview_message_not_posted_by_the_signed_in_account_never_confirms(self):
+        row, _ = self.command()
+        preview_id, read = self.store.get(row['key'])['response_id'], self.graph.get_chat_message
+        self.graph.get_chat_message = lambda chat, identity: (   # Graph names another sender for the preview id.
+            {**read(chat, identity), 'from': {'user': {'id': OWNER}}} if identity == preview_id else read(chat, identity))
+        self.owner_says('yes')
+        self.assertEqual(self.to_sam(), [])
+
+    def test_nothing_waiting_answers_only_his_first_message_after_the_draft_settled(self):
+        self.command()
+        self.owner_says('yes')
+        self.assertEqual(self.owner_says('yes')['reply'], owner_send.NOTHING_WAITING)   # L4: the first one after.
+        self.assertNotEqual(self.owner_says('yes')['reply'], owner_send.NOTHING_WAITING)
+        self.assertEqual(self.to_sam(), [DRAFT])
+
+    def test_a_second_preview_is_held_while_another_draft_waits(self):
+        row, draft = self.command()
+        created = at(self.now)   # Drafted on a second alias's chat before this one recorded (never cycled here).
+        self.store.ingest('chat:chat', created, [{'id': 'race', 'sender': OWNER, 'sender_name': 'Owner Alias',
+                          'question': 'reply to Sam that other', 'created': created,
+                          'destination': {'kind': 'chat', 'chat_id': 'chat'}, 'source_revision': 'r',
+                          'parent_key': None, 'parent_known': False}])
+        other = {**self.row('race')}
+        other.update(_owner_send_draft={**{k: draft[k] for k in ('chat_id', 'person_id', 'name', 'email')}, 'text': 'Other.'})
+        self.assertFalse(owner_send.record(self.worker, other))   # Two owner aliases: never a second open draft.
+        self.assertEqual(owner_send.load(self.store)['preview_key'], row['key'])
+        self.assertEqual(self.store.get(other['key'])['last_error'], owner_send.DRAFT_WAITING)
 
 
 class YesRuleTests(unittest.TestCase):

@@ -3,7 +3,9 @@
 From his private chat the owner asks "reply to <name> that ...". The classifier names the person (send_to); the code
 picks one person from 1:1 chats in the store, a tool-free draft is written on lane Q, and a preview naming the person
 and their email goes to his private chat. Only his own "yes", typed in Teams from one of his accounts in that chat and
-newer than the preview message, sends exactly the previewed text, once, into the existing 1:1 chat.
+newer than the preview message, sends exactly the previewed text, once, into the existing 1:1 chat. Both facts come from
+Graph, never the store: the yes time is the Teams message's own createdDateTime (_source_created), and the preview message
+Graph returns must be the signed-in account's and show "To <name> <<email>>: <text>" of the draft being sent.
 
 Must stay impossible: a send caused by a coworker, a voice row or any store write; a send without his Teams yes; text
 other than the sent preview showed; group chats, channels, new chats; a second send of one draft; a secret value.
@@ -12,7 +14,7 @@ from datetime import datetime, timezone
 import json
 
 from .delivery import ALREADY_ANSWERED
-from .formatting import canonical_reply, display_name, timestamp, utc
+from .formatting import canonical_reply, display_name, text_body, timestamp, utc
 from .graph import ApiError
 from .lessons import hidden_characters
 from .privacy import contains_sensitive_material, refresh_known_secrets
@@ -26,6 +28,7 @@ YES = frozenset(('yes', 'send', 'send it'))
 DRAFT_LINE = 'Write only the message to send to {name}, in the owner\'s voice, from the work sources.'
 NOTHING_WAITING = 'Nothing is waiting to send.'
 DRAFT_HELD = 'Draft held: it contained hidden characters or a credential value; nothing sent'
+DRAFT_WAITING = 'Draft held: another draft is waiting for an answer; nothing sent'
 STATES = ('open', 'cancelled', 'sent', 'expired')
 
 
@@ -39,10 +42,12 @@ def load(store):
         value = json.loads(store.get_meta(DRAFT_KEY) or 'null')
     except ValueError:
         return None
-    keys = {'preview_key', 'preview_conversation', 'chat_id', 'person_id', 'name', 'email', 'text', 'created', 'state'}
+    keys = {'preview_key', 'preview_conversation', 'chat_id', 'person_id', 'name', 'email', 'text', 'created', 'state',
+            'followed'}
     if (not isinstance(value, dict) or set(value) != keys or value['state'] not in STATES
             or not isinstance(value['created'], (int, float)) or isinstance(value['created'], bool)
-            or any(not isinstance(value[name], str) for name in keys - {'created'})):
+            or not isinstance(value['followed'], bool)
+            or any(not isinstance(value[name], str) for name in keys - {'created', 'followed'})):
         return None
     return value
 
@@ -52,9 +57,9 @@ def _save(db, value):
                (DRAFT_KEY, json.dumps(value, sort_keys=True)))
 
 
-def _set_state(store, draft, state):
+def _set_state(store, draft, state, followed=False):
     with store.db:
-        _save(store.db, {**draft, 'state': state})
+        _save(store.db, {**draft, 'state': state, 'followed': followed})
 
 
 def _say(assistant, row, text, provider):
@@ -76,30 +81,47 @@ def before_classify(assistant, row, provider):
     """Checked before classify: a yes answers a waiting draft; None lets the turn continue normally."""
     store, now = assistant.store, assistant.clock()
     draft = load(store)
-    if draft is None or not is_yes(row['question']) or row.get('_owner_private_chat') is not True:
+    if draft is None or row.get('_owner_private_chat') is not True:
         return None
-    if not 0 <= now - draft['created'] < 2 * DRAFT_SECONDS:
+    recent = 0 <= now - draft['created'] < 2 * DRAFT_SECONDS
+    if draft['state'] != 'open' and not draft['followed'] and row['conversation'] == draft['preview_conversation']:
+        _set_state(store, draft, draft['state'], followed=True)   # L4: only his first message after the draft settled.
+        return _say(assistant, row, NOTHING_WAITING, provider) if recent and is_yes(row['question']) else None
+    if not is_yes(row['question']):
+        return None
+    if not recent:
         if draft['state'] == 'open':
             _set_state(store, draft, 'expired')
         return None   # A yes long after any draft answers something else.
     if draft['state'] != 'open':
-        return _say(assistant, row, NOTHING_WAITING, provider)
+        return None
     if voice_intake.is_voice(row):   # H2: a spoken yes never confirms; the draft is unchanged.
         return _say(assistant, row, voice_intake.IN_TEAMS_ONLY, provider)
     if row['conversation'] != draft['preview_conversation']:
         return None
     if not pending(store, draft, now):
-        _set_state(store, draft, 'expired')
+        _set_state(store, draft, 'expired', followed=True)
         return _say(assistant, row, NOTHING_WAITING, provider)
-    preview = store.get(draft['preview_key'])
-    try:   # N5: the yes is newer than the preview message itself, by Teams' own times, read once.
-        message = assistant.graph.get_chat_message(draft['preview_conversation'][len('chat:'):], preview['response_id'])
-        newer = message.get('id') == preview['response_id'] and timestamp(row['created']) > timestamp(message['createdDateTime'])
-    except (ApiError, ValueError, TypeError, KeyError, AttributeError):
-        newer = False
-    if not newer:
+    if not _answers_preview(assistant, row, draft, store.get(draft['preview_key'])['response_id']):
         return None   # Not an answer to this preview; after classify it cancels the draft like any other message.
     return _confirm(assistant, row, draft, provider)
+
+
+def _shown(text):
+    return ' '.join(text.split())
+
+
+def _answers_preview(assistant, row, draft, preview_id):
+    """N5 and H3 from Graph only (read once): the preview message is the signed-in account's own, shows this draft's
+    name, email and text, and the yes message's own Teams time (_source_created, never the stored row) is newer."""
+    try:
+        message = assistant.graph.get_chat_message(draft['preview_conversation'][len('chat:'):], preview_id)
+        expected = _shown(f"To {draft['name']} <{draft['email']}>: {draft['text']}")
+        return (message.get('id') == preview_id and ((message.get('from') or {}).get('user') or {}).get('id') == assistant.user
+                and expected in _shown(text_body(message))
+                and timestamp(row.get('_source_created')) > timestamp(message['createdDateTime']))
+    except (ApiError, ValueError, TypeError, KeyError, AttributeError):
+        return False
 
 
 def _person_email(assistant, chat_id, person_id):
@@ -232,10 +254,20 @@ def draft(ai, row, target, provider, tool_free):
 
 
 def record(assistant, row):
-    """Main thread, when the preview is prepared: the draft record that a later Teams yes may send."""
+    """Main thread, before the preview is prepared: the draft record that a later Teams yes may send.
+
+    False when another draft is still open (two owner aliases drafting at once): this preview is held, never sent.
+    """
     value = row.pop('_owner_send_draft', None)
     if value is None:
-        return
-    with assistant.store.db:
-        _save(assistant.store.db, {**value, 'preview_key': row['key'], 'preview_conversation': row['conversation'],
-                                   'created': assistant.clock(), 'state': 'open'})
+        return True
+    store, now = assistant.store, assistant.clock()
+    current = load(store)
+    if current is not None and current['state'] == 'open' and current['preview_key'] != row['key'] \
+            and 0 <= now - current['created'] < DRAFT_SECONDS:
+        store.update(row['key'], 'rejected', reply=None, next_attempt=0, last_error=DRAFT_WAITING)
+        return False
+    with store.db:
+        _save(store.db, {**value, 'preview_key': row['key'], 'preview_conversation': row['conversation'],
+                         'created': now, 'state': 'open', 'followed': False})
+    return True
