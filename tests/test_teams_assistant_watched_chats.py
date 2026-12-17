@@ -180,6 +180,17 @@ class WatchedChatTests(unittest.TestCase):
         self.assertIsNone(self.row())
         self.assertEqual(self.ai.inputs, [])
 
+    def test_watched_chat_uses_the_group_switch_not_the_direct_switch(self):
+        group_only = self.worker(TopicGraph(), watched_group_chats=[WATCHED], group_mentions=True, direct_messages=False)
+        self.assertEqual(self.route(group_only), 'ordinary')
+        direct_only = self.worker(TopicGraph(), watched_group_chats=[WATCHED], group_mentions=False, direct_messages=True)
+        self.assertEqual(self.route(direct_only), 'denied')
+        graph = TopicGraph()
+        graph.incoming = [message(text='Is the release branch ready?')]
+        worker = self.worker(graph, watched_group_chats=[WATCHED], group_mentions=True, direct_messages=False)
+        worker.accept_event({'kind': 'chat', 'chat_id': WATCHED}, 'm1')
+        self.assertIsNotNone(self.row())
+
     def test_direct_chat_is_unaffected(self):
         graph = TopicGraph(chat_id='19:direct-chat@thread.v2', kind='oneOnOne', topic=None)
         graph.incoming = [message(text='Is the release branch ready?')]
