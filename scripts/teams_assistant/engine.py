@@ -167,10 +167,10 @@ class Assistant:
         require_mention,chat=destination['kind']=='channel',None
         if destination['kind']=='chat':
             chat=self.graph.get_chat(destination['chat_id'])
-            policy=chat_policy(chat.get('chatType')) if isinstance(chat,dict) else None
-            if policy is None or chat.get('id')!=destination['chat_id']:
+            policy=chat_policy(chat.get('chatType'),chat,self.behavior) if isinstance(chat,dict) else None
+            if not isinstance(chat,dict) or chat.get('id')!=destination['chat_id'] or chat_policy(chat.get('chatType')) is None:
                 raise ApiError('Conversation type unavailable')
-            if not self.behavior[policy['setting']]:
+            if policy is None or not self.behavior[policy['setting']]:   # Off for this kind, or ignored by its topic.
                 self.store.update(row['key'],'ignored',last_error='Conversation replies disabled');return (),()
             require_mention=policy['requires_mention']
         allowed=self._current_members(destination)
@@ -261,7 +261,7 @@ class Assistant:
                 if blocks_request(text) or contains_sensitive_material(text):continue
                 if not text:continue
                 turn={'role':'assistant' if sender==self.user else 'user','content':text[:4000]}
-                if require_mention:turn['speaker']=display_name(((item.get('from') or {}).get('user') or {}).get('displayName')) or 'Work participant'
+                if require_mention or (chat or {}).get('chatType') in ('group','meeting'):turn['speaker']=display_name(((item.get('from') or {}).get('user') or {}).get('displayName')) or 'Work participant'
                 if parent is not None and identity==parent['id']:turn['reply_parent']=True
                 previous.append((created,turn))
             ordered=sorted(previous,key=lambda value:value[0])

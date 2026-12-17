@@ -38,6 +38,8 @@ DEFAULTS = {
     # Jarvis voice: the name the owner says to talk to the assistant (never display_name, which is the owner's).
     'assistant_name': 'Jarvis', 'listen_for_name': True,
     'discover_channels': False,
+    # Group chats answered without an @-mention (Graph chat ids), and chats never answered by topic prefix.
+    'watched_group_chats': [], 'ignored_chat_topic_prefixes': [],
     'web_research': True, 'jira_comments': True,
     'code_edits': False, 'project_checks': False,
     # Owner decision 2026-11-03: owner-scoped Confluence edits and Jira comments are on.
@@ -126,6 +128,7 @@ def reply_behavior(config):
                 or '..' in win.parts or '..' in posix.parts or '\n' in workspace or '\t' in workspace):
             raise ValueError('The native workspace must be an absolute local folder path.')
     result['native_workspace'] = workspace
+    _chat_scope_preferences(result)
     _native_guard_preferences(result)
     examples = result['examples']
     if not isinstance(examples, list) or len(examples) > 5:
@@ -150,6 +153,19 @@ def reply_behavior(config):
         if folder not in result['work_folders']:
             result['work_folders'].append(folder)
     return result
+
+
+def _chat_scope_preferences(result):
+    """Watched group chat ids and ignored topic prefixes; invalid values fail closed."""
+    chats = result['watched_group_chats']
+    if (not isinstance(chats, list) or len(chats) > 50
+            or not all(isinstance(item, str) and re.fullmatch(r'19:[A-Za-z0-9_.:@-]{1,250}', item) for item in chats)):
+        raise ValueError('Watched group chats must be a short list of Teams chat ids.')
+    result['watched_group_chats'] = list(dict.fromkeys(chats))
+    prefixes = result['ignored_chat_topic_prefixes']
+    if not isinstance(prefixes, list) or len(prefixes) > 20:
+        raise ValueError('Use at most twenty ignored chat topic prefixes.')
+    result['ignored_chat_topic_prefixes'] = list(dict.fromkeys(_text(item, 120, empty=False) for item in prefixes))
 
 
 def _native_guard_preferences(result):

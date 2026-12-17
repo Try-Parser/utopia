@@ -416,7 +416,7 @@ class WebhookRuntime:
         if channel_resource(row['resource']):eligible=channel_in_scope(row['resource'],self.assistant.approved_channels(),channel_watch)
         else:
             parts=_parts(row['resource']);chat=graph.get_chat(parts[1])
-            eligible=(isinstance(chat,dict) and chat.get('id')==parts[1] and chat_policy(chat.get('chatType')) is not None)
+            eligible=(isinstance(chat,dict) and chat.get('id')==parts[1] and chat_policy(chat.get('chatType'),chat,getattr(self.assistant,'behavior',{})) is not None)
         if not may_create_fresh(judged,observations,self.clock(),binding_verified=True,scope_stable=eligible):return False
         with self._db() as db:
             db.execute('PRAGMA synchronous=FULL')
@@ -664,7 +664,7 @@ class WebhookRuntime:
         user = _id(self.assistant.user)
         resources = [subscription_resource("/users/" + user + "/chats")]
         for chat in self.graph.chats():
-            if chat_policy(chat.get("chatType")) is not None:
+            if chat_policy(chat.get("chatType"), chat, getattr(self.assistant, "behavior", {})) is not None:
                 resources.append(subscription_resource("/chats/" + urllib.parse.quote(_id(chat.get("id")), safe="") + "/messages"))
         resources=list(dict.fromkeys(resources))
         if len(resources)>MAX_SUBSCRIPTIONS:
@@ -1012,7 +1012,7 @@ class WebhookRuntime:
         chat = self.graph.get_chat(chat_id)
         if chat.get("id") != chat_id:
             raise ValueError("Chat discovery identity mismatch")
-        if chat_policy(chat.get("chatType")) is None:
+        if chat_policy(chat.get("chatType"), chat, getattr(self.assistant, "behavior", {})) is None:
             return
         resource = subscription_resource("/chats/" + urllib.parse.quote(_id(chat_id), safe="") + "/messages")
         with self._db() as db:

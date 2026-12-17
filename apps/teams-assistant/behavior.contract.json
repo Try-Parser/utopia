@@ -1,5 +1,5 @@
 {
-  "version": 10,
+  "version": 11,
   "defaults": {
     "display_name": "",
     "role": "Senior software engineer",
@@ -28,6 +28,8 @@
     "assistant_name": "Jarvis",
     "listen_for_name": true,
     "discover_channels": false,
+    "watched_group_chats": [],
+    "ignored_chat_topic_prefixes": [],
     "web_research": true,
     "jira_comments": true,
     "code_edits": false,
@@ -113,6 +115,24 @@
     },
     {
       "discover_channels": "yes"
+    },
+    {
+      "watched_group_chats": [
+        "general"
+      ]
+    },
+    {
+      "watched_group_chats": "19:chat@thread.v2"
+    },
+    {
+      "ignored_chat_topic_prefixes": [
+        " "
+      ]
+    },
+    {
+      "ignored_chat_topic_prefixes": [
+        7
+      ]
     },
     {
       "native_timeout_seconds": 59

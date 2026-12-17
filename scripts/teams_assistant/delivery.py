@@ -110,10 +110,11 @@ class Delivery:
         require_mention=destination['kind']=='channel'
         if destination['kind']=='chat':
             chat=self.graph.get_chat(destination['chat_id'])
-            policy=chat_policy(chat.get('chatType')) if isinstance(chat,dict) else None
+            policy=chat_policy(chat.get('chatType'),chat,self.behavior) if isinstance(chat,dict) else None
             if (not isinstance(chat,dict) or chat.get('id')!=destination['chat_id']
-                    or policy is None):
+                    or chat_policy(chat.get('chatType')) is None):
                 raise ApiError('Conversation type unavailable; reply withheld')
+            if policy is None:return self._stale_source(row,'Conversation ignored by its topic',snapshots)
             require_mention=policy['requires_mention']
         addressing=self.assistant._addressing(original,destination,require_mention,self.assistant._current_members(destination))
         if addressing['route']=='denied':
@@ -210,11 +211,11 @@ class Delivery:
             permitted=self.behavior['channel_mentions']
         elif not (self.behavior['direct_messages'] and self.behavior['group_mentions']):
             chat=self.graph.get_chat(destination['chat_id'])
-            policy=chat_policy(chat.get('chatType')) if isinstance(chat,dict) else None
+            policy=chat_policy(chat.get('chatType'),chat,self.behavior) if isinstance(chat,dict) else None
             if (not isinstance(chat,dict) or chat.get('id')!=destination['chat_id']
-                    or policy is None):
+                    or chat_policy(chat.get('chatType')) is None):
                 raise ApiError('Conversation type unavailable; reply withheld')
-            permitted=self.behavior[policy['setting']]
+            permitted=policy is not None and self.behavior[policy['setting']]   # None: ignored by its topic.
         if not permitted:
             self.store.update(row['key'],'ignored',last_error='Replies disabled for this conversation type')
             return False

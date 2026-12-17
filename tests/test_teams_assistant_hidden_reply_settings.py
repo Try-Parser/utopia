@@ -20,7 +20,8 @@ HIDDEN = {'native_watched_repositories': ['api-service', 'web-app'],
           'native_runs_per_day': 12, 'native_runs_per_sender_hour': 3, 'native_queue_depth': 2,
           'native_protected_branches': ['release-*'], 'native_model_order': ['claude-opus-5-5'],
           'native_effort': {'work': 'medium', 'conversation': 'low'}, 'native_chat_timeout_seconds': 300,
-          'native_jenkins_jobs': ['team/build-api'], 'native_jira_projects': ['PROJ']}
+          'native_jenkins_jobs': ['team/build-api'], 'native_jira_projects': ['PROJ'],
+          'watched_group_chats': ['19:watched-chat@thread.v2'], 'ignored_chat_topic_prefixes': ['[Other team]']}
 CHOICES = {'tone': {'Natural': 'natural', 'Professional': 'professional', 'Direct': 'direct'},
            'length': {'Short': 'short', 'Balanced': 'balanced', 'Detailed': 'detailed'},
            'clarification': {'Answer the supported part first': 'answer_first',

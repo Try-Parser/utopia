@@ -13,7 +13,7 @@ from .graph import ApiError
 from .privacy import WITHHELD, blocks_request
 from .formatting import display_name, text_body, timestamp, utc
 from .media import IMAGE_QUESTION, has_visual_content
-from .chat_policy import chat_policy
+from .chat_policy import addressing_scope, chat_policy
 from .reply_followup import direct_reference, routing_decision, message_id
 from .evidence_continuity import parent_evidence
 from .resource_limits import MEMBER_CACHE_ENTRIES, MEMBER_CACHE_SECONDS
@@ -133,11 +133,11 @@ class Intake:
 
     def addressing(self,message,destination,require_mention,allowed):
         """The same receipt/member/parent proof at intake, inference and outbound checks."""
+        # A watched group chat needs no mention, so it routes like a direct chat (reply_followup 'ordinary').
         kind='channel' if destination['kind']=='channel' else ('group' if require_mention else 'oneOnOne')
         sender=((message.get('from') or {}).get('user') or {}).get('id')
         reference=direct_reference(message,kind)
-        facts={'kind':kind,'scope_enabled':self.behavior['channel_mentions' if kind=='channel' else
-                    'group_mentions' if require_mention else 'direct_messages'],
+        facts={'kind':kind,'scope_enabled':self.behavior[addressing_scope(destination,require_mention,self.behavior)],
             'source_valid':bool(message_id(message.get('id')) and sender!=self.user
                 and message.get('messageType','message')=='message' and not message.get('deletedDateTime')
                 and not (message.get('from') or {}).get('application')),
@@ -184,8 +184,7 @@ class Intake:
                 'parent_known':engine or continuity!='unknown'}
 
     def _record(self,message,destination,require_mention,allowed):
-        scope='channel_mentions' if destination.get('kind')=='channel' else ('group_mentions' if require_mention else 'direct_messages')
-        if not self.behavior[scope]:return None
+        if not self.behavior[addressing_scope(destination,require_mention,self.behavior)]:return None
         if not isinstance(message,dict) or message.get('messageType','message')!='message' or message.get('deletedDateTime'):
             return None
         sender=(message.get('from') or {}).get('user') or {}
@@ -222,7 +221,7 @@ class Intake:
     def scan_chats(self,chats):
         for chat in chats:
             chat_id=chat.get('id');kind=chat.get('chatType')
-            policy=chat_policy(kind)
+            policy=chat_policy(kind,chat,self.behavior)
             if not isinstance(chat_id,str) or policy is None:
                 continue
             if not self.behavior[policy['setting']]:continue
@@ -312,7 +311,7 @@ class Intake:
         if not isinstance(destination,dict) or not isinstance(message_id,str):raise ValueError('Invalid notification destination')
         if destination.get('kind')=='chat' and set(destination)=={'kind','chat_id'}:
             chat_id=destination['chat_id'];chat=self.graph.get_chat(chat_id)
-            policy=chat_policy(chat.get('chatType'))
+            policy=chat_policy(chat.get('chatType'),chat,self.behavior)
             if chat.get('id')!=chat_id or policy is None:return
             allowed=self.trusted_members(chat_id,refresh=True)
             if not allowed:return
