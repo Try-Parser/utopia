@@ -26,12 +26,16 @@ def through_assistant(name):
     return property(lambda self: getattr(self.assistant, name))
 
 
+def mentioned_users(message):
+    """Ids of the people a message @-mentions; Everyone and tag mentions name no specific person."""
+    if not isinstance(message.get('mentions',[]),list):return set()
+    users=(m['mentioned']['user'] for m in message.get('mentions',[]) if isinstance(m,dict)
+           and isinstance(m.get('mentioned'),dict) and isinstance(m['mentioned'].get('user'),dict))
+    return {user['id'] for user in users if isinstance(user.get('id'),str)}
+
+
 def mentioned(message,user_id):
-    if not isinstance(message.get('mentions',[]),list):return False
-    return any(isinstance(m,dict) and isinstance(m.get('mentioned'),dict)
-               and isinstance(m['mentioned'].get('user'),dict)
-               and m['mentioned']['user'].get('id')==user_id
-               for m in message.get('mentions',[]))
+    return user_id in mentioned_users(message)
 
 
 def source_revision(message):
@@ -174,6 +178,10 @@ class Intake:
                         try:facts['parent_precedes_source']=timestamp(parent.get('createdDateTime'))<timestamp(message.get('createdDateTime'))
                         except (ValueError,TypeError):pass
         decision=routing_decision(facts)
+        # A watched chat needs no mention, but a message that @-mentions only other people is addressed to them.
+        if (kind=='oneOnOne' and destination.get('chat_id') in (self.behavior.get('watched_group_chats') or ())
+                and not facts['owner_mention'] and mentioned_users(message)-{self.user}):
+            decision={'route':'denied','written_reply':False}
         related=routing_decision({**facts,'owner_mention':False})['route']=='bot_reply'
         matched=bool(receipt and receipt.get('correlation'))
         continuity=parent_evidence(matched=matched,fresh=related,

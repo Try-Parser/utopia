@@ -160,6 +160,26 @@ class WatchedChatTests(unittest.TestCase):
         self.assertEqual(self.row()['state'], 'ignored')
         self.assertEqual(graph.sent, [])
 
+    def route(self, worker, mentions=None):
+        allowed = {'me', 'colleague', 'other'}
+        return worker.intake.addressing(message(text='Did you rerun it?', mentions=mentions),
+                                        {'kind': 'chat', 'chat_id': WATCHED}, False, allowed)['route']
+
+    def test_watched_chat_message_addressed_to_someone_else_is_not_taken(self):
+        other = [{'mentioned': {'user': {'id': 'other'}}}]
+        worker = self.worker(TopicGraph(), watched_group_chats=[WATCHED])
+        self.assertEqual(self.route(worker, other), 'denied')
+        self.assertEqual(self.route(worker, other + MENTION), 'mention')
+        self.assertEqual(self.route(worker), 'ordinary')
+        everyone = [{'mentioned': {'conversation': {'id': WATCHED}}}, {'mentioned': {'tag': {'id': 't1'}}}]
+        self.assertEqual(self.route(worker, everyone), 'ordinary')   # Everyone and tag mentions name no person.
+        graph = TopicGraph()
+        graph.incoming = [message(text='Did you rerun it?', mentions=other)]
+        worker = self.worker(graph, watched_group_chats=[WATCHED])
+        worker.accept_event({'kind': 'chat', 'chat_id': WATCHED}, 'm1')
+        self.assertIsNone(self.row())
+        self.assertEqual(self.ai.inputs, [])
+
     def test_direct_chat_is_unaffected(self):
         graph = TopicGraph(chat_id='19:direct-chat@thread.v2', kind='oneOnOne', topic=None)
         graph.incoming = [message(text='Is the release branch ready?')]
