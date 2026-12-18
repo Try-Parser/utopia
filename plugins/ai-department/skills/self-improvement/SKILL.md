@@ -33,7 +33,7 @@ never overwrites an existing file; plugin users copy the missing templates there
 - When a lesson lands for one file, sweep every open branch for the same pattern in the same round.
 
 **Any hand-back, merge, deploy or failure**
-- Write its LESSONS section into knowledge.md (facts, how-tos, gotchas; one line each) or the lessons file.
+- Write its LESSONS section into knowledge.md (facts, how-tos, gotchas; one line each; propose project-free lines for the shared lessons).
 - Update the ledger row (state, what is left, evidence) and rewrite handoff.md.
 
 ## Promote to a hook

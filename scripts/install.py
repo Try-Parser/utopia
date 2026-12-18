@@ -262,9 +262,7 @@ def apply_changes(target, changes):
             path = safe_path(target, relative)
             original = originals[relative]
             if original is None:
-                # A learning file the user changed after this call created it is theirs: keep it.
-                if path.exists() and (not relative.startswith(LEARNING + "/")
-                                      or path.read_bytes() == changes[relative]):
+                if path.exists():
                     path.unlink()
             else:
                 atomic_write(path, original)

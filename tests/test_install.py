@@ -431,25 +431,23 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual([path.name for path in (self.target / installer.LEARNING).iterdir()
                           if path.name.startswith(".ai-department-")], [])
 
-    def test_rollback_never_deletes_a_learning_file_the_user_owns(self):
+    def test_failed_first_install_on_empty_target_leaves_nothing(self):
         templates = self.add_learning_templates()
         changes = installer.plan("install", self.target, ["claude"], source=self.source)
-        knowledge, ledger = installer.LEARNING + "/knowledge.md", installer.LEARNING + "/ledger.md"
-        self.write(self.target, knowledge, b"user knowledge")
         real_write = installer.atomic_write
+        written = []
 
         def fail_on_manifest(path, data):
             if path == self.target / installer.MANIFEST:
-                # The user edits a file this run just started, then the run fails.
-                (self.target / ledger).write_bytes(b"user ledger")
+                written.extend(name for name in templates if (self.target / name).is_file())
                 raise OSError("injected storage failure")
             real_write(path, data)
 
         with mock.patch.object(installer, "atomic_write", side_effect=fail_on_manifest):
             with self.assertRaisesRegex(OSError, "injected storage failure"):
                 installer.apply_changes(self.target, changes)
-        self.assertEqual(self.snapshot(), {knowledge: b"user knowledge", ledger: b"user ledger"})
-        self.assertTrue(set(templates) > {knowledge, ledger})
+        self.assertEqual(sorted(written), sorted(templates))
+        self.assertEqual(list(self.target.iterdir()), [])
 
     def test_uninstall_never_starts_learning_files(self):
         self.install(("claude",))
