@@ -4,7 +4,7 @@ A shared AI development environment built from our current Frank agents and skil
 
 The foundation keeps our four core skills, adds three targeted domain skills and expands the six original Frank roles into twelve department roles, including a dedicated designer. It provides a safe installer, strict review/commit evidence, task timing and offline benchmarking. Smaller changes get smaller review scope; substantive engineering still keeps independent correctness, QA and security.
 
-Install the [AI Department plugin](docs/plugin.md) for Claude Code or Codex. It bundles all seven workflow skills, twelve roles, helper tools and ADR resources, plus guided setup. Choose user scope to use it across projects. The existing file installer remains available for clients without plugin support.
+Install the [AI Department plugin](docs/plugin.md) for Claude Code or Codex. It bundles all nine workflow skills, twelve roles, helper tools and ADR resources, plus guided setup. Choose user scope to use it across projects. The existing file installer remains available for clients without plugin support.
 
 ## Autonomous development flow
 
@@ -95,7 +95,7 @@ Replace the placeholder with your own home directory and quote paths containing 
 
 Installer writes shared guidance into .claude/ai-department.md and .codex/ai-department.md. Manually import/merge it into your existing CLAUDE.md/AGENTS.md at the chosen scope; root instructions and account configuration are intentionally preserved. Fill templates/project-CLAUDE.md with your actual environment/commands/runbook, and use templates/project-memory-MEMORY.md for scoped knowledge. Native instruction/discovery paths were verified against official documentation on 07 October 2026; see docs/research-sources.md.
 
-Start a new assistant session in the target project and confirm seven skills and twelve Frank role definitions are available. Claude roles are native agent definitions; Codex uses native workers given the installed skill-contained role references. Account access, browser tools and third-party plugin availability require a recipient smoke check; deterministic installation tests cannot prove live model behavior.
+Start a new assistant session in the target project and confirm nine skills and twelve Frank role definitions are available. Claude roles are native agent definitions; Codex uses native workers given the installed skill-contained role references. Account access, browser tools and third-party plugin availability require a recipient smoke check; deterministic installation tests cannot prove live model behavior.
 
 ## Work
 
@@ -107,10 +107,16 @@ Start a new assistant session in the target project and confirm seven skills and
 | Source-backed investigation/AI approach comparison | research-workflow |
 | UI/UX, accessible states and prototypes | design-workflow |
 | Prompt/model/retrieval/agent quality measurement | ai-evaluation |
+| Owner correction, review verdict, hand-back or daily review | self-improvement |
+| Interrupted, failed or stale work; low machine resources | self-healing |
 
 Use a concrete brief: goal, allowed repositories, observable acceptance, environment and delivery target. Example: “Use autonomous-development to correct this layout. Target: local. Preserve unrelated edits. Verify keyboard behavior and long content in our development Docker environment.”
 
 Read [practical workflows](docs/workflows.md), [decisions](docs/decisions.md), [sources](docs/research-sources.md) and [optional integrations](docs/integrations.md).
+
+## Learn and improve
+
+Every session follows the project-free [core method](skills/autonomous-development/references/core-method.md) and reads the shared [lessons](skills/autonomous-development/references/lessons.md) before building. Each machine keeps its own learning files (misses, decisions, knowledge, metrics, ledger, handoff) in `.ai-department/learning/`; the installer starts missing ones from templates and never overwrites or removes them. Every Frank role ends its hand-back with a LESSONS section. Optional reply gates run as a Stop hook you register yourself (`--stop-hook` prints the entry). See [ADR 0056](docs/adr/0056-learning-loop-self-healing-and-reply-gates.md).
 
 ## Verify without wasted work
 

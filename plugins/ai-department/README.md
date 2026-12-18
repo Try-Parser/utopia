@@ -1,6 +1,6 @@
 # Install the AI Department plugin
 
-Version 0.1.1 packages seven workflow skills, twelve role definitions, six helper tools, ADR resources and a setup skill. The plugin is generated from the shared source; it is independent of a particular application or service.
+Version 0.2.0 packages nine workflow skills, twelve role definitions, six helper tools, ADR resources and a setup skill. The plugin is generated from the shared source; it is independent of a particular application or service.
 
 ## Claude Code
 

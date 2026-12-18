@@ -38,7 +38,7 @@ Use `--assistant codex` or `--assistant claude` if you use only one assistant. I
 
 The installer preserves your existing root instructions and account settings. Read the generated `.claude/ai-department.md` or `.codex/ai-department.md` inside the chosen target. Merge its shared guidance into the root instructions your assistant actually loads at that scope; keep existing instructions and resolve conflicts deliberately. Use your assistant's current instructions documentation to confirm its global instruction location.
 
-Start a new session in your working project. Ask: "List the AI Department skills and role references you can actually access." Expect seven shared skills and twelve role definitions. Claude receives native agent definitions. Codex delegates native workers using the installed role references; these are not twelve automatically running agents. If assets are missing, inspect the install target and the assistant's discovery paths before assuming activation succeeded.
+Start a new session in your working project. Ask: "List the AI Department skills and role references you can actually access." Expect nine shared skills and twelve role definitions. Claude receives native agent definitions. Codex delegates native workers using the installed role references; these are not twelve automatically running agents. If assets are missing, inspect the install target and the assistant's discovery paths before assuming activation succeeded.
 
 Keep common development methods global. Keep project commands, business rules, permissions and private knowledge in each project. Avoid duplicate project/global copies unless you deliberately manage which one takes precedence.
 

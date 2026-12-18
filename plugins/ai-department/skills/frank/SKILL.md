@@ -15,6 +15,8 @@ Use the [department map](references/department.md) to select responsibilities af
 
 Use [routing examples](references/routing-examples.md) when checking task boundaries or running a recipient smoke check; they are expectations, not measured model behavior.
 
+Every brief tells the worker to read the [core method](../autonomous-development/references/core-method.md) and [lessons](../autonomous-development/references/lessons.md) first and to end its hand-back with a LESSONS section; self-improvement records those lessons and self-healing recovers interrupted workers.
+
 Substantive software delivery belongs to autonomous-development. Code standards belong to craftsman. Select research-workflow, design-workflow, ai-evaluation or commit-pr-standard only for their respective task. This router does not repeat delivery phases, review gates or test suites.
 
 ## Output

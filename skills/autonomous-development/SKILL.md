@@ -18,6 +18,10 @@ Own substantive software implementation and unfinished engineering delivery. Que
 5. Combine blockers into one repair brief. After a fix, capture a fresh snapshot and obtain all three fresh delta attestations. Reuse performed checks only when QA verifies relevant input/runtime validity. Maximum two automatic fix rounds per unchanged approach, then diagnose and re-plan; never reset counters to hide looping.
 6. Coordinator gates and performs authorized delivery. Commit/push/merge/deploy only within task authorization; verify committed and remote content matches the reviewed tree. Report actual results and limitations.
 
+## Learn from every round
+
+Read the [core method](references/core-method.md) at session start and the [lessons](references/lessons.md) before building; brief workers to self-check against them and hand back a LESSONS section. After each hand-back, review verdict, merge, deploy, failure or owner correction run self-improvement; for interrupted, failed or stale work run self-healing.
+
 ## Load mechanics when needed
 
 For material architectural choices, read [architecture decisions](references/architecture-decisions.md) and use its portable template when the project has no ADR convention. Read existing decisions before changing the design; routine fixes reuse them.

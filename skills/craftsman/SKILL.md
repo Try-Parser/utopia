@@ -23,7 +23,7 @@ Use for implementation or review of code and technical contracts. Apply standard
 - For authentication, permissions, sensitive data, external inputs or execution boundaries, read [security boundaries](references/security-boundaries.md).
 - For interface code, read [interface implementation](references/interface-implementation.md). Use design-workflow for substantial UX/design decisions.
 
-Read only affected references; backend work does not need interface guidance. Existing repository instructions may impose additional checks.
+Read the shared [lessons](../autonomous-development/references/lessons.md) before building and self-check the change against them before handing back. Read only affected references; backend work does not need interface guidance. Existing repository instructions may impose additional checks.
 
 ## Output
 

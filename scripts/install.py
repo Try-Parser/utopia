@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install portable workflow assets. Dry-run by default; never edit account settings."""
+"""Install portable workflow assets and start missing learning files. Dry-run by default; never edit account settings."""
 import argparse
 from contextlib import contextmanager, nullcontext
 import errno
@@ -16,6 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 STATE = ".ai-department"
 MANIFEST = STATE + "/manifest.json"
 LOCK = STATE + "/install.lock"
+# The machine's learning files: started from templates, owned by the user afterwards (never in the manifest).
+LEARNING = STATE + "/learning"
+LEARNING_TEMPLATES = "skills/self-improvement/templates"
+REPLY_GATES = "skills/self-improvement/scripts/reply_gates.py"
 ADAPTERS = {"claude": ".claude", "codex": ".agents"}
 GENERATED_HELPERS = {
     "ai-evaluation": ("evaluate.py", "benchmark.py", "telemetry.py", "control_panel.py"),
@@ -170,6 +174,29 @@ def assets(assistants, source):
     return result
 
 
+def learning_seeds(target, source):
+    """Templates for learning files the target lacks; an existing file is never touched."""
+    safe_path(source, LEARNING_TEMPLATES + "/.source-path-check")
+    templates = source.joinpath(*PurePosixPath(LEARNING_TEMPLATES).parts)
+    if not templates.exists():
+        return {}
+    seeds = {}
+    for name, data in source_files(templates):
+        if "/" in name or not name.endswith(".md"):
+            raise ValueError("Unexpected learning template: " + name)
+        relative = LEARNING + "/" + name
+        if not safe_path(target, relative).exists():
+            seeds[relative] = data
+    return seeds
+
+
+def stop_hook_entry(target):
+    """Settings fragment that registers the opt-in reply gates; printed, never written."""
+    script = target.joinpath(*PurePosixPath(".claude/" + REPLY_GATES).parts).as_posix()
+    command = "python " + json.dumps(script)
+    return {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}
+
+
 def atomic_write(path, data):
     handle, name = tempfile.mkstemp(prefix=".ai-department-", dir=path.parent)
     try:
@@ -270,6 +297,8 @@ def plan(action, target, assistants, replace=False, source=ROOT):
         files[relative] = entry
         if not path.exists() or path.read_bytes() != data:
             changes[relative] = data
+    if action == "install":
+        changes.update(learning_seeds(target, source))
     if not changes:
         return {}
     if files:
@@ -289,10 +318,15 @@ def main(argv=None):
                         help="Explicit project root or user home; no implicit account selection")
     parser.add_argument("--apply", action="store_true", help="Apply changes; default is dry-run")
     parser.add_argument("--replace", action="store_true", help="Back up and replace conflicting assets")
+    parser.add_argument("--stop-hook", action="store_true",
+                        help="Print the opt-in reply-gate Stop hook entry for Claude settings; nothing is written")
     args = parser.parse_args(argv)
     # absolute() intentionally preserves symlinks so safe_path can reject them.
     target = args.target.absolute()
     assistants = list(ADAPTERS) if args.assistant == "both" else [args.assistant]
+    if args.stop_hook and (args.action != "install" or "claude" not in assistants):
+        print("Installation refused: --stop-hook needs install with the claude assistant", file=sys.stderr)
+        return 1
     try:
         with target_lock(target) if args.apply else nullcontext():
             changes = plan(args.action, target, assistants, args.replace)
@@ -303,6 +337,10 @@ def main(argv=None):
         print(("Applied" if args.apply else "Dry-run:") + " " + str(len(changes)) + " file changes")
         if args.action == "install":
             print("Manually include ai-department.md in your assistant instructions; account settings are untouched.")
+            print("Learning files live in " + LEARNING + "/; existing ones are never overwritten or removed.")
+            if args.stop_hook:
+                print("Optional reply gates: add this Stop hook to your settings yourself:")
+                print(json.dumps(stop_hook_entry(target), indent=2))
         return 0
     except (OSError, ValueError, TypeError, KeyError) as error:
         print("Installation refused: " + str(error), file=sys.stderr)

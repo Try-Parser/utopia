@@ -13,7 +13,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_SKILLS = {"autonomous-development", "craftsman", "frank", "commit-pr-standard",
-                   "research-workflow", "design-workflow", "ai-evaluation"}
+                   "research-workflow", "design-workflow", "ai-evaluation",
+                   "self-improvement", "self-healing"}
 EXPECTED_AGENTS = {"frank-coder", "frank-reviewer", "frank-qa", "frank-security",
                    "frank-debugger", "frank-scribe", "frank-designer", "frank-product",
                    "frank-architect", "frank-researcher", "frank-platform", "frank-data"}

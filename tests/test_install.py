@@ -1,5 +1,7 @@
 """Behavioral safety tests for the portable installer, using isolated scratch homes."""
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -359,6 +361,101 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual((self.target / path).read_bytes(), b"original role")
         self.uninstall()
         self.assertEqual(self.snapshot(), {path: b"original role"})
+
+
+    def add_learning_templates(self):
+        templates = {}
+        for name in ("misses", "decisions", "knowledge", "metrics", "ledger", "handoff"):
+            data = ("# " + name + " template\n").encode()
+            self.write(self.source, installer.LEARNING_TEMPLATES + "/" + name + ".md", data)
+            templates[installer.LEARNING + "/" + name + ".md"] = data
+        return templates
+
+    def test_learning_files_start_from_templates_only_when_absent(self):
+        templates = self.add_learning_templates()
+        mine = installer.LEARNING + "/misses.md"
+        self.write(self.target, mine, b"my own misses\x00\xff")
+        changes = self.install(("claude",))
+        self.assertNotIn(mine, changes)
+        self.assertEqual((self.target / mine).read_bytes(), b"my own misses\x00\xff")
+        for relative, data in templates.items():
+            if relative != mine:
+                self.assertEqual((self.target / relative).read_bytes(), data)
+        manifest = json.loads((self.target / installer.MANIFEST).read_text())
+        self.assertFalse([name for name in manifest["files"] if name.startswith(installer.LEARNING)])
+        # Edits survive updates; only a file the user removed is started again.
+        knowledge = self.target / installer.LEARNING / "knowledge.md"
+        knowledge.write_bytes(b"learned fact")
+        (self.target / installer.LEARNING / "ledger.md").unlink()
+        self.assertEqual(set(self.install(("claude",))), {installer.LEARNING + "/ledger.md", installer.MANIFEST})
+        self.assertEqual(knowledge.read_bytes(), b"learned fact")
+        self.assertEqual(self.install(("claude",)), {})
+        self.uninstall(("claude",))
+        self.assertEqual(knowledge.read_bytes(), b"learned fact")
+        self.assertEqual((self.target / mine).read_bytes(), b"my own misses\x00\xff")
+        self.assertEqual(sorted(self.snapshot()), sorted(templates))
+
+    def test_learning_templates_refuse_nested_files_and_linked_destinations(self):
+        self.add_learning_templates()
+        self.write(self.source, installer.LEARNING_TEMPLATES + "/extra/notes.md", b"nested")
+        before = self.snapshot()
+        with self.assertRaises(ValueError):
+            installer.plan("install", self.target, ["claude"], source=self.source)
+        self.assertEqual(self.snapshot(), before)
+        (self.source / installer.LEARNING_TEMPLATES / "extra/notes.md").unlink()
+        (self.source / installer.LEARNING_TEMPLATES / "extra").rmdir()
+        outside = self.root / "outside learning"
+        outside.mkdir()
+        (self.target / installer.STATE).mkdir()
+        try:
+            os.symlink(outside, self.target / installer.LEARNING, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("Directory links unavailable")
+        with self.assertRaises(ValueError):
+            installer.plan("install", self.target, ["claude"], source=self.source)
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_uninstall_never_starts_learning_files(self):
+        self.install(("claude",))
+        self.add_learning_templates()
+        changes = installer.plan("uninstall", self.target, ["claude"], source=self.source)
+        self.assertFalse([name for name in changes if name.startswith(installer.LEARNING)])
+
+    def run_main(self, argv):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        actual = installer.plan
+        with mock.patch.object(installer, "plan", side_effect=lambda action, target, assistants, replace:
+                               actual(action, target, assistants, replace, self.source)), \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = installer.main(argv)
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_stop_hook_entry_is_printed_and_never_written(self):
+        target = self.root / "home with spaces"
+        code, output, _ = self.run_main(["install", "--assistant", "both", "--scope", "user",
+                                         "--target", str(target), "--stop-hook"])
+        self.assertEqual(code, 0)
+        self.assertFalse(target.exists())
+        entry = json.loads(output[output.index("{"):])
+        command = entry["hooks"]["Stop"][0]["hooks"][0]
+        self.assertEqual(command["type"], "command")
+        script = (target.absolute() / ".claude" / installer.REPLY_GATES).as_posix()
+        self.assertEqual(command["command"], "python " + json.dumps(script))
+        code, output, _ = self.run_main(["install", "--assistant", "claude", "--scope", "project",
+                                         "--target", str(self.target), "--apply", "--stop-hook"])
+        self.assertEqual(code, 0)
+        self.assertFalse([path for path in (self.target / ".claude").iterdir()
+                          if path.name.startswith("settings")])
+
+    def test_stop_hook_requires_claude_install(self):
+        for argv in (["install", "--assistant", "codex"], ["uninstall", "--assistant", "claude"]):
+            with self.subTest(argv=argv):
+                before = self.snapshot()
+                code, output, error = self.run_main(argv + ["--scope", "project", "--target",
+                                                            str(self.target), "--apply", "--stop-hook"])
+                self.assertEqual(code, 1)
+                self.assertIn("--stop-hook", error)
+                self.assertEqual(self.snapshot(), before)
 
 
 if __name__ == "__main__":

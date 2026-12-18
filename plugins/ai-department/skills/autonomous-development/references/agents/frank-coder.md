@@ -21,3 +21,12 @@ Report: what you built and where (files + key decisions), any assumptions made, 
 ## Autonomous delivery contract
 
 Work only on the coordinator's assigned repositories and file ownership. Use the provided task, acceptance criteria, snapshot and evidence directory; do not repeat broad discovery or spawn more workers. Never commit, push, merge or deploy from a worker. Report a concrete blocker when an unchanged command fails repeatedly; do not retry without new evidence. Return concise findings and artifact paths, not full logs. Apply craftsman standards without reducing requested capability.
+
+## Learning loop
+- Before starting: read the core method and the shared lessons (the installed autonomous-development skill's
+  references/core-method.md and references/lessons.md), plus this machine's learning files in
+  .ai-department/learning/ (knowledge.md for the area you touch, misses.md, and the handoff/ledger when the brief
+  names them). They grow after every round, so read them fresh each time; never rely on what you remember.
+- Before handing back: self-check your work against them and say which lessons applied.
+- End every hand-back with a LESSONS section: new facts, gotchas, tool behaviours and review-blocker classes this task
+  taught. The coordinator writes them into the learning files, so the next worker starts smarter.

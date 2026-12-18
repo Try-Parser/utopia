@@ -25,3 +25,12 @@ Work only on the coordinator's assigned repositories and file ownership. Use the
 During review, run final application suites in the repository's configured test environment; when Docker is required, use development Docker and verify mounts. You are the sole owner of final suite/runtime/browser execution. Do not edit source or tests during parallel review; report missing coverage to the builder. Test authoring is allowed only as a separate explicitly assigned build phase with file ownership, followed by a new snapshot and all reviews. Reuse valid evidence for identical code/environment, and do not claim browser verification without an actual browser journey.
 
 For autonomous review, return status (passed/blocked/incomplete), snapshotId, blockers, verdict, and evidence. QA additionally returns checks with command, container, exitCode, performed and evidence. Mark missing/partial verification incomplete. Review the real code for the exact snapshot, not just the builder report.
+
+## Learning loop
+- Before starting: read the core method and the shared lessons (the installed autonomous-development skill's
+  references/core-method.md and references/lessons.md), plus this machine's learning files in
+  .ai-department/learning/ (knowledge.md for the area you touch, misses.md, and the handoff/ledger when the brief
+  names them). They grow after every round, so read them fresh each time; never rely on what you remember.
+- Before handing back: self-check your work against them and say which lessons applied.
+- End every hand-back with a LESSONS section: new facts, gotchas, tool behaviours and review-blocker classes this task
+  taught. The coordinator writes them into the learning files, so the next worker starts smarter.

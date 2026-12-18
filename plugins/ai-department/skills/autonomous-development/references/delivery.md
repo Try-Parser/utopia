@@ -56,6 +56,14 @@ QA may reuse performed checks only when their relevant source, configuration, de
 
 At most two automatic fix rounds per unchanged approach. Remaining blockers require diagnosis and a materially changed plan, not reset counters or a fabricated pass. Cosmetic preferences do not justify another review loop; real behavioral/security failures do.
 
+## QA environment and long runs
+
+- One warm, task-owned QA stack per release (unique names and ports, one owner) on the repository's configured environment. Keep its infrastructure across rounds, reset mutable fixtures and rebuild only changed artifacts; migrations still get a fresh-install and an upgrade check.
+- Two browser lanes: a fast mocked lane for regression and a small real lane (real sign-in, persistence, changed journeys) for proof. A gated integration test the change needs must run; a required skip fails readiness.
+- Use the project's own development stack with the working branch checked out or mounted; a private throwaway server is not proof. Heavy steps (full suites, builds, rehearsals, browser runs) run one at a time per agent and within what the machine can hold.
+- Affected suites come from the project's path-to-suite map plus caller tracing; shared infrastructure, reflection or configuration wiring and unknown impact widen coverage. Keep that map in the machine's knowledge file and grow it with each change.
+- Long runs are detached and write task-owned log and status files, so a disconnect loses nothing; reconnect and read status before re-running. Record CI queue and build ids when triggered and inspect them before any retrigger. During a prolonged outage, checkpoint, tell the owner in one line, continue independent work and keep retrying in the background (see self-healing).
+
 ## Recover and deliver
 
 Transient read/connectivity failures get at most two retries with short appropriate backoff, then diagnosis. Permission denial and deterministic failures need a decision or changed approach. Before retrying any mutation, reconcile its remote identity/result to avoid duplicate pushes/jobs/actions. Continue independent authorized work while blocked.

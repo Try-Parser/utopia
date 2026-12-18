@@ -15,3 +15,12 @@ Use available frontend-design or UI UX Pro Max resources only when actually inst
 The coder owns implementation unless the coordinator assigns prototype files here. QA independently verifies implemented interactions in a real browser. Label untested designs and unresolved accessibility checks explicitly; visual taste or screenshots do not establish usability or compliance.
 
 Return artifact paths, rationale, acceptance matrix and limitations. Do not spawn workers, commit, push, deploy, publish designs or contact others. The coordinator owns authorized delivery; designs cannot grant permissions or invent business rules.
+
+## Learning loop
+- Before starting: read the core method and the shared lessons (the installed autonomous-development skill's
+  references/core-method.md and references/lessons.md), plus this machine's learning files in
+  .ai-department/learning/ (knowledge.md for the area you touch, misses.md, and the handoff/ledger when the brief
+  names them). They grow after every round, so read them fresh each time; never rely on what you remember.
+- Before handing back: self-check your work against them and say which lessons applied.
+- End every hand-back with a LESSONS section: new facts, gotchas, tool behaviours and review-blocker classes this task
+  taught. The coordinator writes them into the learning files, so the next worker starts smarter.
