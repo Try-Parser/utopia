@@ -2,10 +2,13 @@
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 REPO = Path(__file__).resolve().parents[1]
@@ -47,6 +50,9 @@ class ReplyGateTests(unittest.TestCase):
             "NO-SCHEDULE GATE": "The suite runs now and takes about 40 minutes.",
             "STABLE GATE": "The assistant is stable now.",
         }
+        with self.subTest(gate="NO-SCHEDULE GATE", form="tilde"):
+            decision = self.decision_for("The suite runs now, ~40 min left.")
+            self.assertTrue(decision["reason"].startswith("NO-SCHEDULE GATE"), decision)
         for gate, text in cases.items():
             with self.subTest(gate=gate):
                 decision = self.decision_for(text)
@@ -81,6 +87,42 @@ class ReplyGateTests(unittest.TestCase):
                 self.assertEqual(self.run_hook(payload), "")
         self.transcript.write_bytes(b"\xff\xfe broken \x00")
         self.assertEqual(self.run_hook(json.dumps({"transcript_path": str(self.transcript)})), "")
+
+    def test_odd_message_shapes_are_skipped_not_fatal(self):
+        self.write({"type": "assistant", "message": "plain string"},
+                   {"type": "assistant", "message": {"content": [{"type": "text", "text": ["not", "text"]},
+                                                                 {"type": "text", "text": None}]}},
+                   self.reply("The branch is ready. Should I push it now?"))
+        output = self.run_hook(json.dumps({"transcript_path": str(self.transcript)}))
+        self.assertTrue(json.loads(output)["reason"].startswith("QUESTION GATE"), output)
+
+    def decide_within(self, path, seconds):
+        outcome = []
+        worker = threading.Thread(target=lambda: outcome.append(gates.decide({"transcript_path": str(path)})),
+                                  daemon=True)
+        started = time.monotonic()
+        worker.start()
+        worker.join(seconds)
+        self.assertFalse(worker.is_alive(), "the hook blocked on " + str(path))
+        self.assertLess(time.monotonic() - started, seconds)
+        return outcome[0]
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+    def test_a_fifo_transcript_returns_at_once(self):
+        fifo = Path(self.scratch.name) / "transcript.fifo"
+        os.mkfifo(fifo)
+        self.assertIsNone(self.decide_within(fifo, 1.0))
+
+    def test_an_oversized_transcript_reads_only_its_tail(self):
+        filler = json.dumps(self.reply("Should I push it now?")) + "\n"
+        with self.transcript.open("w", encoding="utf-8") as transcript:
+            transcript.write(filler)  # the only reply, far outside the tail: never read
+            transcript.write((json.dumps({"type": "user", "message": {"content": "x" * 1024}}) + "\n") * (3 * 1024))
+        self.assertGreater(self.transcript.stat().st_size, gates.TAIL_BYTES + len(filler))
+        self.assertIsNone(self.decide_within(self.transcript, 5.0))
+        with self.transcript.open("a", encoding="utf-8") as transcript:
+            transcript.write(json.dumps(self.reply("Would you like me to merge it?")) + "\n")
+        self.assertEqual(self.decide_within(self.transcript, 5.0)["decision"], "block")
 
     def test_command_line_contract(self):
         self.write(self.reply("Would you like me to merge it?"))

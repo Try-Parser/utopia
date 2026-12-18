@@ -11,7 +11,7 @@ Use for implementation or review of code and technical contracts. Apply standard
 
 ## Core standards
 
-- Prioritize correctness, security, full requested capability, maintainability and performance. Simplicity breaks ties between equally capable designs.
+- Prioritize correctness, security, maintainability and performance within the requested capability and nothing beyond it; prefer the option that adds the least.
 - Read relevant callers and neighboring patterns. Reuse established code; use clear names consistent with repository conventions and public contracts. Avoid unrelated renames and cleanup.
 - Keep functions focused and failures explicit. Remove dead/duplicate code only where required by the change or explicitly requested. Preserve unrelated edits and behavior.
 - Protect secrets, validate external input at its boundary, and enforce authorization/ownership for accessed data. Never treat a skill as permission for additional side effects.

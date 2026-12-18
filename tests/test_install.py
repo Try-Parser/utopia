@@ -5,6 +5,8 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -415,6 +417,40 @@ class InstallerTests(unittest.TestCase):
             installer.plan("install", self.target, ["claude"], source=self.source)
         self.assertEqual(list(outside.iterdir()), [])
 
+    def test_learning_file_created_after_planning_is_kept_byte_for_byte(self):
+        templates = self.add_learning_templates()
+        changes = installer.plan("install", self.target, ["claude"], source=self.source)
+        knowledge = installer.LEARNING + "/knowledge.md"
+        self.assertIn(knowledge, changes)
+        self.write(self.target, knowledge, b"written by another program\x00\xff")
+        installer.apply_changes(self.target, changes)
+        self.assertEqual((self.target / knowledge).read_bytes(), b"written by another program\x00\xff")
+        for relative, data in templates.items():
+            if relative != knowledge:
+                self.assertEqual((self.target / relative).read_bytes(), data)
+        self.assertEqual([path.name for path in (self.target / installer.LEARNING).iterdir()
+                          if path.name.startswith(".ai-department-")], [])
+
+    def test_rollback_never_deletes_a_learning_file_the_user_owns(self):
+        templates = self.add_learning_templates()
+        changes = installer.plan("install", self.target, ["claude"], source=self.source)
+        knowledge, ledger = installer.LEARNING + "/knowledge.md", installer.LEARNING + "/ledger.md"
+        self.write(self.target, knowledge, b"user knowledge")
+        real_write = installer.atomic_write
+
+        def fail_on_manifest(path, data):
+            if path == self.target / installer.MANIFEST:
+                # The user edits a file this run just started, then the run fails.
+                (self.target / ledger).write_bytes(b"user ledger")
+                raise OSError("injected storage failure")
+            real_write(path, data)
+
+        with mock.patch.object(installer, "atomic_write", side_effect=fail_on_manifest):
+            with self.assertRaisesRegex(OSError, "injected storage failure"):
+                installer.apply_changes(self.target, changes)
+        self.assertEqual(self.snapshot(), {knowledge: b"user knowledge", ledger: b"user ledger"})
+        self.assertTrue(set(templates) > {knowledge, ledger})
+
     def test_uninstall_never_starts_learning_files(self):
         self.install(("claude",))
         self.add_learning_templates()
@@ -440,12 +476,58 @@ class InstallerTests(unittest.TestCase):
         command = entry["hooks"]["Stop"][0]["hooks"][0]
         self.assertEqual(command["type"], "command")
         script = (target.absolute() / ".claude" / installer.REPLY_GATES).as_posix()
-        self.assertEqual(command["command"], "python " + json.dumps(script))
+        self.assertEqual(command["command"], "python -I " + shlex.quote(script) + " || true")
         code, output, _ = self.run_main(["install", "--assistant", "claude", "--scope", "project",
                                          "--target", str(self.target), "--apply", "--stop-hook"])
         self.assertEqual(code, 0)
         self.assertFalse([path for path in (self.target / ".claude").iterdir()
                           if path.name.startswith("settings")])
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "needs a POSIX shell")
+    def test_stop_hook_command_reaches_the_exact_script_and_runs_nothing_else(self):
+        shim = self.root / "shim"
+        shim.mkdir()
+        (shim / "python").write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + ' "$@"\n')
+        (shim / "python").chmod(0o755)
+        record = self.root / "reached.txt"
+        env = {**os.environ, "PATH": str(shim) + os.pathsep + os.environ.get("PATH", ""),
+               "REPLY_GATES_RECORD": str(record)}
+        probe = ("import os, sys\n"
+                 "open(os.environ['REPLY_GATES_RECORD'], 'w', encoding='utf-8').write(os.path.abspath(sys.argv[0]))\n")
+        names = {"dollar": "home $(touch pwned-dollar)", "backtick": "home `touch pwned-backtick`",
+                 "double quote": 'home "quoted"', "single quote": "home 'quoted'", "space": "home with spaces",
+                 "non-ascii": "home \u00e9t\u00e9 \u6587"}
+        for label, name in names.items():
+            with self.subTest(label=label):
+                workdir = self.root / ("cwd " + label)
+                workdir.mkdir()
+                target = self.root / label.replace(" ", "-") / name
+                script = target / ".claude" / installer.REPLY_GATES
+                command = installer.stop_hook_entry(target)["hooks"]["Stop"][0]["hooks"][0]["command"]
+                # Absent script: the hook must not fail the stop.
+                result = subprocess.run(["bash", "-c", command], cwd=workdir, env=env,
+                                        capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(record.exists())
+                script.parent.mkdir(parents=True)
+                script.write_text(probe, encoding="utf-8")
+                result = subprocess.run(["bash", "-c", command], cwd=workdir, env=env,
+                                        capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(record.read_text(encoding="utf-8"), os.path.abspath(str(script)))
+                record.unlink()
+                self.assertEqual(list(workdir.iterdir()), [])
+                self.assertFalse([path for path in self.root.rglob("pwned*")])
+
+    def test_uninstall_reminds_to_remove_the_stop_hook_only_for_claude(self):
+        self.install(("claude", "codex"))
+        _, output, _ = self.run_main(["uninstall", "--assistant", "codex", "--scope", "project",
+                                      "--target", str(self.target), "--apply"])
+        self.assertNotIn("Stop hook", output)
+        code, output, _ = self.run_main(["uninstall", "--assistant", "claude", "--scope", "project",
+                                         "--target", str(self.target), "--apply"])
+        self.assertEqual(code, 0)
+        self.assertIn("Remove the reply-gates Stop hook entry from your settings if you added it.", output)
 
     def test_stop_hook_requires_claude_install(self):
         for argv in (["install", "--assistant", "codex"], ["uninstall", "--assistant", "claude"]):

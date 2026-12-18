@@ -17,7 +17,7 @@ never overwrites an existing file; plugin users copy the missing templates there
 1. Fix the thing now. Then search the rest of the session for the same mistake and fix those too.
 2. Append to misses.md: `date | rule | what happened (the owner's exact words) | what now prevents it`.
 3. Count the rule in misses.md. Second occurrence: make it mechanical (see "Promote to a hook").
-4. A new standing instruction goes into the rules file the same turn. Grep every agent definition and skill for the
+4. A new standing instruction goes into the assistant's instruction file the same turn. Grep every agent definition and skill for the
    old wording and update them too.
 5. Ask "which related item, reader or decision did I not look at?" and add that search to the brief template.
 
@@ -27,7 +27,7 @@ never overwrites an existing file; plugin users copy the missing templates there
 
 **A review verdict arrives**
 - Append to metrics.md: `date | change | rounds | blocker class | what the brief lacked`.
-- A blocker, or the same low finding twice, becomes one line in the machine's lessons file: the defect class and the
+- A blocker, or the same low finding twice, becomes one line in knowledge.md: the defect class and the
   check that prevents it. If the line names no project, tool, company or person, also propose it for the shared
   lessons.
 - When a lesson lands for one file, sweep every open branch for the same pattern in the same round.
@@ -51,7 +51,9 @@ Then prove it: feed one transcript or input that must trigger it and one that mu
 
 The reply gates are opt-in. Account and project settings are never edited by the installer;
 `python scripts/install.py install --assistant claude --scope <scope> --target <path> --stop-hook` prints the
-Stop hook entry to add yourself.
+Stop hook entry to add yourself. Register it yourself in that form: `python -I '<path>' || true`, the script path in
+single quotes so `$()`, backticks and quotes stay literal, and `|| true` so a missing script never fails a stop.
+Uninstall leaves your settings alone: remove the entry yourself if you added it.
 
 ## Daily
 

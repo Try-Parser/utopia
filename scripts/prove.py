@@ -104,8 +104,9 @@ def installer_demo(log):
         if inventory(target) != original:
             raise RuntimeError("Dry-run modified recipient files")
         invoke(command + ["install", *common, "--apply"], log)
+        skill_count = len(list((ROOT / "skills").glob("*/SKILL.md")))
         for adapter in (".claude", ".agents"):
-            if len(list((target / adapter / "skills").glob("*/SKILL.md"))) != 7:
+            if len(list((target / adapter / "skills").glob("*/SKILL.md"))) != skill_count:
                 raise RuntimeError("Incomplete installed skill inventory")
             roles = target / adapter / "skills/autonomous-development/references/agents"
             expected_roles = {path.name: path.read_bytes() for path in (ROOT / "agents").glob("*.md")}
@@ -139,12 +140,17 @@ def installer_demo(log):
             raise RuntimeError("Refused uninstall modified owned or recipient files")
         changed.write_bytes(installed)
         invoke(command + ["uninstall", *common, "--apply"], log)
-        if inventory(target) != original:
-            raise RuntimeError("Uninstall did not preserve recipient files")
-    return {"passed": True, "checks": ["dry-run preserves files", "seven skills in each adapter",
+        # Learning files belong to the user once started, so uninstall keeps them.
+        templates = {".ai-department/learning/" + path.name: path.read_bytes()
+                     for path in (ROOT / "skills/self-improvement/templates").glob("*.md")}
+        if not templates or inventory(target) != {**original, **templates}:
+            raise RuntimeError("Uninstall did not preserve recipient files and started learning files")
+    return {"passed": True, "checks": ["dry-run preserves files",
+            "every canonical skill (" + str(skill_count) + ") in each adapter",
             "complete canonical role references and Claude native roles copied exactly", "six canonical helpers copied exactly and public CLI imports exercised",
             "four recipient instruction/account files preserved", "modified-file uninstall refused atomically",
-            "uninstall restores original recipient inventory"]}
+            "uninstall restores original recipient inventory and keeps the "
+            + str(len(templates)) + " started learning files equal to their templates"]}
 
 
 def evaluation_demo(log):

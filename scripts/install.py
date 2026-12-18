@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import shlex
 import sys
 import tempfile
 import time
@@ -193,7 +194,8 @@ def learning_seeds(target, source):
 def stop_hook_entry(target):
     """Settings fragment that registers the opt-in reply gates; printed, never written."""
     script = target.joinpath(*PurePosixPath(".claude/" + REPLY_GATES).parts).as_posix()
-    command = "python " + json.dumps(script)
+    # shlex.quote keeps $(), backticks and quotes literal; "|| true" keeps a missing script from failing the stop.
+    command = "python -I " + shlex.quote(script) + " || true"
     return {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}
 
 
@@ -208,6 +210,23 @@ def atomic_write(path, data):
     finally:
         if os.path.exists(name):
             os.unlink(name)
+
+
+def create_exclusive(path, data):
+    """Write a new file without replacing one that appeared since planning; True when this call created it."""
+    handle, name = tempfile.mkstemp(prefix=".ai-department-", dir=path.parent)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.link(name, path)
+        except FileExistsError:
+            return False
+        return True
+    finally:
+        os.unlink(name)
 
 
 def apply_changes(target, changes):
@@ -227,6 +246,11 @@ def apply_changes(target, changes):
             for directory in reversed(missing):
                 directory.mkdir()
                 created_dirs.append(directory)
+            if relative.startswith(LEARNING + "/"):
+                # A learning file belongs to the user once it exists: never replace it, never roll it back.
+                if create_exclusive(path, data):
+                    touched.append(relative)
+                continue
             touched.append(relative)
             if data is None:
                 if path.exists():
@@ -238,7 +262,9 @@ def apply_changes(target, changes):
             path = safe_path(target, relative)
             original = originals[relative]
             if original is None:
-                if path.exists():
+                # A learning file the user changed after this call created it is theirs: keep it.
+                if path.exists() and (not relative.startswith(LEARNING + "/")
+                                      or path.read_bytes() == changes[relative]):
                     path.unlink()
             else:
                 atomic_write(path, original)
@@ -341,6 +367,8 @@ def main(argv=None):
             if args.stop_hook:
                 print("Optional reply gates: add this Stop hook to your settings yourself:")
                 print(json.dumps(stop_hook_entry(target), indent=2))
+        elif "claude" in assistants:
+            print("Remove the reply-gates Stop hook entry from your settings if you added it.")
         return 0
     except (OSError, ValueError, TypeError, KeyError) as error:
         print("Installation refused: " + str(error), file=sys.stderr)

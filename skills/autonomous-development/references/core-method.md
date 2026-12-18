@@ -16,7 +16,7 @@ When the owner corrects you, or you notice a broken rule:
 2. Log one line in misses.md: date | rule | what happened | what now prevents it. Keep the owner's exact words.
 3. A rule missed twice becomes mechanical: a hook that reminds or blocks at the moment of the action. A rule that
    lives only in a file gets forgotten under load.
-4. A new standing instruction goes into the rules file the same turn, and into every agent definition and skill
+4. A new standing instruction goes into the assistant's instruction file the same turn, and into every agent definition and skill
    that still carries the old wording.
 5. Every decision goes into decisions.md: date, the owner's words, why, what it replaces, what it touches.
 6. Learn from all work, not only corrections: every hand-back, merge, deploy, failure and review adds what it taught

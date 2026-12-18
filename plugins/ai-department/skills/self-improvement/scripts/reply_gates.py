@@ -5,10 +5,13 @@ Blocks the stop once with a reminder when the last reply asks the owner a questi
 recommends new machinery, quotes a duration, or calls something stable without proof. A second stop in the same
 chain passes, so it never loops. Any error passes silently so a broken hook never blocks work.
 
-Register it yourself as a Stop hook command: python <installed-skill>/scripts/reply_gates.py
+Register it yourself as a Stop hook command: python -I '<installed-skill>/scripts/reply_gates.py' || true
+(`scripts/install.py install --assistant claude ... --stop-hook` prints the entry with the path quoted for you).
 """
 import json
+import os
 import re
+import stat
 import sys
 
 ASKING = re.compile(
@@ -28,7 +31,7 @@ FACT_REMINDER = (
     "name its source, or say 'not verified yet' and what you are checking.")
 
 SCHEDULING = re.compile(
-    r"(?i)(\b(?:about|around|roughly|~)\s*\d+\s*(?:min(?:ute)?s?|hours?|h)\b|"
+    r"(?i)((?:\b(?:about|around|roughly)|~)\s*\d+\s*(?:min(?:ute)?s?|hours?|h)\b|"
     r"\btakes?\s+(?:about\s+)?\d+\s*(?:min(?:ute)?s?|hours?|h)\b|\b\d+\s*-\s*\d+\s*(?:hours?|h)\b|"
     r"\bwill likely (?:finish|land) (?:tomorrow|early tomorrow)\b)")
 SCHEDULE_REMINDER = (
@@ -52,26 +55,50 @@ STABLE_REMINDER = (
     "end; otherwise say what is proven and what is not yet.")
 
 
+# Only the newest part of a transcript can hold the last reply; reading all of a huge file would stall the stop.
+TAIL_BYTES = 2 * 1024 * 1024
+
+
+def transcript_tail(transcript_path):
+    """Decoded lines from the last TAIL_BYTES of the transcript. Only a regular file is read: a FIFO or device could
+    block the stop."""
+    if not stat.S_ISREG(os.stat(transcript_path).st_mode):
+        return []
+    descriptor = os.open(transcript_path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    with os.fdopen(descriptor, "rb") as transcript:
+        status = os.fstat(transcript.fileno())
+        if not stat.S_ISREG(status.st_mode):
+            return []
+        start = max(0, status.st_size - TAIL_BYTES)
+        transcript.seek(start)
+        if start:
+            transcript.readline()  # the first line is cut part-way through
+        return [line.decode("utf-8", errors="replace") for line in transcript.read(TAIL_BYTES).splitlines()]
+
+
 def last_assistant_text(transcript_path):
     """Text of the newest assistant message with text in a JSONL transcript; empty when unreadable."""
     text = ""
     try:
-        with open(transcript_path, encoding="utf-8") as transcript:
-            for line in transcript:
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(record, dict) or record.get("type") != "assistant":
-                    continue
-                content = (record.get("message") or {}).get("content")
-                if isinstance(content, list):
-                    parts = [part.get("text", "") for part in content
-                             if isinstance(part, dict) and part.get("type") == "text"]
-                    if any(parts):
-                        text = "\n".join(parts)
-    except (OSError, UnicodeError):
+        lines = transcript_tail(transcript_path)
+    except (OSError, ValueError):
         return ""
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict) or record.get("type") != "assistant":
+            continue
+        message = record.get("message")
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if isinstance(content, list):
+            parts = [part["text"] for part in content
+                     if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)]
+            if any(parts):
+                text = "\n".join(parts)
     return text
 
 
@@ -102,7 +129,8 @@ def decide(payload):
 
 def main(stdin=sys.stdin, stdout=sys.stdout):
     try:
-        decision = decide(json.load(stdin))
+        # Bytes in, so an odd console encoding can never break the read.
+        decision = decide(json.loads(getattr(stdin, "buffer", stdin).read()))
         if decision:
             stdout.write(json.dumps(decision) + "\n")
     except Exception:

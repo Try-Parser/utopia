@@ -50,12 +50,10 @@ lessons to read, nothing recorded misses or decisions on a machine, and interrup
 ## Consequences
 
 - Workers start every task with the same written lessons and leave what they learned in one place per machine.
-- The core method asks for the option that adds the least; craftsman keeps "simplicity breaks ties between equally
-  capable designs". Where they differ, the owner's goal and decisions decide.
+- The core method, craftsman and the Frank roles all ask for the option that adds the least; the older
+  capability-first wording was removed in this change.
 - The reply gates are pattern checks on wording. They can block a harmless reply once (a second stop passes) and
   can miss a guess phrased in other words.
-- A learning file created by another program between the installer's plan and its write would be replaced; the
-  plan and the write run under the same target lock.
 
 ## Verification and review
 
